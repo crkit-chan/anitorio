@@ -146,6 +146,24 @@ pub fn hash_f64<H: std::hash::Hasher>(value: f64, state: &mut H) {
     bits.hash(state);
 }
 
+/// Creates a [`RawValue`][`serde_json::value::RawValue`] by reinterpreting a `&[u8]` buffer.
+///
+/// This operation is essentially free.
+#[inline]
+#[must_use]
+pub const unsafe fn raw_value_from_buf(buf: &[u8]) -> &serde_json::value::RawValue {
+    // Note: In optimised builds this should compile to the same code as:
+    // unsafe { &*(std::ptr::from_ref::<[u8]>(buf) as *const serde_json::value::RawValue) }
+
+    // SAFETY:
+    // - buf contains valid UTF-8.
+    // - buf contains exactly one valid JSON value.
+    let json = unsafe { std::str::from_utf8_unchecked(buf) };
+
+    // SAFETY: RawValue is #[repr(transparent)] over str.
+    unsafe { &*(std::ptr::from_ref::<str>(json) as *const serde_json::value::RawValue) }
+}
+
 #[inline]
 #[must_use]
 pub fn u8_histogram_4chunks(data: &[u8]) -> [u32; 256] {

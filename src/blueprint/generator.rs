@@ -313,7 +313,7 @@ impl<'a> BlueprintGenerator<'a> {
 
         let signals_str = (signals.iter().map(|sig| {
             // SAFETY: Output returned from serialize_to_json_vec is valid JSON
-            let json_string = unsafe { String::from_utf8_unchecked(sig.serialize_to_json_vec()) };
+            let json_string = unsafe { String::from_utf8_unchecked(sig.serialize_to_json_bytes()) };
             // SAFETY: Valid JSON
             unsafe { serde_json::value::RawValue::from_string_unchecked(json_string) }
         }))
@@ -636,7 +636,7 @@ impl<'a> BlueprintGenerator<'a> {
 
                     occupied.request(pos); // Request powerage
                     en.position = self.position_transform.apply(pos);
-                    en.serialize_to_json_vec(&mut vec_buf);
+                    en.serialize_to_json_bytes(&mut vec_buf);
 
                     writer.write_all(&std::mem::take(&mut vec_buf))?;
                 }
@@ -923,7 +923,7 @@ impl<'a> BlueprintGenerator<'a> {
                 buf.extend_from_slice(b","); // Note: we always write a comma even for first
                 match en {
                     BlueprintCombinatorEntity::DeciderCombinator(en) => {
-                        en.serialize_to_json_buf(&mut buf);
+                        en.serialize_to_json_bytes(&mut buf);
                     },
                     BlueprintCombinatorEntity::Other(en) => serde_json::to_writer(&mut buf, &en)?,
                 }

@@ -13,7 +13,7 @@ use crate::blueprint::data::{PrototypeData, with_prototype_data};
 use crate::blueprint::prelude::*;
 use crate::models::RawJsonString;
 use crate::prelude::*;
-use crate::util::{hash_f64, is_default, is_none_or_default};
+use crate::util::{hash_f64, is_default, is_none_or_default, raw_value_from_buf};
 
 pub struct ObjectGeneratorMetadata {
     pub wires:      Wires,
@@ -209,7 +209,7 @@ impl BlueprintDeciderCombinatorEntity {
 
     #[inline]
     #[allow(clippy::unwrap_used, reason = "Convenience")]
-    pub fn serialize_to_json_buf(&self, buffer: &mut Vec<u8>) {
+    pub fn serialize_to_json_bytes(&self, buffer: &mut Vec<u8>) {
         let mut itoa_buf = itoa::Buffer::new();
         let mut ryu_buf = ryu::Buffer::new();
 
@@ -472,7 +472,7 @@ pub struct BlueprintLampEntity {
 }
 impl BlueprintLampEntity {
     #[inline]
-    pub fn serialize_to_json_vec(&self, output: &mut Vec<u8>) {
+    pub fn serialize_to_json_bytes(&self, output: &mut Vec<u8>) {
         let mut ryu_buf = ryu::Buffer::new();
 
         output.extend_from_slice(br#"{"name":"small-lamp","always_on":true,"entity_number":"#);
@@ -541,20 +541,135 @@ impl BlueprintLogisticFilter {
 }
 impl Serialize for BlueprintLogisticFilter {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap as _;
+        let mut buf = Vec::<u8>::new();
+        let mut itoa_buf = itoa::Buffer::new();
 
-        let mut map = serializer.serialize_map(None)?;
-        self.signal_ref
-            .serialize_fields_into_map(&mut map, Some(DEFAULT_SIGNAL_TYPE), true)?;
+        let name = self.signal_ref.name.as_bytes();
+        let quality = self.signal_ref.quality.as_bytes();
+        let type_ = self.signal_ref.type_.as_bytes();
+
+        if type_ == b"item" {
+            buf.extend_from_slice(b"{\"name\":");
+        } else {
+            buf.extend_from_slice(b"{\"type\":\"");
+            buf.extend_from_slice(type_);
+            buf.extend_from_slice(b"\",\"name\":\"");
+        }
+        buf.extend_from_slice(name);
+
+        // Quality always need to be serialised, even if it is `"normal"`
+        buf.extend_from_slice(b"\",\"quality\":\"");
+        buf.extend_from_slice(quality);
+        buf.extend_from_slice(b"\"");
 
         if let &Some(comparator) = &self.comparator {
-            map.serialize_entry("comparator", &comparator)?;
+            // comparator.as_json_bytes() already wraps value in "" + ASCII-escaped raw byte string
+            buf.extend_from_slice(b",\"comparator\":");
+            buf.extend_from_slice(comparator.as_json_bytes());
         }
         if self.count != 0 {
-            map.serialize_entry("count", &self.count)?;
+            buf.extend_from_slice(b",\"count\":");
+            buf.extend_from_slice(itoa_buf.format(self.count).as_bytes());
         }
-        map.serialize_entry("index", &self.index)?;
-        map.end()
+        buf.extend_from_slice(b",\"index\":");
+        buf.extend_from_slice(itoa_buf.format(self.index).as_bytes());
+        buf.extend_from_slice(b"}");
+
+        // SAFETY: Valid JSON
+        unsafe { raw_value_from_buf(&buf) }.serialize(serializer)
+    }
+}
+
+#[derive(Tsify, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[tsify(type = "CircuitNetworkSelection")]
+struct CircuitNetworkSelectionRepr {
+    pub red:   bool,
+    pub green: bool,
+}
+
+impl const From<CircuitNetworkSelectionRepr> for CircuitNetworkSelection {
+    fn from(value: CircuitNetworkSelectionRepr) -> Self {
+        let mut obj = Self::NONE;
+        obj.set_green(value.green);
+        obj.set_red(value.red);
+        obj
+    }
+}
+impl const From<CircuitNetworkSelection> for CircuitNetworkSelectionRepr {
+    fn from(value: CircuitNetworkSelection) -> Self {
+        Self { red: value.red(), green: value.green() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct CircuitNetworkSelection(u8);
+impl const Default for CircuitNetworkSelection {
+    fn default() -> Self {
+        Self::BOTH
+    }
+}
+impl Serialize for CircuitNetworkSelection {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Each network selection defaults to being on
+        let buf: &'static [u8] = match (self.red(), self.green()) {
+            (false, true) => crate::json_literal!(b"{\"red\":false}"),
+            (true, false) => crate::json_literal!(b"{\"green\":false}"),
+            (false, false) => crate::json_literal!(b"{\"red\":false,\"green\":false}"),
+            _ => crate::json_literal!(b"{}"),
+        };
+
+        // SAFETY: Safe, JSON is valid
+        unsafe { raw_value_from_buf(buf) }.serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for CircuitNetworkSelection {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(CircuitNetworkSelectionRepr::deserialize(deserializer)?.into())
+    }
+}
+impl const From<&str> for CircuitNetworkSelection {
+    fn from(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("both") {
+            Self::BOTH
+        } else if value.eq_ignore_ascii_case("g") || value.eq_ignore_ascii_case("green") {
+            Self::GREEN
+        } else if value.eq_ignore_ascii_case("r") || value.eq_ignore_ascii_case("red") {
+            Self::RED
+        } else {
+            Self::NONE
+        }
+    }
+}
+impl CircuitNetworkSelection {
+    #[inline]
+    #[must_use]
+    pub const fn red(self) -> bool {
+        self.0 & 1 != 0
+    }
+    #[inline]
+    #[must_use]
+    pub const fn green(self) -> bool {
+        self.0 & 2 != 0
+    }
+    #[inline]
+    pub const fn set_red(&mut self, value: bool) {
+        self.0 = (self.0 & !1) | (value as u8);
+    }
+    #[inline]
+    pub const fn set_green(&mut self, value: bool) {
+        self.0 = (self.0 & !2) | ((value as u8) << 1);
+    }
+
+    pub const BOTH: Self = Self(Self::RED.0 | Self::GREEN.0);
+    pub const GREEN: Self = Self(1 << 1);
+    pub const NONE: Self = Self(0);
+    pub const RED: Self = Self(1 << 0);
+
+    #[inline]
+    pub const fn swap(&mut self) {
+        if self.red() != self.green() {
+            self.0 ^= Self::BOTH.0;
+        }
     }
 }
 
@@ -670,7 +785,7 @@ impl Color {
 
     #[inline]
     #[must_use]
-    pub fn serialize_to_json_vec(&self) -> Vec<u8> {
+    pub fn serialize_to_json_bytes(&self) -> Vec<u8> {
         let mut ryu_buf = ryu::Buffer::new();
         let mut output = Vec::<u8>::new();
 
@@ -776,6 +891,36 @@ impl TryFrom<&str> for ComparatorString {
         })
     }
 }
+impl ComparatorString {
+    /// Returns the JSON-valid representation.
+    ///
+    /// Wrapped in quotes and ASCII-escaped.
+    #[inline]
+    #[must_use]
+    pub const fn as_json_bytes(self) -> &'static [u8] {
+        match self {
+            Self::Eq => br#""=""#,
+            Self::Gt => br#"">""#,
+            Self::Lt => br#""<""#,
+            Self::Ge => br#""\u2265""#,
+            Self::Le => br#""\u2264""#,
+            Self::Ne => br#""\u2260""#,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "=",
+            Self::Gt => ">",
+            Self::Lt => "<",
+            Self::Ge => "\u{2265}",
+            Self::Le => "\u{2264}",
+            Self::Ne => "\u{2260}",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize, Tsify)]
 #[serde(untagged)]
@@ -831,90 +976,6 @@ impl ControlBehavior {
     }
 }
 
-#[derive(Tsify, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[tsify(type = "CircuitNetworkSelection")]
-struct CircuitNetworkSelectionRepr {
-    pub red:   bool,
-    pub green: bool,
-}
-
-impl const From<CircuitNetworkSelectionRepr> for CircuitNetworkSelection {
-    fn from(value: CircuitNetworkSelectionRepr) -> Self {
-        let mut obj = Self::NONE;
-        obj.set_green(value.green);
-        obj.set_red(value.red);
-        obj
-    }
-}
-impl const From<CircuitNetworkSelection> for CircuitNetworkSelectionRepr {
-    fn from(value: CircuitNetworkSelection) -> Self {
-        Self { red: value.red(), green: value.green() }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct CircuitNetworkSelection(u8);
-impl const Default for CircuitNetworkSelection {
-    fn default() -> Self {
-        Self::BOTH
-    }
-}
-impl Serialize for CircuitNetworkSelection {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        CircuitNetworkSelectionRepr::from(*self).serialize(serializer)
-    }
-}
-impl<'de> Deserialize<'de> for CircuitNetworkSelection {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(CircuitNetworkSelectionRepr::deserialize(deserializer)?.into())
-    }
-}
-impl const From<&str> for CircuitNetworkSelection {
-    fn from(value: &str) -> Self {
-        if value.eq_ignore_ascii_case("both") {
-            Self::BOTH
-        } else if value.eq_ignore_ascii_case("g") || value.eq_ignore_ascii_case("green") {
-            Self::GREEN
-        } else if value.eq_ignore_ascii_case("r") || value.eq_ignore_ascii_case("red") {
-            Self::RED
-        } else {
-            Self::NONE
-        }
-    }
-}
-impl CircuitNetworkSelection {
-    #[inline]
-    #[must_use]
-    pub const fn red(self) -> bool {
-        self.0 & 1 != 0
-    }
-    #[inline]
-    #[must_use]
-    pub const fn green(self) -> bool {
-        self.0 & 2 != 0
-    }
-    #[inline]
-    pub const fn set_red(&mut self, value: bool) {
-        self.0 = (self.0 & !1) | (value as u8);
-    }
-    #[inline]
-    pub const fn set_green(&mut self, value: bool) {
-        self.0 = (self.0 & !2) | ((value as u8) << 1);
-    }
-
-    pub const BOTH: Self = Self(Self::RED.0 | Self::GREEN.0);
-    pub const GREEN: Self = Self(1 << 1);
-    pub const NONE: Self = Self(0);
-    pub const RED: Self = Self(1 << 0);
-
-    #[inline]
-    pub const fn swap(&mut self) {
-        if self.red() != self.green() {
-            self.0 ^= Self::BOTH.0;
-        }
-    }
-}
-
 #[derive(
     Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize, Tsify,
 )]
@@ -936,26 +997,6 @@ impl const From<&str> for CompareTypeString {
             x if x.eq_ignore_ascii_case("both") => Self::And,
             _ => Self::default(),
         }
-    }
-}
-
-#[derive(Clone, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
-#[repr(transparent)]
-pub struct WrappedRawValue(pub String);
-impl WrappedRawValue {
-    #[inline]
-    #[must_use]
-    #[allow(clippy::expect_used, reason = "Convenience")]
-    pub fn from_json_bytes(bytes: Vec<u8>) -> Self {
-        // SAFETY: Depends on whether bytes is valid JSON
-        Self(unsafe { String::from_utf8_unchecked(bytes) })
-    }
-}
-impl Serialize for WrappedRawValue {
-    #[inline]
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // SAFETY: This assumes the Box<str> contains valid JSON, since RawValue requires that invariant.
-        unsafe { &*(std::ptr::from_ref::<str>(&self.0) as *const RawValue) }.serialize(serializer)
     }
 }
 
@@ -1194,32 +1235,6 @@ impl SignalID {
     }
 
     #[inline]
-    fn serialize_fields_into_map<S: serde::ser::SerializeMap>(
-        &self, map: &mut S, default_type: Option<&str>, always_include_quality: bool,
-    ) -> Result<(), S::Error> {
-        if default_type.is_none_or(|t| t != self.type_.as_ref()) {
-            map.serialize_entry("type", &self.type_)?;
-        }
-        if always_include_quality || self.quality.as_ref() != DEFAULT_QUALITY {
-            map.serialize_entry("quality", &self.quality)?;
-        }
-        map.serialize_entry("name", &self.name)
-    }
-
-    #[inline]
-    fn serialize_fields_into_struct<S: serde::ser::SerializeStruct>(
-        &self, state: &mut S, default_type: Option<&str>, always_include_quality: bool,
-    ) -> Result<(), S::Error> {
-        if default_type.is_none_or(|t| t != self.type_.as_ref()) {
-            state.serialize_field("type", &self.type_)?;
-        }
-        if always_include_quality || self.quality.as_ref() != DEFAULT_QUALITY {
-            state.serialize_field("quality", &self.quality)?;
-        }
-        state.serialize_field("name", &self.name)
-    }
-
-    #[inline]
     fn deserialize_fields<'de, D: serde::Deserializer<'de>>(
         deserializer: D, default_type: Option<&str>,
     ) -> Result<Self, D::Error> {
@@ -1237,7 +1252,7 @@ impl SignalID {
 
     #[inline]
     #[must_use]
-    pub fn serialize_to_json_vec(&self) -> Vec<u8> {
+    pub fn serialize_to_json_bytes(&self) -> Vec<u8> {
         let name = self.name.as_bytes();
         let quality = self.quality.as_bytes();
         let type_ = self.type_.as_bytes();
@@ -1266,11 +1281,10 @@ impl SignalID {
 }
 impl Serialize for SignalID {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap as _;
+        let json_bytes = self.serialize_to_json_bytes();
 
-        let mut map = serializer.serialize_map(None)?;
-        self.serialize_fields_into_map(&mut map, Some(DEFAULT_SIGNAL_TYPE), false)?;
-        map.end()
+        // SAFETY: Valid JSON
+        unsafe { raw_value_from_buf(&json_bytes) }.serialize(serializer)
     }
 }
 impl<'de> Deserialize<'de> for SignalID {

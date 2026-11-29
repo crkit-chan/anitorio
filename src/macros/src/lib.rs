@@ -2,10 +2,24 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proc_macro::TokenStream;
 use proc_macro2::Span;
-use quote::{format_ident, quote};
-use syn::{Expr, ItemFn, LitStr, Stmt, parse_macro_input};
+use quote::{ToTokens as _, format_ident, quote};
+use syn::{Expr, ItemFn, LitByteStr, LitStr, Stmt, parse_macro_input};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// A custom macro that ensures the JSON inside is valid.
+#[proc_macro]
+pub fn json_literal(input: TokenStream) -> TokenStream {
+    let lit = parse_macro_input!(input as LitByteStr);
+
+    if let Err(err) = serde_json::from_slice::<serde_json::Value>(&lit.value()) {
+        return syn::Error::new(lit.span(), format!("invalid JSON literal: {err}"))
+            .to_compile_error()
+            .into();
+    }
+
+    lit.into_token_stream().into() // Return the original literal unchanged.
+}
 
 /// A custom timing macro for Anitorio.
 ///

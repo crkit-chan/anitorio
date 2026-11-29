@@ -13,7 +13,7 @@
     stmt_expr_attributes
 )]
 
-pub use anitorio_macros::perf;
+pub use anitorio_macros::{json_literal, perf};
 #[cfg(feature = "perf_timing")]
 pub use callbacks::perf_now;
 use wasm_bindgen::prelude::*;
