@@ -17,11 +17,7 @@ pub const fn resize_dimensions(
     let wratio = nwidth as f64 / width as f64;
     let hratio = nheight as f64 / height as f64;
 
-    let ratio = if fill {
-        wratio.max(hratio)
-    } else {
-        wratio.min(hratio)
-    };
+    let ratio = if fill { wratio.max(hratio) } else { wratio.min(hratio) };
 
     let nw = 1.max((width as f64 * ratio).round() as u64);
     let nh = 1.max((height as f64 * ratio).round() as u64);
@@ -272,7 +268,7 @@ pub async fn encode_gif(
 pub fn grayscale_frames_to_outputs(
     frames: &[image::SubImage<&image::DynamicImage>], bits: u32,
 ) -> Result<Box<[i32]>, JsError> {
-    assert!(!frames.is_empty(), "No frames provided for packing");
+    ensure!(!frames.is_empty(), "No frames provided for packing");
 
     let (width, height) = frames[0].dimensions();
     let num_pixels = (width * height) as usize;
@@ -308,56 +304,39 @@ pub fn grayscale_frames_to_outputs(
 }
 
 pub fn palette_frames_to_outputs(
-    palette: &ColorPalette, frames: &[image::SubImage<&image::DynamicImage>],
+    palette: &ColorPalette, frames: &[Box<[u8]>], width: usize, height: usize,
 ) -> Result<Box<[i32]>, JsError> {
-    assert!(!frames.is_empty(), "No frames provided for packing");
-    assert!(!palette.get_colors().is_empty(), "Palette cannot be empty");
-
-    let offsets = frames[0].offsets();
-    let (width, height) = (frames[0].width() as usize, frames[0].height() as usize);
-    assert!(
-        (frames.iter())
-            .all(|f| f.dimensions() == (width as u32, height as u32) && f.offsets() == offsets),
-        "All frames must have identical dimensions"
-    );
+    ensure!(!frames.is_empty(), "No frames provided for packing");
+    ensure!(!palette.get_colors().is_empty(), "Palette cannot be empty");
 
     let bits_per_index = (usize::BITS - (palette.get_colors().len() - 1).leading_zeros()).max(1);
-    assert!(bits_per_index <= 32, "Palette too large to pack into i32");
+    ensure!(bits_per_index <= 32, "Palette too large to pack into i32");
 
     let frames_per_output = (32_u32.div_euclid(bits_per_index)) as usize;
     let n_groups = frames.len().div_ceil(frames_per_output);
     let n_pixels = width * height;
 
+    assert!(
+        frames.iter().all(|f| f.len() == n_pixels),
+        "All frames must have identical dimensions"
+    );
+
     let mut outputs = boxed_slice![0_i32; n_pixels * n_groups];
 
-    let offset_x = offsets.0 as usize * 4;
-    let offset_y = offsets.1 as usize;
-
-    for (frame_i, &frame) in frames.iter().enumerate() {
+    for (frame_i, frame) in frames.iter().enumerate() {
         let group_i = frame_i.div_euclid(frames_per_output);
         let frame_i = frame_i.rem_euclid(frames_per_output);
 
-        let image::DynamicImage::ImageRgba8(ref img) = *frame.inner() else {
-            err_js!("Expected all frames to be RGBA8");
-        };
-
-        let raw = img.as_raw();
-        let stride = img.width() as usize * 4;
-
         let group_offset = group_i * n_pixels;
+        let shift = frame_i as u32 * bits_per_index;
 
-        for y in 0..height {
-            let pixel_row = y * width;
-            let source_row = (y + offset_y) * stride + offset_x;
-
-            for x in 0..width {
-                let pixel_i = pixel_row + x;
-                let i = source_row + x * 4;
-                let palette_i = palette.exact_index([raw[i], raw[i + 1], raw[i + 2]]);
-
-                outputs[group_offset + pixel_i] |=
-                    (palette_i << (frame_i as u32 * bits_per_index)).cast_signed();
-            }
+        for (pixel_i, &palette_i) in frame.iter().enumerate() {
+            debug_ensure!(
+                (palette_i as usize) < palette.get_colors().len(),
+                "palette_i ({palette_i}) was < than palette size ({})",
+                palette.get_colors().len()
+            );
+            outputs[group_offset + pixel_i] |= (u32::from(palette_i) << shift).cast_signed();
         }
     }
 
@@ -390,10 +369,10 @@ pub fn quantized_frame_to_outputs(
             for row in 0..height {
                 let start = ((y as usize + row) * stride + x as usize) * 4;
                 let end = start + width * 4;
-                outputs.extend(
-                    (rgba[start..end].as_chunks::<4>().0.iter())
-                        .map(|&[r, g, b, ..]| palette.nearest_index([r, g, b]) as u8),
-                );
+                let targets = (rgba[start..end].as_chunks::<4>().0.iter())
+                    .map(|&[r, g, b, ..]| [r, g, b])
+                    .collect::<Vec<_>>();
+                outputs.extend(palette.nearest_indices_iter(&targets));
             }
         },
         image::DynamicImage::ImageLuma8(ref img) => {
@@ -401,9 +380,8 @@ pub fn quantized_frame_to_outputs(
             for row in 0..height {
                 let start = (y as usize + row) * stride + x as usize;
                 let end = start + width;
-                outputs.extend(
-                    luma[start..end].iter().map(|&l| palette.nearest_index([l, l, l]) as u8),
-                );
+                let targets = luma[start..end].iter().map(|&l| [l, l, l]).collect::<Vec<_>>();
+                outputs.extend(palette.nearest_indices_iter(&targets));
             }
         },
         _ => unreachable!("Expected RGBA8 or Luma8"),

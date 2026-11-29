@@ -16,7 +16,32 @@ macro_rules! boxed_slice {
     ($($elem:expr),* $(,)?) => { ::std::vec![$($elem),*].into_boxed_slice() };
 }
 
-/// Utility with similar signature to ``panic!()``.
+/// Same as [`debug_assert!`][`::std::debug_assert!`] but returns
+/// [`JsError`][`::wasm_bindgen::JsError`] instead of [`panic!`][`::std::panic!`]ing.
+///
+/// Has no effect if `debug_assertions` is disabled.
+#[macro_export]
+macro_rules! debug_ensure {
+    ($condition:expr, $($arg:tt)*) => {
+        #[cfg(debug_assertions)]
+        if !$condition {
+            return ::std::result::Result::Err(::wasm_bindgen::JsError::new(&format!($($arg)*)));
+        }
+    };
+}
+
+/// Same as [`assert!`][`::std::assert!`] but returns [`JsError`][`::wasm_bindgen::JsError`] instead
+/// of [`panic!`][`::std::panic!`]ing.
+#[macro_export]
+macro_rules! ensure {
+    ($condition:expr, $($arg:tt)*) => {
+        if !$condition {
+            return ::std::result::Result::Err(::wasm_bindgen::JsError::new(&format!($($arg)*)));
+        }
+    };
+}
+
+/// Utility with similar signature to [`panic!`][`::std::panic!`].
 ///
 /// Supports variable interpolation using `{}` syntax.
 #[macro_export]
@@ -34,7 +59,7 @@ macro_rules! impl_auto_partial_ord {
         }
     };
 }
-/// Creates a new ``wasm_bindgen::JsError``.
+/// Creates a new [`JsError`][`::wasm_bindgen::JsError`].
 ///
 /// Supports variable interpolation using `{}` syntax.
 #[macro_export]
@@ -61,4 +86,7 @@ macro_rules! write_to {
 
 #[allow(unused_imports, reason = "Might not necessarily be used")]
 pub use log;
-pub use {boxed_slice, err_js, impl_auto_partial_ord, js_err, write_json_trimmed_to, write_to};
+pub use {
+    boxed_slice, debug_ensure, ensure, err_js, impl_auto_partial_ord, js_err,
+    write_json_trimmed_to, write_to,
+};

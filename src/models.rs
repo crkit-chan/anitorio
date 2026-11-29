@@ -13,7 +13,7 @@ pub type RC<T> = std::rc::Rc<T>;
 #[cfg(feature = "arc_blueprint_generator")]
 pub type RC<T> = std::sync::Arc<T>;
 
-#[derive(Tsify, Debug, Serialize, Deserialize)]
+#[derive(Tsify, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(
     clippy::struct_excessive_bools,
@@ -146,9 +146,10 @@ pub enum Mode {
     },
 }
 
-#[derive(Tsify, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SignalSorting {
+    #[default]
     None,
     Compression,
     Json,
@@ -173,9 +174,10 @@ pub enum SignalCompression {
     Temporal { window: u32 },
 }
 
-#[derive(Tsify, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OutputFormat {
+    #[default]
     Blueprint,
     Json,
     RawCompressed,

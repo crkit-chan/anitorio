@@ -37,14 +37,15 @@ pub struct FrameData<'a> {
     in_dim:              UVec2,
     in_frame_i:          usize,
     is_first:            bool,
+    last_preview_time:   f64,
+    latest_indices:      Option<Box<[u8]>>,
     on_frame:            Option<Rc<FrameCallback>>,
     out_dim_raw:         DVec2,
     out_frame_i:         usize,
     out_n_frames:        usize,
     palette:             Option<ColorPalette>,
-    last_preview_time:   f64,
-    progress_msg:        String,
     prev_img:            Option<(RC<image::DynamicImage>, u64)>,
+    progress_msg:        String,
 }
 impl<'a> FrameData<'a> {
     /// Decodes the provided image data into a vector of frames based on the
@@ -330,7 +331,9 @@ impl<'a> FrameData<'a> {
     /// Converts the input frame to the target output using the specified
     /// settings.
     // #[crate::perf("")]
-    pub fn convert_frame(&self, buf: image::DynamicImage) -> Result<image::DynamicImage, JsError> {
+    pub fn convert_frame(
+        &mut self, buf: image::DynamicImage,
+    ) -> Result<image::DynamicImage, JsError> {
         let mut img = image::DynamicImage::ImageRgba8(buf.into_rgba8());
         let out_dim = self.out_dim_raw.round().as_uvec2();
 
@@ -394,22 +397,23 @@ impl<'a> FrameData<'a> {
 
         // 5. Palette at the very end
         if let Some(palette) = self.palette.as_ref() {
-            let indexes = image_util::quantized_frame_to_outputs(
+            let indices = image_util::quantized_frame_to_outputs(
                 &img.view(0, 0, img.width(), img.height()),
                 palette,
             );
+            self.latest_indices = Some(indices.clone());
 
             match img {
                 image::DynamicImage::ImageRgba8(ref mut inner) => {
                     let colors = palette.get_colors();
-                    for (pixel, v) in inner.pixels_mut().zip(indexes) {
+                    for (pixel, v) in inner.pixels_mut().zip(indices) {
                         let [r, g, b] = colors[v as usize];
                         *pixel = image::Rgba([r, g, b, 255]);
                     }
                 },
                 image::DynamicImage::ImageLuma8(ref mut inner) => {
                     let colors = palette.get_colors();
-                    for (pixel, v) in inner.iter_mut().zip(indexes) {
+                    for (pixel, v) in inner.iter_mut().zip(indices) {
                         *pixel = colors[v as usize][0];
                     }
                 },
@@ -438,12 +442,18 @@ impl<'a> FrameData<'a> {
     /// `width * height` outputs, in row-major order.
     #[inline]
     pub fn palette_frames_to_outputs(
-        &self, frames: &[image::SubImage<&image::DynamicImage>],
+        &self, frames: &[Box<[u8]>], width: usize, height: usize,
     ) -> Result<Box<[i32]>, JsError> {
         let Some(ref palette) = self.palette else {
             err_js!("palette_frames_to_outputs() called without a palette!");
         };
-        image_util::palette_frames_to_outputs(palette, frames)
+        image_util::palette_frames_to_outputs(palette, frames, width, height)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get_last_indices(&self) -> Option<&Box<[u8]>> {
+        self.latest_indices.as_ref()
     }
 
     /// Picks one palette of `size` colors for all frames. Index 0 is always

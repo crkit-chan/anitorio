@@ -30,7 +30,7 @@ const WIRE_ENCODE_CHUNK_SIZE: usize = 5000;
 type SignalDataResult = (Box<[RC<SignalID>]>, RC<[RawJsonString]>);
 
 /// Precomputed transformation for flipping entities.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct PositionTransform {
     swap:   bool,
     x_sign: f64,
@@ -112,8 +112,9 @@ struct FrameInfo<'a> {
     use_delta_comp:   bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum BlueprintState {
+    #[default]
     Start,
     Entities,
     Data,
@@ -127,9 +128,13 @@ struct EntityData {
     wires:      Wires,
     next_ent_n: u32,
 }
+enum FrameBuf {
+    Image(image::SubImage<RC<image::DynamicImage>>),
+    Indices(Box<[u8]>),
+}
 struct GroupPatchState {
     chunk_i:   u32, // which *chunk* we’re patching (not frame)
-    frame_buf: Vec<image::SubImage<RC<image::DynamicImage>>>,
+    frame_buf: Vec<FrameBuf>,
     sig_buf:   Vec<Box<[i32]>>,
 }
 
@@ -178,7 +183,7 @@ impl<'a> BlueprintGenerator<'a> {
                 .div_euclid(dim.y))
             .min(args.max_group_size.map_or(dim.x, u32::from)),
         };
-        assert!(
+        ensure!(
             max_lamp_cols_per_grp >= 1,
             "Not enough signals for even one lamp column!"
         );
@@ -740,27 +745,54 @@ impl<'a> BlueprintGenerator<'a> {
                     target_outputs_len = (w * h) as usize;
 
                     if has_palette || gray_bits > 0 {
-                        state.frame_buf.push(image::SubImage::new(RC::clone(frame), x, y, w, h));
+                        if !has_palette {
+                            let view = image::SubImage::new(RC::clone(frame), x, y, w, h);
+                            state.frame_buf.push(FrameBuf::Image(view));
+                        } else if let Some(indices) = frame_data.get_last_indices() {
+                            let (x, y) = (x as usize, y as usize);
+                            let (w, h) = (w as usize, h as usize);
+
+                            let mut cropped = Vec::with_capacity(w * h);
+
+                            for row in indices.chunks_exact(frame.width() as usize).skip(y).take(h)
+                            {
+                                cropped.extend_from_slice(&row[x..x + w]);
+                            }
+
+                            state.frame_buf.push(FrameBuf::Indices(cropped.into_boxed_slice()));
+                        }
+
                         if state.frame_buf.len() < frames_per_cb as usize && !is_last_frame {
                             continue; // wait until we have a full chunk for this group
                         }
-                        let frames = (state.frame_buf.iter())
-                            .map(|f| f.inner().view(x, y, w, h))
-                            .collect::<Box<_>>();
+                        let frames = std::mem::take(&mut state.frame_buf);
 
                         frame_sigs = if has_palette {
-                            frame_data.palette_frames_to_outputs(&frames)?
-                        } else {
-                            grayscale_frames_to_outputs(&frames, gray_bits.into())?
-                        };
+                            let frames = frames.into_iter().map(|f| {
+                                if let FrameBuf::Indices(f) = f { Some(f) } else { None }
+                            });
+                            let frames = (frames.collect::<Option<Box<_>>>())
+                                .ok_or_js_err("Mismatched FrameBuf types!")?;
 
-                        state.frame_buf.clear();
+                            frame_data.palette_frames_to_outputs(&frames, w as usize, h as usize)?
+                        } else {
+                            let frames = frames.into_iter().map(
+                                |f| if let FrameBuf::Image(f) = f { Some(f) } else { None }, //
+                            );
+                            let frames = (frames.collect::<Option<Box<[_]>>>())
+                                .ok_or_js_err("Mismatched FrameBuf types!")?;
+                            let views = (frames.iter())
+                                .map(|f| f.inner().view(x, y, w, h))
+                                .collect::<Box<[_]>>();
+
+                            grayscale_frames_to_outputs(&views, gray_bits.into())?
+                        };
                     } else {
                         frame_sigs = color_frame_to_outputs(&frame.as_ref().view(x, y, w, h))?;
                     }
                 }
 
-                assert!(
+                ensure!(
                     frame_sigs.len() == target_outputs_len,
                     "Outputs length ({}) does not match frame size ({target_outputs_len}).",
                     frame_sigs.len(),

@@ -6,6 +6,7 @@ use super::prelude::*;
 use crate::prelude::*;
 
 /// Tracks cells occupied by power poles.
+#[derive(Default)]
 pub struct PowerPoleOccupied {
     bounding_box: DVec2,
     coverage:     f64,
@@ -36,8 +37,8 @@ impl PowerPoleOccupied {
             bounding_box,
             coverage: if args.include_power_poles { cov } else { 0.0 },
             ref_entity: BlueprintEntity::new_from_signal(0, ref_sig, start_pos),
-            requests: HashSet::new(),
             start_pos,
+            ..Default::default()
         })
     }
 

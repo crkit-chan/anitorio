@@ -301,7 +301,7 @@ pub fn generate_combinators(
         }
 
         let used_tags_iter = used_tags.iter().map(|&tag| {
-            assert!(pos_dict.contains_key(tag), "No '{tag}'! ({bits} bits)");
+            ensure!(pos_dict.contains_key(tag), "No '{tag}'! ({bits} bits)");
             tag.to_owned()
         });
         let used_tags = used_tags_iter.collect::<Vec<_>>();

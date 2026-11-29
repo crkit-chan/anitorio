@@ -45,7 +45,9 @@ impl ColorPalette {
     pub fn nearest_index(&self, target: ColorPalettePixel) -> u32 {
         #[cfg(feature = "kiddo")]
         {
-            self.tree.query(&target).nearest_one::<SquaredEuclidean<f32>>().execute().item
+            let query = self.tree.query(&target).nearest_one::<SquaredEuclidean<f32>>();
+            let query = query.without_distances().without_points();
+            query.execute().item
         }
 
         #[cfg(not(feature = "kiddo"))]
@@ -70,6 +72,27 @@ impl ColorPalette {
             }
 
             best_idx
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn nearest_indices(&self, targets: &[ColorPalettePixel]) -> Vec<u8> {
+        self.nearest_indices_iter(targets).collect()
+    }
+
+    #[inline]
+    pub fn nearest_indices_iter(&self, targets: &[ColorPalettePixel]) -> impl Iterator<Item = u8> {
+        #[cfg(feature = "kiddo")]
+        {
+            let query = self.tree.query_batch(targets).nearest_one::<SquaredEuclidean<f32>>();
+            let query = query.without_distances().without_points();
+            query.execute().into_iter().map(|v| v.item as u8)
+        }
+
+        #[cfg(not(feature = "kiddo"))]
+        {
+            targets.iter().map(|&v| self.nearest_index(v) as u8)
         }
     }
 }
