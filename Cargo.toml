@@ -120,7 +120,7 @@ weezl = "0.2"
 
 [profile.dev]
 opt-level = 2
-debug = false
+debug = true
 incremental = true
 
 

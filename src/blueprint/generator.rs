@@ -8,6 +8,7 @@ use super::lamp::generate_lamps;
 use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use super::timer::generate_timer;
+use crate::blueprint::combinator::BlueprintCombinatorEntity;
 use crate::blueprint::data::with_prototype_data;
 use crate::blueprint::lamp::GenerateLampsOutput;
 use crate::callbacks::report_lamp_group;
@@ -241,6 +242,32 @@ impl<'a> BlueprintGenerator<'a> {
             }
             *dir = v.rem_euclid(16);
         }
+    }
+
+    #[inline]
+    fn transform_decider_combinator_entity(
+        args: &BlueprintArgs, position_transform: &PositionTransform,
+        en: &mut BlueprintDeciderCombinatorEntity,
+    ) {
+        if !args.prefer_green_wires {
+            en.maybe_swap_networks();
+        }
+        en.position = position_transform.apply(en.position);
+
+        let mut v = en.direction;
+        match args.image_args.rotate {
+            ImageRotate::Deg90 => v += 12,
+            ImageRotate::Deg180 => v += 8,
+            ImageRotate::Deg270 => v += 4,
+            _ => (),
+        }
+        match args.image_args.flip {
+            ImageFlip::X if (v + 4).is_multiple_of(8) => v += 8,
+            ImageFlip::Y if v.is_multiple_of(8) => v += 8,
+            ImageFlip::Both => v += 8,
+            _ => (),
+        }
+        en.direction = v.rem_euclid(16);
     }
 
     #[crate::perf("")]
@@ -642,35 +669,44 @@ impl<'a> BlueprintGenerator<'a> {
         let ticks_per_grp = u32::from(ticks_per_frame) * frames_per_cb;
         let mode = self.args.image_args.mode;
         let sig_p = RC::clone(&self.args.timing_signals["p"]);
-        let mut output_data: Vec<BlueprintEntity> = Vec::new();
+        let mut output_data = Vec::<BlueprintCombinatorEntity>::new();
 
-        let mk_control_behavior = |range: UVec2, indices: Box<[(usize, i32)]>| {
-            Ok::<_, JsError>(if matches!(mode, Mode::Static { const_cb: true, .. }) {
-                let sections = (indices.chunks(1000).enumerate().map(|(i, chunk)| {
-                    let filters = (chunk.iter().enumerate().map(|(j, &(sig_i, count))| {
-                        BlueprintLogisticFilter::new(j as u16 + 1, &signals[sig_i], "==", count)
+        let apply_control_behavior =
+            |en: &mut BlueprintCombinatorEntity, range: UVec2, indices: Box<[(usize, i32)]>| {
+                if matches!(mode, Mode::Static { const_cb: true, .. }) {
+                    let sections = (indices.chunks(1000).enumerate().map(|(i, chunk)| {
+                        let filters = (chunk.iter().enumerate().map(|(j, &(sig_i, count))| {
+                            BlueprintLogisticFilter::new(j as u16 + 1, &signals[sig_i], "==", count)
+                        }))
+                        .collect::<Result<_, JsError>>()?;
+                        Ok(LogisticSection { index: i as u8 + 1, filters })
                     }))
                     .collect::<Result<_, JsError>>()?;
-                    Ok(LogisticSection { index: i as u8 + 1, filters })
-                }))
-                .collect::<Result<_, JsError>>()?;
-                let sections = LogisticSections { sections };
-                ControlBehavior::ConstantCombinator { sections }
-            } else {
-                let signal_list = RC::clone(&self.signals_json);
-                let conditions = match range.y - range.x {
-                    1 => boxed_slice![decider_cond!(RC::clone(&sig_p), ==, range.x.cast_signed())],
-                    _ => boxed_slice![
-                        decider_cond!(RC::clone(&sig_p), >=, range.x.cast_signed()),
-                        decider_cond!(RC::clone(&sig_p), <, range.y.cast_signed())
-                            .with_compare_type("&"),
-                    ],
-                };
-                let decider_conditions =
-                    DeciderCombinatorCustomParameters { conditions, indices, signal_list };
-                ControlBehavior::DeciderCombinatorCustom { decider_conditions }
-            })
-        };
+                    if let BlueprintCombinatorEntity::Other(ref mut en) = *en {
+                        let sections = LogisticSections { sections };
+                        en.set_control_behavior(ControlBehavior::ConstantCombinator { sections });
+                    }
+                } else {
+                    let signal_list = RC::clone(&self.signals_json);
+                    let conditions = match range.y - range.x {
+                        1 => boxed_slice![
+                            decider_cond!(RC::clone(&sig_p), ==, range.x.cast_signed())
+                        ],
+                        _ => boxed_slice![
+                            decider_cond!(RC::clone(&sig_p), >=, range.x.cast_signed()),
+                            decider_cond!(RC::clone(&sig_p), <, range.y.cast_signed())
+                                .with_compare_type("&"),
+                        ],
+                    };
+                    if let BlueprintCombinatorEntity::DeciderCombinator(ref mut en) = *en {
+                        en.conditions = conditions;
+                        en.indices = indices;
+                        en.signal_list = signal_list;
+                    }
+                }
+
+                Ok::<_, JsError>(())
+            };
 
         loop {
             info.next_frame = frame_data.next().await?;
@@ -712,14 +748,10 @@ impl<'a> BlueprintGenerator<'a> {
                             .map(|f| f.inner().view(x, y, w, h))
                             .collect::<Box<_>>();
 
-                        frame_sigs =
-                        // frame_sigs = #[crate::perf("Frames to outputs")]
-                        {
-                            if has_palette {
-                                frame_data.palette_frames_to_outputs(&frames)?
-                            } else {
-                                grayscale_frames_to_outputs(&frames, gray_bits.into())?
-                            }
+                        frame_sigs = if has_palette {
+                            frame_data.palette_frames_to_outputs(&frames)?
+                        } else {
+                            grayscale_frames_to_outputs(&frames, gray_bits.into())?
                         };
 
                         state.frame_buf.clear();
@@ -752,13 +784,13 @@ impl<'a> BlueprintGenerator<'a> {
                     });
                     let target_outputs = target_outputs.collect::<Box<_>>();
                     if !target_outputs.is_empty() {
-                        let (next_ent_n, en) =
+                        let (next_ent_n, mut en) =
                             data_combs.next(self.entity_data.next_ent_n, &self.occupied);
                         self.entity_data.next_ent_n = next_ent_n;
 
                         let range = uvec2(1, 2) + (ticks_per_grp * state.chunk_i);
-                        let cb = mk_control_behavior(range, target_outputs)?;
-                        output_data.push(en.with_control_behavior(cb));
+                        apply_control_behavior(&mut en, range, target_outputs)?;
+                        output_data.push(en);
                         state.sig_buf[0] = frame_sigs; // cache absolute output
                     }
                 } else {
@@ -788,14 +820,14 @@ impl<'a> BlueprintGenerator<'a> {
                             .collect::<Box<_>>();
 
                         if !target_outputs.is_empty() {
-                            let (next_ent_n, en) =
+                            let (next_ent_n, mut en) =
                                 data_combs.next(self.entity_data.next_ent_n, &self.occupied);
                             self.entity_data.next_ent_n = next_ent_n;
 
                             let range =
                                 (uvec2(0, 1) + (base_chunk_i + cb_i as u32)) * ticks_per_grp;
-                            let cb = mk_control_behavior(range, target_outputs)?;
-                            output_data.push(en.with_control_behavior(cb));
+                            apply_control_behavior(&mut en, range, target_outputs)?;
+                            output_data.push(en);
                         }
                     }
 
@@ -806,14 +838,14 @@ impl<'a> BlueprintGenerator<'a> {
                             .collect::<Box<_>>()
                         && !target_outputs.is_empty()
                     {
-                        let (next_ent_n, en) =
+                        let (next_ent_n, mut en) =
                             data_combs.next(self.entity_data.next_ent_n, &self.occupied);
                         self.entity_data.next_ent_n = next_ent_n;
 
                         let range = ticks_per_grp
                             * uvec2(base_chunk_i, base_chunk_i + state.sig_buf.len() as u32);
-                        let cb = mk_control_behavior(range, target_outputs)?;
-                        output_data.push(en.with_control_behavior(cb));
+                        apply_control_behavior(&mut en, range, target_outputs)?;
+                        output_data.push(en);
                     }
                     state.sig_buf.clear();
                 }
@@ -833,23 +865,37 @@ impl<'a> BlueprintGenerator<'a> {
         }
 
         for en in &mut output_data {
-            self.occupied.request(en.position); // Request powerage for generated combinators
-            Self::transform_entity(self.args, &self.position_transform, en); // Translate positions
-
-            if unlikely(en.name().as_ref() == CONSTANT_CB) {
-                en.set_player_description(&self.get_description()?);
+            match *en {
+                BlueprintCombinatorEntity::DeciderCombinator(ref mut en) => {
+                    self.occupied.request(en.position); // Request powerage for generated combinators
+                    Self::transform_decider_combinator_entity(
+                        self.args,
+                        &self.position_transform,
+                        en,
+                    ); // Translate positions
+                },
+                BlueprintCombinatorEntity::Other(ref mut en) => {
+                    self.occupied.request(en.position); // Request powerage for generated combinators
+                    if unlikely(en.name().as_ref() == CONSTANT_CB) {
+                        en.set_player_description(&self.get_description()?);
+                    }
+                    Self::transform_entity(self.args, &self.position_transform, en); // Translate positions
+                },
             }
         }
-        if !output_data.is_empty() {
-            write_to!(writer, b",")?;
 
-            if self.args.low_mem_usage {
-                let mut buffered = io::BufWriter::with_capacity(512 * 1024, writer);
-                let mut trimmed = crate::ioutil::TrimmedWriter::new(&mut buffered);
-                serde_json::to_writer(&mut trimmed, &output_data)?;
-                trimmed.finish()?;
-            } else {
-                write_json_trimmed_to!(writer, &output_data)?;
+        if !output_data.is_empty() {
+            let mut buf = Vec::<u8>::new();
+
+            for en in output_data {
+                buf.extend_from_slice(b","); // Note: we always write a comma even for first
+                match en {
+                    BlueprintCombinatorEntity::DeciderCombinator(en) => {
+                        en.serialize_to_json_buf(&mut buf);
+                    },
+                    BlueprintCombinatorEntity::Other(en) => serde_json::to_writer(&mut buf, &en)?,
+                }
+                write_to!(writer, &std::mem::take(&mut buf))?;
             }
         }
 

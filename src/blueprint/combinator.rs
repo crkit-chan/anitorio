@@ -14,6 +14,11 @@ thread_local! {
     static COMB_POS_DATA: RefCell<Box<[CombinatorPositionData]>> = RefCell::new(Box::new([]));
 }
 
+pub enum BlueprintCombinatorEntity {
+    DeciderCombinator(BlueprintDeciderCombinatorEntity),
+    Other(BlueprintEntity),
+}
+
 #[derive(serde::Serialize, Clone)]
 struct CombinatorPositionData {
     compression:    Option<SignalCompression>,
@@ -143,7 +148,7 @@ pub fn generate_combinators(
     }
     let mut in_ent_n: Option<u32> = None;
     let mut curr_ent_n = base_ent_n;
-    let mut other_ents = Vec::new(); // shifters / etc
+    let mut other_ents: Vec<BlueprintEntity> = Vec::new(); // shifters / etc
     let mut wires = Wires::new();
     let mut out_ent_n: Option<u32> = None;
 
@@ -204,7 +209,11 @@ pub fn generate_combinators(
             out_ent_n.get_or_insert(curr_ent_n);
 
             // Generate next entity without including wires
-            let (next_ent_n, mut en) = data_cbs.next_entity(curr_ent_n, occupied, true);
+            let (next_ent_n, BlueprintCombinatorEntity::Other(mut en)) =
+                data_cbs.next_entity(curr_ent_n, occupied, true, true)
+            else {
+                err_js!("Expected BlueprintCombinatorEntity::Other from data_cbs.next_entity()");
+            };
             let color = crate::image_processing::image_util::rgb_to_int(r, g, b);
             let grid_x = data_cbs.grid_pos.x;
 
@@ -556,13 +565,14 @@ impl LazyCombinators {
     #[inline]
     pub fn next(
         &mut self, curr_ent_n: u32, occupied: &PowerPoleOccupied,
-    ) -> (u32, BlueprintEntity) {
-        self.next_entity(curr_ent_n, occupied, false)
+    ) -> (u32, BlueprintCombinatorEntity) {
+        self.next_entity(curr_ent_n, occupied, false, false)
     }
 
     fn next_entity(
         &mut self, mut curr_ent_n: u32, occupied: &PowerPoleOccupied, connect_inputs: bool,
-    ) -> (u32, BlueprintEntity) {
+        force_other: bool,
+    ) -> (u32, BlueprintCombinatorEntity) {
         if let Some(ent_n) = self.first_ent_n {
             curr_ent_n = ent_n; // Forcibly use a custom ent_n for wiring if first
         }
@@ -594,7 +604,7 @@ impl LazyCombinators {
         let x_i = grid_pos.x as usize;
         {
             let prefer_horiz = false;
-            let mut cands: Vec<usize> = Vec::new();
+            let mut cands = Vec::<usize>::new();
 
             if grid_pos.y > 0 && (!prefer_horiz || grid_pos.x == 0) {
                 cands.push(x_i); // Vertical connection
@@ -627,8 +637,18 @@ impl LazyCombinators {
         self.prev_prev_ents_n[x_i] = self.prev_ents_n[x_i];
         self.tick_i += 1;
 
-        let en = BlueprintEntity::new(curr_ent_n, &self.target_name, self.curr_pos)
-            .with_direction(self.direction);
+        let en = if !force_other && self.target_name == DEC_CB {
+            BlueprintCombinatorEntity::DeciderCombinator(BlueprintDeciderCombinatorEntity {
+                entity_number: curr_ent_n,
+                direction: self.direction,
+                position: self.curr_pos,
+                ..Default::default()
+            })
+        } else {
+            let en = BlueprintEntity::new(curr_ent_n, &self.target_name, self.curr_pos)
+                .with_direction(self.direction);
+            BlueprintCombinatorEntity::Other(en)
+        };
 
         self.first_ent_n.take(); // Discard ``first_ent_n`
 

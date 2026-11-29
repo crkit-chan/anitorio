@@ -192,6 +192,70 @@ macro_rules! blueprint_entity_property {
     };
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct BlueprintDeciderCombinatorEntity {
+    pub entity_number: u32,
+    pub direction:     u8,
+    pub position:      DVec2,
+    pub conditions:    Box<[DeciderCombinatorCondition]>,
+    pub indices:       Box<[(usize, i32)]>,
+    pub signal_list:   RC<[RawJsonString]>,
+}
+impl BlueprintDeciderCombinatorEntity {
+    #[inline]
+    pub fn maybe_swap_networks(&mut self) {
+        self.conditions.iter_mut().for_each(|conds| conds.swap_networks());
+    }
+
+    #[inline]
+    #[allow(clippy::unwrap_used, reason = "Convenience")]
+    pub fn serialize_to_json_buf(&self, buffer: &mut Vec<u8>) {
+        let mut itoa_buf = itoa::Buffer::new();
+        let mut ryu_buf = ryu::Buffer::new();
+
+        buffer.extend_from_slice(b"{\"name\":\"");
+        buffer.extend_from_slice(const { DEC_CB.as_bytes() });
+        buffer.extend_from_slice(b"\",\"entity_number\":");
+        buffer.extend_from_slice(itoa_buf.format(self.entity_number).as_bytes());
+        buffer.extend_from_slice(b",\"direction\":");
+        if self.direction != 0 {
+            buffer.extend_from_slice(itoa_buf.format(self.direction).as_bytes());
+        }
+        buffer.extend_from_slice(b",\"position\":[");
+        buffer.extend_from_slice(ryu_buf.format_finite(self.position.x).as_bytes());
+        buffer.extend_from_slice(b",");
+        buffer.extend_from_slice(ryu_buf.format_finite(self.position.y).as_bytes());
+        buffer.extend_from_slice(b"],\"control_behavior\":{\"decider_conditions\":{");
+
+        if !self.conditions.is_empty() {
+            buffer.extend_from_slice(b"\"conditions\":");
+            serde_json::to_writer(&mut *buffer, &self.conditions).unwrap();
+            if !self.indices.is_empty() {
+                buffer.extend_from_slice(b",");
+            }
+        }
+
+        if !self.indices.is_empty() {
+            buffer.extend_from_slice(b"\"outputs\":[");
+
+            for (i, &(indice, constant)) in self.indices.iter().enumerate() {
+                if likely(i > 0) {
+                    buffer.extend_from_slice(b"},{\"signal\":");
+                } else {
+                    buffer.extend_from_slice(b"{\"signal\":");
+                }
+
+                buffer.extend_from_slice(self.signal_list[indice].get().as_bytes());
+                buffer.extend_from_slice(br#","copy_count_from_input":false,"constant":"#);
+                buffer.extend_from_slice(itoa_buf.format(constant).as_bytes());
+            }
+
+            buffer.extend_from_slice(b"}]");
+        }
+        buffer.extend_from_slice(b"}}}");
+    }
+}
+
 /// The representation of an entity inside of a blueprint.
 #[derive(Clone, Debug, Default, PartialEq, Tsify)]
 pub struct BlueprintEntity {
@@ -740,10 +804,6 @@ pub enum ControlBehavior {
         /// Defaults to ``defines.control_behavior.lamp.color_mapping``.
         color_mode:   i8,
     },
-    #[serde(skip_deserializing)]
-    DeciderCombinatorCustom {
-        decider_conditions: DeciderCombinatorCustomParameters,
-    },
 }
 impl ControlBehavior {
     #[inline]
@@ -876,6 +936,26 @@ impl const From<&str> for CompareTypeString {
             x if x.eq_ignore_ascii_case("both") => Self::And,
             _ => Self::default(),
         }
+    }
+}
+
+#[derive(Clone, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct WrappedRawValue(pub String);
+impl WrappedRawValue {
+    #[inline]
+    #[must_use]
+    #[allow(clippy::expect_used, reason = "Convenience")]
+    pub fn from_json_bytes(bytes: Vec<u8>) -> Self {
+        // SAFETY: Depends on whether bytes is valid JSON
+        Self(unsafe { String::from_utf8_unchecked(bytes) })
+    }
+}
+impl Serialize for WrappedRawValue {
+    #[inline]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // SAFETY: This assumes the Box<str> contains valid JSON, since RawValue requires that invariant.
+        unsafe { &*(std::ptr::from_ref::<str>(&self.0) as *const RawValue) }.serialize(serializer)
     }
 }
 
@@ -1019,95 +1099,6 @@ impl DeciderCombinatorParameters {
         self.outputs.iter_mut().for_each(DeciderCombinatorOutput::swap_networks);
         self.conditions.iter_mut().for_each(DeciderCombinatorCondition::swap_networks);
     }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct DeciderCombinatorCustomParameters {
-    pub conditions:  Box<[DeciderCombinatorCondition]>,
-    pub indices:     Box<[(usize, i32)]>,
-    pub signal_list: RC<[RawJsonString]>,
-}
-impl PartialEq for DeciderCombinatorCustomParameters {
-    fn eq(&self, other: &Self) -> bool {
-        self.conditions == other.conditions
-            && self.indices == other.indices
-            && (self.signal_list.iter())
-                .zip(other.signal_list.iter())
-                .all(|(a, b)| a.get() == b.get())
-    }
-}
-impl Eq for DeciderCombinatorCustomParameters {}
-impl Serialize for DeciderCombinatorCustomParameters {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct as _;
-
-        let mut state = serializer.serialize_struct("DeciderCombinatorParameters", 2)?;
-        if unlikely(self.conditions.is_empty()) {
-            state.skip_field("conditions")
-        } else {
-            state.serialize_field("conditions", &self.conditions)
-        }?;
-        if unlikely(self.indices.is_empty()) {
-            state.skip_field("outputs")
-        } else {
-            let outputs = IndexedDeciderCombinatorOutputs {
-                indices:     &self.indices,
-                signal_list: &self.signal_list,
-            };
-            state.serialize_field("outputs", &outputs)
-        }?;
-        state.end()
-    }
-}
-impl std::hash::Hash for DeciderCombinatorCustomParameters {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.conditions.hash(state);
-        self.indices.hash(state);
-
-        for s in self.signal_list.iter() {
-            s.get().hash(state);
-        }
-    }
-}
-impl Ord for DeciderCombinatorCustomParameters {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.conditions.cmp(&other.conditions))
-            .then_with(|| self.indices.cmp(&other.indices))
-            .then_with(|| {
-                (self.signal_list.iter().zip(other.signal_list.iter()).find_map(|(a, b)| {
-                    let ordering = a.get().cmp(b.get());
-                    (ordering != std::cmp::Ordering::Equal).then_some(ordering)
-                }))
-                .unwrap_or_else(|| self.signal_list.len().cmp(&other.signal_list.len()))
-            })
-    }
-}
-impl_auto_partial_ord!(DeciderCombinatorCustomParameters);
-
-struct IndexedDeciderCombinatorOutputs<'a> {
-    indices:     &'a [(usize, i32)],
-    signal_list: &'a [RawJsonString],
-}
-impl Serialize for IndexedDeciderCombinatorOutputs<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq as _;
-
-        let mut seq = serializer.serialize_seq(Some(self.indices.len()))?;
-        for &(i, constant) in self.indices {
-            seq.serialize_element(&IndexedDeciderCombinatorOutput {
-                signal: &self.signal_list[i],
-                copy_count_from_input: false,
-                constant,
-            })?;
-        }
-        seq.end()
-    }
-}
-#[derive(Serialize)]
-struct IndexedDeciderCombinatorOutput<'a> {
-    signal:                &'a serde_json::value::RawValue,
-    copy_count_from_input: bool,
-    constant:              i32,
 }
 
 #[derive(
