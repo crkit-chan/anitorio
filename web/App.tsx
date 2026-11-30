@@ -88,6 +88,9 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
       formRefs.progressStatus.textContent = `(${percentage.toFixed(0)}%)  ${status}`;
 
       setWasPreviewPhase(isPreviewPhase());
+    } else if (data.downloadSize) {
+      const { bytes } = data.downloadSize;
+      console.log(formatFileSize(bytes));
     } else if (data.dimensions) {
       const { dimensions } = data.dimensions;
       setDimensions(dimensions);
@@ -102,6 +105,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
       const { blueprintMetadata } = data;
       const msg = formData.dryRun ? "Dry run complete!" : formData.streamingDownload ? "Blueprint downloaded!" : "Downloading blueprint...";
 
+      console.log(blueprintMetadata);
       showToast(msg);
 
       formRefs.progressContainer.classList.add("hidden");
@@ -143,7 +147,6 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
       formRefs.submitButton.disabled = false;
     }
   });
-
   function showToast(...args: Parameters<FactorioToastsApi["showToast"]>) {
     refToasts.showToast(...args);
   }

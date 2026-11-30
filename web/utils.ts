@@ -13,7 +13,7 @@ export function formatDuration(totalMs: number): string {
 export function formatFileSize(bytes: number) {
   if (bytes === 0) return "0 Bytes";
 
-  const UNIT = 1000;
+  const UNIT = 1024;
   const sign = bytes < 0 ? "-" : "";
   bytes = Math.abs(bytes);
   const units = ["Bytes", "KB", "MB", "GB", "TB"];

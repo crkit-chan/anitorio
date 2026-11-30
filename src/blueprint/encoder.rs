@@ -1,12 +1,16 @@
 use std::io::{self, Write};
 
-#[cfg(feature = "threads")]
-use async_channel::{Receiver, Sender};
+#[cfg(feature = "threads")] use async_channel::{Receiver, Sender};
 use base64::engine::GeneralPurpose;
 use base64::engine::general_purpose::STANDARD;
 use base64::write::EncoderWriter;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
+#[cfg(feature = "threads")] use gzp::ZWriter as _;
+#[cfg(feature = "threads")] use gzp::deflate::Zlib;
+#[cfg(feature = "threads")] use gzp::par::compress::ParCompressBuilder;
+// let mut output = Vec::new();
+// let mut encoder = ParCompressBuilder::<Zlib>::new().num_threads(4)?.from_writer(output);
 #[cfg(feature = "threads")] use rayon::spawn;
 
 use super::generator::BlueprintGenerator;
@@ -21,13 +25,15 @@ enum CompressionMode {
 
 #[cfg(feature = "threads")]
 struct ChannelWriter {
-    tx: Sender<Result<Vec<u8>, String>>,
+    tx: Sender<Result<bytes::Bytes, String>>,
 }
 #[cfg(feature = "threads")]
 impl Write for ChannelWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if !buf.is_empty() {
-            futures_lite::future::block_on(self.tx.send(Ok(buf.to_vec())))
+            let chunk = bytes::Bytes::copy_from_slice(buf);
+
+            futures_lite::future::block_on(self.tx.send(Ok(chunk)))
                 .map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e))?;
         }
         Ok(buf.len())
@@ -39,40 +45,60 @@ impl Write for ChannelWriter {
 
 #[cfg(feature = "threads")]
 fn compress(
-    mode: &CompressionMode, input: &Receiver<Vec<u8>>, output: &Sender<Result<Vec<u8>, String>>,
+    mode: &CompressionMode, input: &Receiver<Vec<u8>>,
+    output: &Sender<Result<bytes::Bytes, String>>,
 ) -> io::Result<()> {
     let writer = ChannelWriter { tx: output.clone() };
     let writer = io::BufWriter::with_capacity(64 * 1024, writer);
+
     match *mode {
         CompressionMode::Blueprint => {
             let base64 = EncoderWriter::new(writer, &STANDARD);
-            let mut encoder = ZlibEncoder::new(base64, Compression::best());
+
+            let mut encoder = ParCompressBuilder::<Zlib>::new()
+                .num_threads(4)
+                .map_err(|e| io::Error::other(e.to_string()))?
+                .compression_level(Compression::best())
+                .from_writer(base64);
+
             while let Ok(chunk) = futures_lite::future::block_on(input.recv()) {
                 encoder.write_all(&chunk)?;
             }
-            encoder.finish()?.finish()
+
+            // Finish zlib, then finish base64 encoding.
+            let mut base64 = encoder.finish().map_err(|e| io::Error::other(e.to_string()))?;
+            let mut writer = base64.finish()?;
+            writer.flush()?;
         },
         CompressionMode::RawCompressed => {
-            let mut encoder = ZlibEncoder::new(writer, Compression::best());
+            let mut encoder = ParCompressBuilder::<Zlib>::new()
+                .num_threads(4)
+                .map_err(|e| io::Error::other(e.to_string()))?
+                .compression_level(Compression::best())
+                .from_writer(writer);
+
             while let Ok(chunk) = futures_lite::future::block_on(input.recv()) {
                 encoder.write_all(&chunk)?;
             }
-            encoder.finish()
+
+            let mut writer = encoder.finish().map_err(|e| io::Error::other(e.to_string()))?;
+            writer.flush()?;
         },
-    }?;
+    }
+
     Ok(())
 }
 
 #[cfg(feature = "threads")]
 struct Compressor {
     input:  Option<Sender<Vec<u8>>>,
-    output: Receiver<Result<Vec<u8>, String>>,
+    output: Receiver<Result<bytes::Bytes, String>>,
 }
 #[cfg(feature = "threads")]
 impl Compressor {
     pub fn new(mode: CompressionMode) -> Self {
         let (input_tx, input_rx) = async_channel::bounded::<Vec<u8>>(4);
-        let (output_tx, output_rx) = async_channel::unbounded::<Result<Vec<u8>, String>>();
+        let (output_tx, output_rx) = async_channel::unbounded::<Result<bytes::Bytes, String>>();
         spawn(move || {
             if let Err(e) = compress(&mode, &input_rx, &output_tx) {
                 _ = futures_lite::future::block_on(output_tx.send(Err(e.to_string())));
@@ -81,11 +107,11 @@ impl Compressor {
         Self { input: Some(input_tx), output: output_rx }
     }
     #[inline]
-    pub async fn next_chunk(&self) -> Option<Result<Vec<u8>, String>> {
+    pub async fn next_chunk(&self) -> Option<Result<bytes::Bytes, String>> {
         self.output.recv().await.ok()
     }
     #[inline]
-    pub fn try_next_chunk(&self) -> Option<Result<Vec<u8>, String>> {
+    pub fn try_next_chunk(&self) -> Option<Result<bytes::Bytes, String>> {
         self.output.try_recv().ok()
     }
     #[inline]
@@ -97,9 +123,7 @@ impl Compressor {
 impl Write for Compressor {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if !buf.is_empty() {
-            let input = self
-                .input
-                .as_ref()
+            let input = (self.input.as_ref())
                 .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "Compressor finished"))?;
             futures_lite::future::block_on(input.send(buf.to_vec()))
                 .map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e.to_string()))?;

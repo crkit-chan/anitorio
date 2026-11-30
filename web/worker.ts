@@ -133,6 +133,7 @@ async function main() {
         onProgress: (percentage: number, status: string) => postMessage({ progress: { percentage, status } }),
         onLampGroup: (percentage) => postMessage({ lampProgress: { percentage } }),
         setIsPreview: (isPreview) => postMessage({ isPreview: { isPreview } }),
+        setDownloadSize: (size) => postMessage({ downloadSize: { bytes: size } }),
       });
     })(),
     setCombPosData: null as Promise<void> | null,
@@ -217,6 +218,16 @@ async function main() {
       let videoSamples: ReturnType<VideoSampleSink["samples"]> | null = null;
       let videoTrack: InputVideoTrack | null = null;
       let sparseVideoSamples: SparseVideoSamples | null = null;
+
+      // Clear canvas
+      for (const [canvas, ctx] of [
+        [state.canvas, state.ctx],
+        [state.sourceCanvas, state.sourceCtx],
+      ] as const) {
+        if (!canvas || !ctx) continue;
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
 
       if (useJsDecodedVideo) {
         const { VideoSampleSink } = await import("mediabunny");

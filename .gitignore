@@ -2,6 +2,7 @@
 .idea/
 /target
 /target-dev
+/target-dev-threads
 /target-profiling
 dist
 node_modules

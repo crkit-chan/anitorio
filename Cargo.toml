@@ -78,7 +78,9 @@ unwrap_used = "warn"                            # WE WANT ERRORS
 anitorio_macros = { path = "src/macros" }
 async-channel = { version = "2", optional = true }
 base64 = "0.23"
+blake3 = "1"
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc"] }
+bytes = "1"
 console_error_panic_hook = { version = "0.1" }
 flate2 = { version = "1.1.10", default-features = false, features = [
     "zlib-rs",
@@ -87,6 +89,10 @@ futures-lite = { version = "2", optional = true }
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 gif-dispose = "6"
 glam = { version = "0.33.8", features = ["bytemuck", "serde"] }
+gzp = { version = "2.0.4", default-features = false, features = [
+    "deflate_rust",
+    "any_zlib",
+] }
 image = { version = "0.25.10", default-features = false, features = [
     "gif",
     "webp",
@@ -184,3 +190,4 @@ __ = [] # Utility, this should never be enabled.
 
 [patch.crates-io]
 gif-dispose = { path = "src/gif-dispose" }
+gzp = { path = "src/gzp" }

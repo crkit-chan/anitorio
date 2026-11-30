@@ -1,0 +1,68 @@
+[package]
+name = "gzp"
+authors = ["Seth Stadick <sstadick@gmail.com>"]
+version = "2.0.4"
+edition = "2018"
+license = "Unlicense/MIT"
+readme = "README.md"
+documentation = "https://docs.rs/gzp"
+homepage = "https://github.com/sstadick/gzp"
+repository = "https://github.com/sstadick/gzp"
+categories = ["compression", "concurrency"]
+keywords = ["compression", "parallel", "pigz"]
+description = "Parallel Compression"
+
+[lib]
+name = "gzp"
+path = "src/lib.rs"
+bench = false
+
+[features]
+# Feature Sets
+default = ["deflate_default", "libdeflate"]
+snappy_default = [
+    "snappy",
+    "snap",
+    "deflate_rust",
+] # needs flate2 for compression type
+deflate_default = ["deflate_zlib_ng"]
+deflate_rust = ["deflate", "flate2/rust_backend"]
+deflate_zlib = [
+    "deflate",
+    "flate2/zlib",
+    "any_zlib",
+    "libz-sys",
+    "libz-sys/libc",
+]
+deflate_zlib_ng = ["deflate", "flate2/zlib-ng", "any_zlib", "libz-ng-sys"]
+
+# Feature flags used internally
+deflate = []
+libdeflate = ["libdeflater"]
+snappy = []
+any_zlib = ["flate2/any_zlib", "dep:adler2"]
+
+[dependencies]
+adler2 = { version = "2", optional = true }
+bytes = "1.12.1"
+num_cpus = "1.17.0"
+thiserror = "2.0.20"
+flume = "0.11.1"
+byteorder = "1.5.0"
+flate2 = { version = "1.1.4", default-features = false, optional = true }
+libdeflater = { version = "1.25.2", optional = true }
+libz-sys = { version = "1.1.22", default-features = false, optional = true }
+libz-ng-sys = { version = "1.1.22", optional = true }
+rayon = "1"
+snap = { version = "1.1.1", optional = true }
+core_affinity = "0.8.3"
+log = "0.4.28"
+
+[dev-dependencies]
+proptest = "1.11.0"
+tempfile = "3.27.0"
+criterion = "0.7.0"
+
+[[bench]]
+name = "bench"
+harness = false

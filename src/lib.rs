@@ -14,8 +14,7 @@
 )]
 
 pub use anitorio_macros::{json_literal, perf};
-#[cfg(feature = "perf_timing")]
-pub use callbacks::perf_now;
+#[cfg(feature = "perf_timing")] pub use callbacks::perf_now;
 use wasm_bindgen::prelude::*;
 
 mod blueprint;
@@ -139,6 +138,7 @@ pub async fn run_blueprint(
 
     const SYNC_TIME_MS: f64 = 1000.0;
 
+    let mut download_hasher = Rc::new(RefCell::new(blake3::Hasher::new()));
     let mut args: BlueprintArgs = args.to_rust().map_js_err("Could not parse arguments")?;
     let cbs: RunBlueprintCallbacks = callbacks.to_rust().map_js_err("Could not callbacks")?;
     let on_frame = Rc::new(cbs.on_frame);
@@ -311,9 +311,17 @@ pub async fn run_blueprint(
     callbacks::set_is_preview(false);
 
     // Custom writer that invokes a callback whenever chunk size is reached.
-    let writer = ioutil::BufWriter::new(1024 * 1024, !args.low_mem_usage, |chunk| {
+    let hasher_clone = Rc::clone(&download_hasher);
+    let writer = ioutil::BufWriter::new(1024 * 1024, !args.low_mem_usage, move |chunk| {
+        // Update hash
+        let mut hasher = hasher_clone.borrow_mut();
+        hasher.update(&chunk);
+        callbacks::set_download_size(hasher.count() as u32);
+
+        // Add chunk to buffer
         let promise = cbs.on_chunk.call_n((&(&*chunk).into(),))?;
         promise_q.borrow_mut().push(promise);
+
         Ok(())
     });
 
@@ -337,7 +345,15 @@ pub async fn run_blueprint(
 
     flush().await?; // Flush tail
 
+    let (downloaded_size, hash) = {
+        let hasher = download_hasher.borrow();
+        (hasher.count(), hasher.finalize().to_hex())
+    };
+    callbacks::set_download_size(downloaded_size as u32);
+
     let obj = js_sys::Object::new();
+    obj.reflect_set("downloadSize", downloaded_size)?;
+    obj.reflect_set("hash", hash.as_str())?;
     Ok(JsValue::from(obj))
 }
 

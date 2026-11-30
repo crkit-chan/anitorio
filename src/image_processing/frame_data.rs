@@ -452,8 +452,9 @@ impl<'a> FrameData<'a> {
 
     #[inline]
     #[must_use]
-    pub fn get_last_indices(&self) -> Option<&Box<[u8]>> {
-        self.latest_indices.as_ref()
+    #[allow(clippy::missing_const_for_fn, reason = "bug")]
+    pub fn get_last_indices(&self) -> Option<&[u8]> {
+        self.latest_indices.as_deref()
     }
 
     /// Picks one palette of `size` colors for all frames. Index 0 is always

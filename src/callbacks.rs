@@ -9,11 +9,13 @@ use crate::ts;
 #[serde(rename_all = "camelCase")]
 pub struct Callbacks {
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub on_lamp_group:  ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
+    pub on_lamp_group:     ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub on_progress:    ts::TsFn<fn(ts::TsNum, ts::TsStr) -> ts::TsVoid>,
+    pub on_progress:       ts::TsFn<fn(ts::TsNum, ts::TsStr) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub set_is_preview: ts::TsFn<fn(ts::TsBool) -> ts::TsVoid>,
+    pub set_download_size: ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    pub set_is_preview:    ts::TsFn<fn(ts::TsBool) -> ts::TsVoid>,
 }
 
 thread_local! {
@@ -86,6 +88,14 @@ pub fn set_is_preview(is_preview: bool) {
     CALLBACKS.with_borrow(|cbs| {
         let Some(cbs) = cbs.as_ref() else { return };
         _ = cbs.set_is_preview.call_n((&is_preview.into(),));
+    });
+}
+
+#[inline]
+pub fn set_download_size(size: u32) {
+    CALLBACKS.with_borrow(|cbs| {
+        let Some(cbs) = cbs.as_ref() else { return };
+        _ = cbs.set_download_size.call_n((&size.into(),));
     });
 }
 
