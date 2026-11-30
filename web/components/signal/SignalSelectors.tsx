@@ -1,11 +1,11 @@
 import FactorioTooltip from "@/components/FactorioTooltip";
 import { SignalData } from "@/data";
 import { createEffect, createResource, createSignal, For, Show } from "solid-js";
+import type { SignalID } from "../../../pkg/anitorio_wasm";
 import { SignalSelector } from "./SignalSelector";
 
 export const SIGNAL_SELECTOR_KEYS = Object.freeze(["f", "p", "s", "t"] as const);
-export type TimingSignal = SignalData["signals"][number] & { quality: string };
-export type TimingSignals = Record<(typeof SIGNAL_SELECTOR_KEYS)[number], TimingSignal>;
+export type TimingSignals = Record<(typeof SIGNAL_SELECTOR_KEYS)[number], SignalID>;
 
 export interface SignalSelectorsProps {
   values: TimingSignals;

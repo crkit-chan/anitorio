@@ -1104,10 +1104,12 @@ impl DeciderCombinatorOutput {
     }
 
     #[must_use]
+    #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde")]
     pub const fn is_default_constant(constant: &i32) -> bool {
         *constant == const { Self::default_constant() }
     }
     #[must_use]
+    #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde")]
     pub const fn is_default_copy_count_from_input(copy_count_from_input: &bool) -> bool {
         *copy_count_from_input == const { Self::default_copy_count_from_input() }
     }
@@ -1172,6 +1174,7 @@ pub struct LogisticSections {
 pub struct SignalID {
     /// The type of the signal. If the type is "item", this will be nil when
     /// reading.
+    #[serde(rename = "type")]
     pub type_:   RC<str>,
     /// The prototype name of the signal's quality. Defaults to normal.
     pub quality: RC<str>,

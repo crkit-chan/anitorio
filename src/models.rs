@@ -37,6 +37,7 @@ pub struct BlueprintArgs {
     pub signal_compression:      Option<SignalCompression>,
     pub signal_sorting:          SignalSorting,
     pub streaming_download:      bool,
+    #[tsify(type = "Record<string, SignalID>")]
     pub timing_signals:          BTreeMap<String, RC<SignalID>>,
     pub use_threads:             bool,
 }
