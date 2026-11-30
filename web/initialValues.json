@@ -16,6 +16,7 @@
   "maxGroupSize": null,
   "maxSize": 100,
   "mode": "full",
+  "nThreads": 4,
   "outputFormat": "blueprint",
   "powerPoleName": "substation",
   "powerPoleQuality": null,
@@ -27,6 +28,5 @@
   "streamingDownload": true,
   "targetFps": 60,
   "temporalCompressionWindow": 300,
-  "useThreads": false,
   "wireColor": "green"
 }

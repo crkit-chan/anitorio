@@ -108,25 +108,15 @@ async function main() {
 
       setInterval(() => {
         const bytes = wasm?.memory.buffer.byteLength ?? 0;
-        const wasmMemoryUsage = {
-          bytes,
-          commited: WasmTracingAllocator?.getTotalAllocated(),
-        };
+        const wasmMemoryUsage = { bytes, commited: WasmTracingAllocator?.getTotalAllocated() };
         if (!WasmTracingAllocator && bytes === prevMemoryUsage) return;
 
         prevMemoryUsage = bytes;
         postMessage({ wasmMemoryUsage });
       }, 50);
 
-      const { default: init, init: prepare_wasm, init_rayon, set_callbacks } = await import("@/../pkg/anitorio_wasm.js");
+      const { default: init, init: prepare_wasm, set_callbacks } = await import("@/../pkg/anitorio_wasm.js");
       wasm = await init();
-
-      try {
-        const supportsThreads = await init_rayon(4);
-        postMessage({ supportsThreads: { supportsThreads } });
-      } catch (error) {
-        console.warn("Rayon unavailable:", error);
-      }
 
       prepare_wasm();
       set_callbacks({
@@ -136,7 +126,8 @@ async function main() {
         setDownloadSize: (size) => postMessage({ downloadSize: { bytes: size } }),
       });
     })(),
-    setCombPosData: null as Promise<void> | null,
+    initThreads: nullify<Promise<void>>(),
+    setCombPosData: nullify<Promise<void>>(),
   };
 
   function logWasmAllocationInfo() {
@@ -182,7 +173,20 @@ async function main() {
 
     const { encode_gif, run_blueprint, set_comb_pos_data, set_signal_data } = await import("@/../pkg/anitorio_wasm");
 
-    if (evt.data.type === "chunkWritten") {
+    if (evt.data.nThreads) {
+      wasmReadyPromises.initThreads = (async () => {
+        const { nThreads } = evt.data;
+        const { init_rayon } = await import("@/../pkg/anitorio_wasm");
+        try {
+          const supportsThreads = await init_rayon(nThreads);
+          postMessage({ supportsThreads: { supportsThreads } });
+        } catch (error) {
+          console.warn("Rayon unavailable:", error);
+        }
+
+        postMessage("worker-ready");
+      })();
+    } else if (evt.data.type === "chunkWritten") {
       const pending = pendingWrites.get(evt.data.id);
       if (!pending) return;
 
@@ -202,6 +206,8 @@ async function main() {
       const { showPreview } = evt.data.showPreview;
       state.shouldShowPreview = showPreview;
     } else if (evt.data.generate) {
+      await wasmReadyPromises.initThreads;
+
       const { args: blueprintArgs, imageData }: { args: BlueprintArgs; imageData: Uint8Array | SharedArrayBuffer | File } =
         evt.data.generate;
       const { imageArgs, outputFormat } = blueprintArgs;

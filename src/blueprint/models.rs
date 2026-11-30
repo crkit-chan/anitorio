@@ -602,6 +602,7 @@ impl const From<CircuitNetworkSelection> for CircuitNetworkSelectionRepr {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[repr(transparent)]
 pub struct CircuitNetworkSelection(u8);
 impl const Default for CircuitNetworkSelection {
     fn default() -> Self {
@@ -611,10 +612,10 @@ impl const Default for CircuitNetworkSelection {
 impl Serialize for CircuitNetworkSelection {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         // Each network selection defaults to being on
-        let buf: &'static [u8] = match (self.red(), self.green()) {
-            (false, true) => crate::json_literal!(b"{\"red\":false}"),
-            (true, false) => crate::json_literal!(b"{\"green\":false}"),
-            (false, false) => crate::json_literal!(b"{\"red\":false,\"green\":false}"),
+        let buf: &'static [u8] = match *self {
+            Self::GREEN => crate::json_literal!(b"{\"red\":false}"),
+            Self::RED => crate::json_literal!(b"{\"green\":false}"),
+            Self::NONE => crate::json_literal!(b"{\"red\":false,\"green\":false}"),
             _ => crate::json_literal!(b"{}"),
         };
 

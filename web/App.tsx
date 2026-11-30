@@ -17,6 +17,7 @@ import { formatDuration, formatFileSize, kebabCaseToSentenceCase, useErrM, useLo
 import { getVideoData } from "@/worker";
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
+import { Portal } from "solid-js/web";
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -28,6 +29,8 @@ export interface AppProps {
   worker: Worker;
 }
 export default function App({ ref, streamingAvailable, worker }: AppProps) {
+  const autoGenerate = new URLSearchParams(window.location.search).get("auto-generate");
+
   // State
   const [formData, setFormData] = createStore(getInitialValues());
   const [currFile, setCurrFile] = createSignal<File | null>(null);
@@ -54,9 +57,25 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
   const [isPreviewPhase, setIsPreviewPhase] = createSignal(false);
   const [dimensions, setDimensions] = createSignal([0, 0]);
   const [useVideoPreview, setUseVideoPreview] = createSignal(false);
+  const [initialThreadCount, setInitialThreadCount] = createSignal<number>();
+  const [hasGenerated, setHasGenerated] = createSignal(false);
+  const [workerReady, setWorkerReady] = createSignal(false);
+
+  if (autoGenerate !== "always") {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("auto-generate");
+    history.replaceState(null, "", url);
+  }
+
+  createEffect(() => {
+    if (autoGenerate && currFile() && signalPresetRaw() && animationInfo() && workerReady() && timingSignals()) {
+      queueMicrotask(() => (document.querySelector("#submit") as HTMLButtonElement | null)?.click());
+    }
+  });
 
   let refBackground!: BackgroundApi;
   let refDialogLargeFile!: FactorioDialogDeleteApi;
+  let refDialogThreads!: FactorioDialogDeleteApi;
   let refFormContainer!: HTMLDivElement;
   let refToasts!: FactorioToastsApi;
   let refVideo!: HTMLVideoElement;
@@ -141,6 +160,8 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
     } else if (data.setUseVideoPreview) {
       const { useVideoPreview } = data.setUseVideoPreview;
       setUseVideoPreview(useVideoPreview);
+    } else if (data === "worker-ready") {
+      setWorkerReady(true);
     } else if (data.error) {
       showToast(data.error, { isError: true });
       setIsGenerating(false);
@@ -318,6 +339,16 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
       return;
     }
 
+    if (hasGenerated() && formData.nThreads > initialThreadCount()!) {
+      if (!autoGenerate) {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("auto-generate") !== "always") {
+          url.searchParams.append("auto-generate", "1");
+          history.pushState(null, "", url);
+        }
+      }
+      window.location.reload();
+    }
     if (!formData.streamingDownload) {
       async function requestPersistentStorage(): Promise<boolean> {
         const alreadyPersistent = await navigator.storage.persisted();
@@ -438,6 +469,8 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
       setIsGenerating(false);
       formRefs.submitButton.disabled = false;
     }
+
+    setHasGenerated(true);
   }
 
   function handleMouseDown(e: MouseEvent) {
@@ -502,6 +535,12 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
       formRefs.fileInput.setAttribute("aria-disabled", "true");
     } else {
       formRefs.fileInput.removeAttribute("aria-disabled");
+    }
+
+    if (!initialThreadCount()) {
+      const { nThreads } = formData;
+      setInitialThreadCount(nThreads);
+      worker.postMessage({ nThreads });
     }
     setInitialValues(formData);
   });
@@ -621,6 +660,13 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
 
   return (
     <>
+      <Portal>
+        <FactorioDialogDelete ref={(api) => (refDialogThreads = api)} onConfirm={() => window.location.reload()}>
+          <h2>Change number of threads?</h2>
+          <div class="text-white-500 text-center">This requires a full window reload.</div>
+        </FactorioDialogDelete>
+      </Portal>
+
       {/* This canvas is utility buffer canvas for generation */}
       <canvas
         class="hidden"

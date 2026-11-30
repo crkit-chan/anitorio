@@ -28,6 +28,7 @@ pub struct BlueprintArgs {
     pub include_power_poles:     bool,
     pub low_mem_usage:           bool,
     pub max_group_size:          Option<u8>,
+    pub n_threads:               u8,
     pub name:                    String,
     pub output_format:           OutputFormat,
     pub power_pole_name:         Option<RC<str>>,
@@ -39,7 +40,11 @@ pub struct BlueprintArgs {
     pub streaming_download:      bool,
     #[tsify(type = "Record<string, SignalID>")]
     pub timing_signals:          BTreeMap<String, RC<SignalID>>,
-    pub use_threads:             bool,
+}
+impl BlueprintArgs {
+    pub const fn uses_threads(&self) -> bool {
+        self.n_threads > 1
+    }
 }
 
 #[derive(Tsify, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]

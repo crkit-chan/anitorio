@@ -34,6 +34,7 @@ where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
 /// Checks if an Option is None or the default value for the type.
 #[inline]
 #[must_use]
+#[allow(clippy::ref_option, reason = "serde")]
 pub const fn is_none_or_default<T>(value: &Option<T>) -> bool
 where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
     if let Some(value) = value.as_ref() {
@@ -42,8 +43,8 @@ where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
     true
 }
 
-#[must_use]
 #[inline]
+#[must_use]
 pub fn now_ms() -> f64 {
     js_sys::Date::now()
 }
@@ -162,34 +163,6 @@ pub const unsafe fn raw_value_from_buf(buf: &[u8]) -> &serde_json::value::RawVal
 
     // SAFETY: RawValue is #[repr(transparent)] over str.
     unsafe { &*(std::ptr::from_ref::<str>(json) as *const serde_json::value::RawValue) }
-}
-
-#[inline]
-#[must_use]
-pub fn u8_histogram_4chunks(data: &[u8]) -> [u32; 256] {
-    let mut h = [[0_u32; 256]; 4];
-
-    let chunks = data.chunks_exact(4);
-    let remainder = chunks.remainder();
-
-    for chunk in chunks {
-        h[0][chunk[0] as usize] += 1;
-        h[1][chunk[1] as usize] += 1;
-        h[2][chunk[2] as usize] += 1;
-        h[3][chunk[3] as usize] += 1;
-    }
-
-    let mut result = [0_u32; 256];
-
-    for i in 0..256 {
-        result[i] = h[0][i] + h[1][i] + h[2][i] + h[3][i];
-    }
-
-    for &byte in remainder {
-        result[byte as usize] += 1;
-    }
-
-    result
 }
 
 #[inline]

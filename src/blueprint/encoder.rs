@@ -45,7 +45,7 @@ impl Write for ChannelWriter {
 
 #[cfg(feature = "threads")]
 fn compress(
-    mode: &CompressionMode, input: &Receiver<Vec<u8>>,
+    mode: &CompressionMode, n_threads: u8, input: &Receiver<Vec<u8>>,
     output: &Sender<Result<bytes::Bytes, String>>,
 ) -> io::Result<()> {
     let writer = ChannelWriter { tx: output.clone() };
@@ -56,7 +56,7 @@ fn compress(
             let base64 = EncoderWriter::new(writer, &STANDARD);
 
             let mut encoder = ParCompressBuilder::<Zlib>::new()
-                .num_threads(4)
+                .num_threads(usize::from(n_threads))
                 .map_err(|e| io::Error::other(e.to_string()))?
                 .compression_level(Compression::best())
                 .from_writer(base64);
@@ -72,7 +72,7 @@ fn compress(
         },
         CompressionMode::RawCompressed => {
             let mut encoder = ParCompressBuilder::<Zlib>::new()
-                .num_threads(4)
+                .num_threads(usize::from(n_threads))
                 .map_err(|e| io::Error::other(e.to_string()))?
                 .compression_level(Compression::best())
                 .from_writer(writer);
@@ -96,11 +96,11 @@ struct Compressor {
 }
 #[cfg(feature = "threads")]
 impl Compressor {
-    pub fn new(mode: CompressionMode) -> Self {
+    pub fn new(mode: CompressionMode, n_threads: u8) -> Self {
         let (input_tx, input_rx) = async_channel::bounded::<Vec<u8>>(4);
         let (output_tx, output_rx) = async_channel::unbounded::<Result<bytes::Bytes, String>>();
         spawn(move || {
-            if let Err(e) = compress(&mode, &input_rx, &output_tx) {
+            if let Err(e) = compress(&mode, n_threads, &input_rx, &output_tx) {
                 _ = futures_lite::future::block_on(output_tx.send(Err(e.to_string())));
             }
         });
@@ -170,8 +170,9 @@ impl<W: Write> io::Write for OutputWriter<'_, W> {
 }
 impl<W: Write> OutputWriter<'_, W> {
     #[cfg(feature = "threads")]
-    pub fn new_threaded_compressed(mode: CompressionMode, writer: W) -> Self {
-        Self::ThreadedCompressed { compressor: Compressor::new(mode), writer }
+    pub fn new_threaded(mode: CompressionMode, writer: W, n_threads: u8) -> Self {
+        let compressor = Compressor::new(mode, n_threads);
+        Self::ThreadedCompressed { compressor, writer }
     }
 
     #[cfg(feature = "threads")]
@@ -223,16 +224,16 @@ impl<'a, W: Write> BlueprintEncoder<'a, W> {
         }
         let writer = match args.output_format {
             #[cfg(feature = "threads")]
-            OutputFormat::Blueprint if args.use_threads => {
-                OutputWriter::new_threaded_compressed(CompressionMode::Blueprint, writer)
+            OutputFormat::Blueprint if args.uses_threads() => {
+                OutputWriter::new_threaded(CompressionMode::Blueprint, writer, args.n_threads)
             },
             OutputFormat::Blueprint => OutputWriter::Blueprint(Box::new(ZlibEncoder::new(
                 EncoderWriter::new(writer, &STANDARD),
                 Compression::best(),
             ))),
             #[cfg(feature = "threads")]
-            OutputFormat::RawCompressed if args.use_threads => {
-                OutputWriter::new_threaded_compressed(CompressionMode::RawCompressed, writer)
+            OutputFormat::RawCompressed if args.uses_threads() => {
+                OutputWriter::new_threaded(CompressionMode::RawCompressed, writer, args.n_threads)
             },
             OutputFormat::RawCompressed => {
                 OutputWriter::RawCompressed(ZlibEncoder::new(writer, Compression::best()))

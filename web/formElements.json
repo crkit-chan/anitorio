@@ -258,10 +258,12 @@
     "tooltip": "If enabled, the blueprint file will not be downloaded.",
     "splash": "Useful for testing purposes"
   },
-  "useThreads": {
-    "name": "Use Threads",
-    "type": "checkbox",
-    "tooltip": "If enabled, use a separate thread for running blueprint compression.",
+  "nThreads": {
+    "name": "Thread Count",
+    "type": "number",
+    "min": 1,
+    "max": 16,
+    "tooltip": "Set the number of threads to use for compression. Set to '1' to disable multi-threading.",
     "splash": "This feature is experimental and may not always work in all environments."
   },
   "detailedDescriptions": {
