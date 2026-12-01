@@ -14,7 +14,6 @@ use crate::blueprint::lamp::GenerateLampsOutput;
 use crate::callbacks::report_lamp_group;
 use crate::image_processing::frame_data::FrameData;
 use crate::image_processing::image_util::{color_frame_to_outputs, grayscale_frames_to_outputs};
-use crate::models::RawJsonString;
 use crate::prelude::*;
 use crate::util::format_duration;
 use crate::{boxed_slice, decider_cond};
@@ -27,7 +26,7 @@ const ENCODE_CHUNK_SIZE: usize = 100;
 /// we can batch more wires together for better speed.
 const WIRE_ENCODE_CHUNK_SIZE: usize = 5000;
 
-type SignalDataResult = (Box<[RC<SignalID>]>, RC<[RawJsonString]>);
+type SignalDataResult = (Box<[RC<SignalID>]>, RC<[Box<[u8]>]>);
 
 /// Precomputed transformation for flipping entities.
 #[derive(Clone, Copy, Default)]
@@ -95,7 +94,7 @@ pub struct BlueprintGenerator<'a> {
     signals:            Box<[RC<SignalID>]>,
     /// Stores the JSON representation of each signal for efficient JSON
     /// reproduction
-    signals_json:       RC<[RawJsonString]>,
+    signals_json_bytes: RC<[Box<[u8]>]>,
     state:              BlueprintState,
 }
 
@@ -214,7 +213,7 @@ impl<'a> BlueprintGenerator<'a> {
             occupied: PowerPoleOccupied::new(dvec2(0.0, -f64::from(args.display_margin_y)), args)?,
             position_transform: PositionTransform::new(args),
             signals,
-            signals_json,
+            signals_json_bytes: signals_json,
             state: BlueprintState::Start,
         })
     }
@@ -311,13 +310,7 @@ impl<'a> BlueprintGenerator<'a> {
         }
         signals.sort_by_key(|s| s.name.contains("parameter")); // Push "parameter" signals to end
 
-        let signals_str = (signals.iter().map(|sig| {
-            // SAFETY: Output returned from serialize_to_json_vec is valid JSON
-            let json_string = unsafe { String::from_utf8_unchecked(sig.serialize_to_json_bytes()) };
-            // SAFETY: Valid JSON
-            unsafe { serde_json::value::RawValue::from_string_unchecked(json_string) }
-        }))
-        .collect();
+        let signals_str = signals.iter().map(|s| s.serialize_to_json_bytes().into()).collect();
 
         Ok((signals, signals_str))
     }
@@ -554,7 +547,7 @@ impl<'a> BlueprintGenerator<'a> {
                     },
                 out_ent_ids: io_ents_n,
             } = generate_lamps(
-                RC::clone(&self.signals_json),
+                RC::clone(&self.signals_json_bytes),
                 uvec2(grp_width, self.dim.y),
                 matches!(self.args.image_args.mode, Mode::Static { combs: false, .. })
                     .then(|| RC::clone(curr_frame)), // Pass image data to lamp generation
@@ -619,27 +612,30 @@ impl<'a> BlueprintGenerator<'a> {
             }
             prev_top_right_lamp_ent_n = top_right_lamp_ent_n;
 
-            let mut vec_buf = Vec::<u8>::new();
-
-            if group_i > 0 {
-                vec_buf.extend_from_slice(b",");
-            }
-
             #[crate::perf("lamps to json")]
             {
+                let mut vec_buf = Vec::<u8>::new();
+
+                if group_i > 0 {
+                    vec_buf.extend_from_slice(b",");
+                }
+
                 for (i, mut en) in grp_lamps.into_iter().enumerate() {
                     if likely(i > 0) {
                         vec_buf.extend_from_slice(b",");
                     }
 
                     let pos = en.position;
-
                     occupied.request(pos); // Request powerage
                     en.position = self.position_transform.apply(pos);
                     en.serialize_to_json_bytes(&mut vec_buf);
 
-                    writer.write_all(&std::mem::take(&mut vec_buf))?;
+                    if i.is_multiple_of(16) {
+                        writer.write_all(&std::mem::take(&mut vec_buf))?;
+                    }
                 }
+
+                writer.write_all(&std::mem::take(&mut vec_buf))?;
             }
 
             ent_data.wires.extend(grp_lamp_wires.into_iter());
@@ -692,7 +688,7 @@ impl<'a> BlueprintGenerator<'a> {
                         en.set_control_behavior(ControlBehavior::ConstantCombinator { sections });
                     }
                 } else {
-                    let signal_list = RC::clone(&self.signals_json);
+                    let signal_list = RC::clone(&self.signals_json_bytes);
                     let conditions = match range.y - range.x {
                         1 => boxed_slice![
                             decider_cond!(RC::clone(&sig_p), ==, range.x.cast_signed())

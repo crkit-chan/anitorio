@@ -28,7 +28,7 @@ pub struct GenerateLampsOutput {
 /// top-right lamp entity.
 #[crate::perf("")]
 pub fn generate_lamps(
-    signals_json: RC<[RawJsonString]>, grid_dim: UVec2,
+    signals_json_bytes: RC<[Box<[u8]>]>, grid_dim: UVec2,
     curr_frame: Option<RC<image::DynamicImage>>, occupied: &mut PowerPoleOccupied, base_ent_n: u32,
     start_pos: DVec2, args: &BlueprintArgs,
 ) -> Result<GenerateLampsOutput, JsError> {
@@ -75,13 +75,13 @@ pub fn generate_lamps(
                 {
                     let frame = curr_frame.as_ref();
                     let frame =
-                        frame.ok_or_js_err("StaticImage without combintors requires a frame")?;
+                        frame.ok_or_js_err("StaticImage without combinators requires a frame")?;
                     let p = frame.get_pixel(c as u32, r as u32);
                     let [r, g, b, ..] = p.0;
 
-                    Color::rgb8_to_json_vec([r, g, b]).into_boxed_slice()
+                    Color::serialize_rgb8_to_json_bytes([r, g, b]).into_boxed_slice()
                 } else {
-                    signals_json[index].get().as_bytes().into()
+                    signals_json_bytes[index].clone()
                 },
             };
 

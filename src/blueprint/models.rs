@@ -11,7 +11,6 @@ use wasm_bindgen::prelude::*;
 use super::dvec2_xy;
 use crate::blueprint::data::{PrototypeData, with_prototype_data};
 use crate::blueprint::prelude::*;
-use crate::models::RawJsonString;
 use crate::prelude::*;
 use crate::util::{hash_f64, is_default, is_none_or_default, raw_value_from_buf};
 
@@ -199,7 +198,7 @@ pub struct BlueprintDeciderCombinatorEntity {
     pub position:      DVec2,
     pub conditions:    Box<[DeciderCombinatorCondition]>,
     pub indices:       Box<[(usize, i32)]>,
-    pub signal_list:   RC<[RawJsonString]>,
+    pub signal_list:   RC<[Box<[u8]>]>,
 }
 impl BlueprintDeciderCombinatorEntity {
     #[inline]
@@ -245,7 +244,7 @@ impl BlueprintDeciderCombinatorEntity {
                     buffer.extend_from_slice(b"{\"signal\":");
                 }
 
-                buffer.extend_from_slice(self.signal_list[indice].get().as_bytes());
+                buffer.extend_from_slice(&self.signal_list[indice]);
                 buffer.extend_from_slice(br#","copy_count_from_input":false,"constant":"#);
                 buffer.extend_from_slice(itoa_buf.format(constant).as_bytes());
             }
@@ -807,7 +806,7 @@ impl Color {
 
     #[inline]
     #[must_use]
-    pub fn rgb8_to_json_vec([r, g, b]: [u8; 3]) -> Vec<u8> {
+    pub fn serialize_rgb8_to_json_bytes([r, g, b]: [u8; 3]) -> Vec<u8> {
         let mut itoa_buf = itoa::Buffer::new();
         let mut output = Vec::<u8>::new();
 

@@ -206,8 +206,6 @@ pub struct EncodeGifArgs {
     pub speed: u8,
 }
 
-pub type RawJsonString = Box<serde_json::value::RawValue>;
-
 #[wasm_bindgen(typescript_custom_section)]
 const TS_TYPES: &str = r#"
 export type DVec2 = [number, number];
