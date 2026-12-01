@@ -616,14 +616,8 @@ impl<'a> BlueprintGenerator<'a> {
             {
                 let mut vec_buf = Vec::<u8>::new();
 
-                if group_i > 0 {
-                    vec_buf.extend_from_slice(b",");
-                }
-
                 for (i, mut en) in grp_lamps.into_iter().enumerate() {
-                    if likely(i > 0) {
-                        vec_buf.extend_from_slice(b",");
-                    }
+                    vec_buf.extend_from_slice(b",");
 
                     let pos = en.position;
                     occupied.request(pos); // Request powerage
@@ -631,7 +625,12 @@ impl<'a> BlueprintGenerator<'a> {
                     en.serialize_to_json_bytes(&mut vec_buf);
 
                     if i.is_multiple_of(16) {
-                        writer.write_all(&std::mem::take(&mut vec_buf))?;
+                        if group_i == 0 && i == 0 {
+                            // Write minus the leading comma
+                            writer.write_all(&std::mem::take(&mut vec_buf)[1..])?;
+                        } else {
+                            writer.write_all(&std::mem::take(&mut vec_buf))?;
+                        }
                     }
                 }
 
