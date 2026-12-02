@@ -1,7 +1,7 @@
 import type { BlueprintArgs, InitOutput } from "@/../pkg/anitorio_wasm";
 import { WASM_BUILD_ARGS } from "@/../pkg/build-info";
 import { BASE_URL, nullify } from "@/utils";
-import type { InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
+import type { CanvasSink, InputVideoTrack, WrappedCanvas } from "mediabunny";
 
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
 let hasHevcDecoder = false;
@@ -214,16 +214,14 @@ async function main() {
       const useJsDecodedVideo = imageArgs.mimeType.startsWith("video/");
       const useSparseDecoding = imageArgs.targetFps <= 10;
 
-      type SparseVideoSamples = ReturnType<VideoSampleSink["samplesAtTimestamps"]>;
-      type VideoSamples = ReturnType<VideoSampleSink["samples"]>;
-      type VideoSampleNext = ReturnType<VideoSamples["next"]>;
+      let currFrameIdx = 0;
+      let currSample: WrappedCanvas | null = null;
+      let duration: number | null = null;
+      let sink: CanvasSink | null = null;
+      let track: InputVideoTrack | null = null;
 
-      let videoDuration: number | null = null;
-
-      let videoSink: VideoSampleSink | null = null;
-      let videoSamples: ReturnType<VideoSampleSink["samples"]> | null = null;
-      let videoTrack: InputVideoTrack | null = null;
-      let sparseVideoSamples: SparseVideoSamples | null = null;
+      let samples: AsyncGenerator<WrappedCanvas> | null = null;
+      let sparseSamples: AsyncGenerator<WrappedCanvas | null> | null = null;
 
       // Clear canvas
       for (const [canvas, ctx] of [
@@ -236,75 +234,18 @@ async function main() {
       }
 
       if (useJsDecodedVideo) {
-        const { VideoSampleSink } = await import("mediabunny");
-
-        ({ videoTrack } = await getVideoData(new Blob([imageData as File])));
-
-        videoDuration = await videoTrack.computeDuration();
-        videoSink = new VideoSampleSink(videoTrack, { hardwareAcceleration: "prefer-hardware" });
-
-        if (useSparseDecoding) {
-          sparseVideoSamples = createSparseVideoSamples();
-        } else {
-          videoSamples = videoSink.samples();
-        }
+        ({ videoTrack: track } = await getVideoData(new Blob([imageData as File])));
+        duration = await track.computeDuration();
       }
 
-      const MAX_LOOKAHEAD_FRAMES = 50;
-      const MAX_VIDEO_MEMORY = 512 * 1024 * 1024; // 512 MiB
-
-      const videoSampleQueue: VideoSampleNext[] = [];
-
-      let currVideoSample: VideoSample | null = null;
-      let nextOutputTime = 0;
-      let videoEnded = false;
-      let videoLookahead: number | null = null;
-      let videoSampleTail: Promise<void> = Promise.resolve();
-
-      function createSparseVideoSamples(): SparseVideoSamples {
-        return videoSink!.samplesAtTimestamps(
+      function createSparseSamples(): AsyncGenerator<WrappedCanvas | null> {
+        return sink!.canvasesAtTimestamps(
           (function* () {
-            for (let i = 0; i / imageArgs.targetFps < videoDuration!; i++) {
+            for (let i = 0; i / imageArgs.targetFps < duration!; i++) {
               yield i / imageArgs.targetFps;
             }
           })(),
         );
-      }
-
-      function prefetchVideoSamples() {
-        while (videoSamples && !videoEnded && videoSampleQueue.length < (videoLookahead ?? 1)) {
-          const pending = videoSampleTail.then(async () => {
-            if (videoEnded) return { done: true, value: undefined } as Awaited<VideoSampleNext>;
-
-            const result = await videoSamples!.next();
-            if (result.done) {
-              videoEnded = true;
-            } else if (videoLookahead === null) {
-              const bytesPerFrame = result.value!.allocationSize();
-              videoLookahead = Math.min(MAX_LOOKAHEAD_FRAMES, Math.max(1, Math.floor(MAX_VIDEO_MEMORY / bytesPerFrame)));
-            }
-
-            return result;
-          });
-
-          videoSampleTail = pending.then(
-            () => {},
-            () => {},
-          ); // Keep calls to the iterator sequential, even if a request rejects.
-
-          videoSampleQueue.push(pending);
-        }
-      }
-
-      async function getNextVideoSample(): VideoSampleNext {
-        prefetchVideoSamples();
-
-        const pending = videoSampleQueue.shift();
-        if (!pending) return { done: true, value: undefined } as Awaited<VideoSampleNext>;
-
-        const result = await pending;
-        prefetchVideoSamples(); // Refill the queue as soon as a frame is consumed.
-        return result;
       }
 
       // Safe to do this now as we've already waited for init()
@@ -316,10 +257,6 @@ async function main() {
       }
 
       await wasmReadyPromises.setCombPosData;
-
-      if (useJsDecodedVideo) {
-        prefetchVideoSamples();
-      }
 
       try {
         if (blueprintArgs.streamingDownload) {
@@ -423,54 +360,71 @@ async function main() {
           },
           async getNextFrame({ inBuffer, dimensions, useSparseDecoding: useSparse = useSparseDecoding }) {
             try {
-              const frameInterval = 1 / imageArgs.targetFps;
+              const [width, height] = dimensions!;
+              const targetTimestamp = currFrameIdx / imageArgs.targetFps;
 
               // Stop only when the output timeline reaches the video duration.
-              if (nextOutputTime >= videoDuration!) {
-                currVideoSample?.close();
-                currVideoSample = null;
+              if (targetTimestamp >= duration!) {
+                currSample = null;
                 return { isFinished: true };
               }
 
-              let sample: VideoSample;
+              // Lazy init so we can set dimensions
+              if (!sink) {
+                const { CanvasSink } = await import("mediabunny");
+                sink = new CanvasSink(track!, {
+                  fit: "contain",
+                  width,
+                  height,
+                  poolSize: 2,
+                  decoderOptions: { hardwareAcceleration: "prefer-hardware" },
+                });
 
-              if (useSparse) {
-                sparseVideoSamples ??= createSparseVideoSamples();
-
-                const result = await sparseVideoSamples!.next();
-                if (result.done || !result.value) return { isFinished: true };
-
-                sample = result.value;
-              } else {
-                while (!currVideoSample || nextOutputTime >= currVideoSample.timestamp + currVideoSample.duration) {
-                  currVideoSample?.close();
-                  currVideoSample = null;
-
-                  const result = await getNextVideoSample();
-                  if (result.done) return { isFinished: true };
-                  currVideoSample = result.value!;
+                if (!useSparse) {
+                  samples = sink.canvases();
                 }
-
-                sample = currVideoSample;
               }
 
-              const [width, height] = dimensions!;
+              if (useSparse) {
+                sparseSamples ??= createSparseSamples();
+
+                const result = await sparseSamples!.next();
+
+                if (result.done || !result.value) {
+                  return { isFinished: true };
+                }
+
+                currSample = result.value;
+              } else {
+                // Find the source frame covering targetTimestamp.
+                while (!currSample || currSample.timestamp + currSample.duration <= targetTimestamp) {
+                  currSample = null; // Clear referenes to current sample
+
+                  const result = await samples!.next();
+
+                  if (result.done || !result.value) {
+                    return { isFinished: true };
+                  }
+
+                  currSample = result.value!;
+                }
+              }
+
               const { sourceCanvas, sourceCtx } = state;
               if (!sourceCanvas || !sourceCtx) throw new Error("Canvas is not initialized");
               (sourceCanvas.width !== width || sourceCanvas.height !== height) && Object.assign(sourceCanvas, { width, height });
 
-              sample.draw(sourceCtx, 0, 0, width, height);
-
-              const pixels = sourceCtx.getImageData(0, 0, width, height).data;
+              const ctx = currSample.canvas.getContext("2d", { willReadFrequently: true }) as
+                | CanvasRenderingContext2D
+                | OffscreenCanvasRenderingContext2D;
+              const pixels = ctx.getImageData(0, 0, width, height).data;
               const dest = new Uint8Array(inBuffer.memory.buffer, inBuffer.ptr, inBuffer.len);
               if (pixels.byteLength > dest.byteLength) throw new Error("Video frame exceeds WASM buffer capacity");
-
               dest.set(pixels);
 
-              const timestamp = nextOutputTime;
-              nextOutputTime += frameInterval;
+              currFrameIdx++;
 
-              return { isFinished: false, duration: 1 / imageArgs.targetFps, timestamp };
+              return { isFinished: false, duration: 1 / imageArgs.targetFps, timestamp: currSample.timestamp };
             } catch (e) {
               console.error(e);
               throw e;
@@ -487,17 +441,10 @@ async function main() {
           },
           async resetGenerator() {
             if (useJsDecodedVideo) {
-              await videoSampleTail;
-
-              videoSampleQueue.length = 0; // clear samples
-              videoSamples = videoSink!.samples();
-              currVideoSample = null;
-              nextOutputTime = 0;
-              videoEnded = false;
-              videoLookahead = null;
-              videoSampleTail = Promise.resolve();
-
-              prefetchVideoSamples();
+              currFrameIdx = 0;
+              currSample = null;
+              samples?.return(null);
+              sparseSamples?.return(null);
             }
           },
           jsYield: () => new Promise((resolve) => (syncQ.push(resolve), syncChannel.port2.postMessage(null))),

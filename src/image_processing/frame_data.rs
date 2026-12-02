@@ -236,7 +236,12 @@ impl<'a> FrameData<'a> {
             let Some(FrameWithTime(f, timestamp)) = self.decoder.next_frame().await? else {
                 return Ok(None);
             };
-            img = Some(RC::new(self.convert_frame(f.into_buffer())?));
+            img = Some(RC::new({
+                let mut img = f.into_buffer();
+                self.convert_frame(&mut img)?;
+                img
+            }));
+
             self.curr_n_us = timestamp;
         } else if unlikely(self.out_frame_i == 0) {
             self.fps_timer = now_ms();
@@ -270,7 +275,11 @@ impl<'a> FrameData<'a> {
                 };
                 self.curr_n_us = timestamp + Duration::from(frame.delay()).as_micros() as u64;
 
-                let img = self.convert_frame(frame.into_buffer())?;
+                let img = {
+                    let mut img = frame.into_buffer();
+                    self.convert_frame(&mut img)?;
+                    img
+                };
                 self.prev_img = Some((RC::new(img), self.curr_n_us));
                 self.in_frame_i += 1;
             }
@@ -331,15 +340,12 @@ impl<'a> FrameData<'a> {
     /// Converts the input frame to the target output using the specified
     /// settings.
     // #[crate::perf("")]
-    pub fn convert_frame(
-        &mut self, buf: image::DynamicImage,
-    ) -> Result<image::DynamicImage, JsError> {
-        let mut img = image::DynamicImage::ImageRgba8(buf.into_rgba8());
+    pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
         let out_dim = self.out_dim_raw.round().as_uvec2();
 
         // 1. Apply custom filters.
         for f in &self.args.filters {
-            img = match *f {
+            *img = match *f {
                 ImageFilter::Blur(sigma) => img.blur(sigma),
                 ImageFilter::Brightness(value) => img.brighten(value),
                 ImageFilter::Contrast(c) => img.adjust_contrast(c),
@@ -349,7 +355,7 @@ impl<'a> FrameData<'a> {
         }
 
         // 2. Resample after filters, but before grayscale to preserve detail.
-        img = match self.args.resampling_filter {
+        *img = match self.args.resampling_filter {
             ResamplingFilter::Thumbnail => img.thumbnail(out_dim.x, out_dim.y),
             filter => img.resize(out_dim.x, out_dim.y, match filter {
                 ResamplingFilter::Catrom => image::imageops::CatmullRom,
@@ -363,7 +369,7 @@ impl<'a> FrameData<'a> {
 
         // 3. Grayscale after resampling
         if self.args.grayscale_bits > 0 {
-            let mut luma = img.into_luma8(); // Luma after resize
+            let mut luma = img.to_luma8(); // Luma after resize
             match self.args.grayscale_bits {
                 1 => {
                     for p in luma.as_mut() {
@@ -378,20 +384,20 @@ impl<'a> FrameData<'a> {
                 8 => {},
                 _ => unreachable!(),
             }
-            img = image::DynamicImage::ImageLuma8(luma);
+            *img = image::DynamicImage::ImageLuma8(luma);
         }
 
         // 4. Lossless operations
         if self.args.flip.x() {
-            imageops::flip_horizontal_in_place(&mut img);
+            imageops::flip_horizontal_in_place(img);
         }
         if self.args.flip.y() {
-            imageops::flip_vertical_in_place(&mut img);
+            imageops::flip_vertical_in_place(img);
         }
         match self.args.rotate as u16 {
-            90 => img = img.rotate90(),
-            180 => imageops::rotate180_in_place(&mut img),
-            270 => img = img.rotate270(),
+            90 => *img = img.rotate90(),
+            180 => imageops::rotate180_in_place(img),
+            270 => *img = img.rotate270(),
             _ => (),
         }
 
@@ -403,7 +409,13 @@ impl<'a> FrameData<'a> {
             );
             self.latest_indices = Some(indices.clone());
 
-            match img {
+            match *img {
+                image::DynamicImage::ImageRgb8(ref mut inner) => {
+                    let colors = palette.get_colors();
+                    for (pixel, v) in inner.pixels_mut().zip(indices) {
+                        *pixel = image::Rgb(colors[v as usize]);
+                    }
+                },
                 image::DynamicImage::ImageRgba8(ref mut inner) => {
                     let colors = palette.get_colors();
                     for (pixel, v) in inner.pixels_mut().zip(indices) {
@@ -420,7 +432,7 @@ impl<'a> FrameData<'a> {
                 _ => err_js!("Expected Rgba8 or Luma8, got '{:?}'", img.color()),
             }
         }
-        Ok(img)
+        Ok(())
     }
 
     /// Packs palette frames into output signals by bit-packing palette indices.

@@ -305,7 +305,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
           return;
         }
 
-        console.log(now, metadata);
+        // console.log(now, metadata);
         refVideo.requestVideoFrameCallback(onFrame);
       };
 
