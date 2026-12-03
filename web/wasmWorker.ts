@@ -1,4 +1,4 @@
-import type { BlueprintArgs, InitOutput, RunBlueprintCallbacks } from "@/../pkg/anitorio_wasm";
+import type { BlueprintArgs, InitOutput } from "@/../pkg/anitorio_wasm";
 import { WASM_BUILD_ARGS } from "@/../pkg/build-info";
 import { BASE_URL, nullify } from "@/utils";
 
@@ -10,21 +10,11 @@ let appPort: MessagePort;
 let videoPort: MessagePort;
 let writerPort: MessagePort;
 
-type VideoWorkerResponse<T = unknown> = {
-  id: number;
-  result?: T;
-  error?: string;
-};
+type VideoWorkerResponse<T = unknown> = { id: number; result?: T; error?: string };
 
 let nextRequestId = 0;
 
-const pending = new Map<
-  number,
-  {
-    resolve: (value: any) => void;
-    reject: (error: Error) => void;
-  }
->();
+const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
 
 function videoRequest<T>(type: string, data?: unknown): Promise<T> {
   const id = nextRequestId++;
@@ -147,7 +137,13 @@ async function main() {
   let writerReady: Promise<void> = Promise.resolve();
   let currFrameIdx = 0;
 
-  const state = { shouldShowPreview: false };
+  const state = {
+    canvas: nullify<OffscreenCanvas>(),
+    ctx: nullify<OffscreenCanvasRenderingContext2D>(),
+    sourceCanvas: nullify<OffscreenCanvas>(),
+    sourceCtx: nullify<OffscreenCanvasRenderingContext2D>(),
+    shouldShowPreview: false,
+  };
   const waitForWriterReady = () => new Promise<void>((resolve) => (writerReadyResolve = resolve));
 
   const pendingWrites = new Map();
@@ -179,6 +175,19 @@ async function main() {
     pending.clear();
   };
 
+  writerPort.onmessage = (evt) => {
+    if (evt.data.type === "chunkWritten") {
+      const pending = pendingWrites.get(evt.data.id);
+      if (!pending) return;
+
+      pendingWrites.delete(evt.data.id);
+      evt.data.error ? pending.reject(new Error(evt.data.error)) : pending.resolve();
+    } else if (evt.data.type === "writerReady") {
+      writerReadyResolve?.();
+      writerReadyResolve = null;
+    }
+  };
+
   // Immediately add event listeners
   appPort.onmessage = async (evt) => {
     await wasmReadyPromises.init;
@@ -191,25 +200,21 @@ async function main() {
         const { init_rayon } = await import("@/../pkg/anitorio_wasm");
         try {
           const supportsThreads = await init_rayon(nThreads);
-          postMessage({ supportsThreads: { supportsThreads } });
+          appPort.postMessage({ supportsThreads: { supportsThreads } });
         } catch (error) {
           console.warn("Rayon unavailable:", error);
         }
 
-        postMessage("worker-ready");
+        appPort.postMessage("worker-ready");
       })();
-    } else if (evt.data.type === "chunkWritten") {
-      const pending = pendingWrites.get(evt.data.id);
-      if (!pending) return;
-
-      pendingWrites.delete(evt.data.id);
-      evt.data.error ? pending.reject(new Error(evt.data.error)) : pending.resolve();
     } else if (evt.data.canvas) {
       const { canvas } = evt.data.canvas;
-      videoPort.postMessage({ canvas }, [canvas]);
+      state.canvas = canvas;
+      state.ctx = state.canvas!.getContext("2d", { willReadFrequently: true });
     } else if (evt.data.sourceCanvas) {
       const { canvas } = evt.data.sourceCanvas;
-      videoPort.postMessage({ sourceCanvas: canvas }, [canvas]);
+      state.sourceCanvas = canvas;
+      state.sourceCtx = state.sourceCanvas!.getContext("2d", { willReadFrequently: true });
     } else if (evt.data.showPreview) {
       const { showPreview } = evt.data.showPreview;
       state.shouldShowPreview = showPreview;
@@ -261,17 +266,6 @@ async function main() {
             : imageData instanceof SharedArrayBuffer
               ? new Uint8Array(imageData)
               : null;
-
-        const onNextFrame: RunBlueprintCallbacks["getNextFrame"] = async function onNextFrame({ dimensions, inBuffer }) {
-          const [width, height] = dimensions!;
-          const ctx = currSample.canvas.getContext("2d", { willReadFrequently: true }) as
-            | CanvasRenderingContext2D
-            | OffscreenCanvasRenderingContext2D;
-          const pixels = ctx.getImageData(0, 0, width, height).data;
-          const dest = new Uint8Array(inBuffer.memory.buffer, inBuffer.ptr, inBuffer.len);
-          if (pixels.byteLength > dest.byteLength) throw new Error("Video frame exceeds WASM buffer capacity");
-          dest.set(pixels);
-        };
 
         const { imageArgs } = blueprintArgs;
 
@@ -336,7 +330,7 @@ async function main() {
               ctx.clearRect(0, 0, outWidth, outHeight);
               ctx.translate(outWidth / 2, outHeight / 2);
 
-              postMessage({ dimensions: { dimensions: [outWidth, outHeight] } });
+              appPort.postMessage({ dimensions: { dimensions: [outWidth, outHeight] } });
 
               if (imageArgs.flip !== "none") {
                 const flipMap: Record<string, [number, number]> = { both: [-1, -1], x: [-1, 1], y: [1, -1] };
@@ -353,13 +347,24 @@ async function main() {
             }
           },
           async getNextFrame({ inBuffer, dimensions, useSparseDecoding: useSparse = useSparseDecoding }) {
-            const result = await videoRequest<{ isFinished: boolean; timestamp?: number; duration?: number }>("get-frame", {
+            const requestStart = performance.now();
+
+            const result = await videoRequest<{
+              isFinished: boolean;
+              timestamp?: number;
+              duration?: number;
+            }>("get-frame", {
               index: currFrameIdx,
+              consumedIndex: currFrameIdx > 0 ? currFrameIdx - 1 : undefined,
               memory: inBuffer.memory.buffer as SharedArrayBuffer,
               ptr: inBuffer.ptr,
               len: inBuffer.len,
               dimensions,
             });
+
+            const requestDuration = performance.now() - requestStart;
+
+            console.log(requestDuration);
 
             if (result.isFinished) return { isFinished: true };
 
@@ -397,9 +402,6 @@ async function main() {
       }
     } else if (evt.data.signalPresetRaw) {
       set_signal_data(evt.data.signalPresetRaw);
-    } else if (evt.data.type === "writerReady") {
-      writerReadyResolve?.();
-      writerReadyResolve = null;
     } else if (evt.data.wasmMemoryUsage) {
     } else {
       console.error("Worker: Unhandled message", evt.data);

@@ -1,4 +1,4 @@
-import type { CanvasSink, InputVideoTrack, WrappedCanvas } from "mediabunny";
+import type { InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const DEFAULT_MAX_BUFFERED_FRAMES = 4;
@@ -7,13 +7,12 @@ let hasHevcDecoder = false;
 let wasmPort: MessagePort;
 
 export type VideoWorkerInitRequest = {
-  dimensions: [number, number];
   file: Blob;
   maxBufferedFrames?: number;
   targetFps: number;
 };
 export type VideoWorkerGetFrameRequest = {
-  dimensions: [width: number, height: number];
+  consumedIndex?: number;
   index: number;
   len: number;
   memory: SharedArrayBuffer;
@@ -27,18 +26,55 @@ export type VideoWorkerRequest =
   | { id: number; type: "dispose" };
 
 export type VideoWorkerResponse = { id: number; result?: unknown; error?: string };
-type CachedFrame = { pixels: Uint8ClampedArray<ArrayBufferLike>; timestamp: number; duration: number };
+type CachedFrame = {
+  sample: VideoSample;
+  timestamp: number;
+  duration: number;
+};
 
 type VideoState = {
+  codedHeight: number;
+  codedWidth: number;
   duration: number;
-  height: number;
   maxBufferedFrames: number;
-  samples: AsyncGenerator<WrappedCanvas>;
-  sink: CanvasSink;
+  samples: AsyncGenerator<VideoSample>;
+  sink: VideoSampleSink;
   targetFps: number;
   track: InputVideoTrack;
-  width: number;
 };
+
+type Timing = {
+  count: number;
+  total: number;
+  max: number;
+};
+
+const timings: Record<string, Timing> = {};
+
+function recordTiming(name: string, start: number) {
+  const elapsed = performance.now() - start;
+  const timing = (timings[name] ??= { count: 0, total: 0, max: 0 });
+
+  timing.count++;
+  timing.total += elapsed;
+  timing.max = Math.max(timing.max, elapsed);
+}
+
+function logTimings() {
+  console.table(
+    Object.fromEntries(
+      Object.entries(timings).map(([name, t]) => [
+        name,
+        {
+          count: t.count,
+          avgMs: +(t.total / t.count).toFixed(2),
+          maxMs: +t.max.toFixed(2),
+          totalMs: +t.total.toFixed(2),
+        },
+      ]),
+    ),
+  );
+}
 
 let state: VideoState | null = null;
 
@@ -54,7 +90,7 @@ let disposed = false;
 let outstandingFrameIdx: number | null = null;
 let fatalError: string | null = null;
 
-let currentSample: WrappedCanvas | null = null;
+let currentSample: VideoSample | null = null;
 
 const waiters = new Set<() => void>();
 
@@ -68,9 +104,27 @@ function waitForChange(): Promise<void> {
 }
 
 function releaseFrame(frame: CachedFrame) {
-  // Release the canvas backing resource.
-  // frame.canvas.width = 0;
-  // frame.canvas.height = 0;
+  frame.sample.close();
+}
+
+async function advanceSample(samples: AsyncGenerator<VideoSample>): Promise<boolean> {
+  const previous = currentSample;
+  const start = performance.now();
+
+  try {
+    const result = await samples.next();
+    currentSample = result.done ? null : (result.value ?? null);
+
+    if (!currentSample) {
+      finished = true;
+      return false;
+    }
+
+    return true;
+  } finally {
+    recordTiming("samples.next()", start);
+    previous?.close();
+  }
 }
 
 function clearFrames() {
@@ -117,40 +171,29 @@ export async function getVideoTrack(file: Blob): Promise<InputVideoTrack> {
 async function initialize(data: VideoWorkerInitRequest) {
   if (state) throw new Error("Video worker is already initialized");
 
-  const { file, dimensions, targetFps } = data;
+  const { file, targetFps } = data;
   if (!(file instanceof Blob)) throw new Error("Invalid video Blob");
   if (!Number.isFinite(targetFps) || targetFps <= 0) throw new Error("Invalid target FPS");
-
-  const [width, height] = dimensions;
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error("Invalid video dimensions");
 
   const track = await getVideoTrack(file);
   const duration = await track.computeDuration();
   if (!Number.isFinite(duration) || duration <= 0) throw new Error("Invalid video duration");
 
-  const { CanvasSink } = await import("mediabunny");
-  const sink = new CanvasSink(track, {
-    fit: "contain",
-    width,
-    height,
+  const { VideoSampleSink } = await import("mediabunny");
+  const sink = new VideoSampleSink(track, { hardwareAcceleration: "prefer-hardware" });
+  const maxBufferedFrames = data.maxBufferedFrames ?? DEFAULT_MAX_BUFFERED_FRAMES;
 
-    // The source canvas is copied into our own cache before
-    // requesting another sample, so a small pool is sufficient.
-    poolSize: 2,
-
-    decoderOptions: { hardwareAcceleration: "prefer-hardware" },
-  });
-
+  const codedWidth = await track.getCodedWidth();
+  const codedHeight = await track.getCodedHeight();
   state = {
-    ...(state ?? {}),
     track,
     sink,
-    samples: sink.canvases(),
+    samples: sink.samples(),
     duration,
-    width,
-    height,
     targetFps,
-    maxBufferedFrames: data.maxBufferedFrames ?? DEFAULT_MAX_BUFFERED_FRAMES,
+    maxBufferedFrames,
+    codedWidth,
+    codedHeight,
   };
   if (!Number.isInteger(state.maxBufferedFrames) || state.maxBufferedFrames < 1) throw new Error("Invalid maximum buffered frame count");
 
@@ -169,19 +212,13 @@ async function initialize(data: VideoWorkerInitRequest) {
 
   // Start decoding immediately, without blocking initialization.
   void produceFrames();
-  return { duration, dimensions, targetFps, maxBufferedFrames: state.maxBufferedFrames, totalFrames: Math.ceil(duration * targetFps) };
-}
-
-function readFrame(sample: WrappedCanvas): Uint8ClampedArray {
-  const { width, height } = state!;
-
-  const ctx = sample.canvas.getContext("2d", {
-    willReadFrequently: true,
-  });
-
-  if (!ctx) throw new Error("Failed to get frame canvas context");
-
-  return ctx.getImageData(0, 0, width, height).data;
+  return {
+    duration,
+    dimensions: [codedWidth, codedHeight],
+    targetFps,
+    maxBufferedFrames: state.maxBufferedFrames,
+    totalFrames: Math.ceil(duration * targetFps),
+  };
 }
 
 /**
@@ -204,36 +241,26 @@ async function produceFrames() {
       }
 
       // Obtain the first sample lazily.
-      if (!currentSample) {
-        const result = await samples.next();
-        if (result.done || !result.value) {
-          finished = true;
-          break;
-        }
-        currentSample = result.value;
+      if (!currentSample && !(await advanceSample(samples))) {
+        break;
       }
-
       // Advance until we find the source frame covering the
       // requested output timestamp.
       while (currentSample && currentSample.timestamp + currentSample.duration <= targetTimestamp) {
-        const result = await samples.next();
-        if (result.done || !result.value) {
-          currentSample = null;
-          finished = true;
-          break;
-        }
-        currentSample = result.value;
+        if (!(await advanceSample(samples))) break;
       }
 
       if (finished || !currentSample) break;
 
-      // Snapshot BEFORE advancing the generator again.
-      const pixels = readFrame(currentSample);
+      const cloneStart = performance.now();
+
       frames.set(nextFrameIdx, {
-        pixels,
-        timestamp: currentSample.timestamp,
-        duration: 1 / targetFps,
+        sample: currentSample.clone(),
+        timestamp: targetTimestamp,
+        duration: Math.min(1 / targetFps, duration - targetTimestamp),
       });
+
+      recordTiming("sample.clone()", cloneStart);
 
       nextFrameIdx++;
       notifyWaiters();
@@ -270,59 +297,45 @@ async function waitForFrame(index: number): Promise<CachedFrame | null> {
  */
 async function getFrame(data: VideoWorkerGetFrameRequest) {
   if (!state) throw new Error("Video worker is not initialized");
-
-  // A new request implicitly acknowledges that WASM has finished
-  // consuming the previous frame.
-  if (outstandingFrameIdx !== null) {
-    const previousIndex = outstandingFrameIdx;
-    const previous = frames.get(previousIndex);
-
-    if (previous) {
-      releaseFrame(previous);
-      frames.delete(previousIndex);
-    }
-
-    outstandingFrameIdx = null;
-    consumedFrameIdx = previousIndex + 1;
-
-    // Make room for another buffered frame.
-    void produceFrames();
-  }
-
-  // Validate against the consumer's counter, NOT the producer's.
+  if (outstandingFrameIdx !== null) throw new Error(`Frame ${outstandingFrameIdx} has not been consumed`);
   if (data.index !== consumedFrameIdx) throw new Error(`Expected frame ${consumedFrameIdx}, got ${data.index}`);
 
-  // Wait until this frame is buffered.
+  const waitStart = performance.now();
   const frame = await waitForFrame(data.index);
+  recordTiming("waitForFrame()", waitStart);
+
   if (!frame) return { isFinished: true };
-
-  const [width, height] = data.dimensions ?? [state.width, state.height];
-  const requiredBytes = width * height * 4;
-
-  console.log(width, height);
-
   if (!(data.memory instanceof SharedArrayBuffer)) throw new Error("Expected SharedArrayBuffer");
+
+  const sample = frame.sample;
+
+  // copyTo() uses the visible rectangle by default.
+  const width = sample.visibleRect.width;
+  const height = sample.visibleRect.height;
+  const requiredBytes = sample.allocationSize({ format: "RGBA" });
+
   if (data.len < requiredBytes) throw new Error(`Input buffer too small: ${data.len} < ${requiredBytes}`);
-  if (data.ptr < 0 || data.len < 0 || data.ptr + requiredBytes > data.memory.byteLength)
-    throw new Error("Input buffer is outside WASM memory");
+  if (data.ptr < 0 || data.ptr + requiredBytes > data.memory.byteLength) throw new Error("Input buffer is outside WASM memory");
 
   const destination = new Uint8Array(data.memory, data.ptr, requiredBytes);
+  const copyStart = performance.now();
 
-  if (frame.pixels.length !== destination.length) {
-    throw new Error(
-      `Frame size mismatch: source=${frame.pixels.length} bytes, ` +
-        `destination=${destination.length} bytes, ` +
-        `source dimensions=${state.width}x${state.height}, ` +
-        `destination dimensions=${width}x${height}`,
-    );
-  }
+  await sample.copyTo(destination, { format: "RGBA" });
 
-  destination.set(frame.pixels);
+  recordTiming("sample.copyTo()", copyStart);
 
   outstandingFrameIdx = data.index;
 
-  const { timestamp, duration } = frame;
-  return { isFinished: false, index: data.index, timestamp, duration };
+  return {
+    isFinished: false,
+    index: data.index,
+    timestamp: frame.timestamp,
+    duration: frame.duration,
+    dimensions: [width, height],
+    rotation: sample.rotation,
+    flip: sample.flip,
+    pixelAspectRatio: sample.pixelAspectRatio,
+  };
 }
 
 /**
@@ -355,22 +368,41 @@ async function dispose() {
 
   try {
     await state?.samples.return(undefined);
-  } catch {} // Ignore errors while closing an iterator.
+  } catch {}
 
-  state = null;
+  currentSample?.close();
   currentSample = null;
 
-  producing = false;
+  state = null;
   outstandingFrameIdx = null;
 
   return { disposed: true };
 }
 
 async function handleRequest(request: VideoWorkerRequest) {
-  if (request.type === "init") return initialize(request.data);
-  if (request.type === "get-frame") return getFrame(request.data);
-  if (request.type === "frame-consumed") return frameConsumed(request.data.index);
-  if (request.type === "dispose") return dispose();
+  const start = performance.now();
+
+  try {
+    if (request.type === "get-frame") {
+      if (request.data.consumedIndex !== undefined) {
+        frameConsumed(request.data.consumedIndex);
+      }
+
+      return await getFrame(request.data);
+    }
+
+    if (request.type === "init") return initialize(request.data);
+    if (request.type === "frame-consumed") return frameConsumed(request.data.index);
+    if (request.type === "dispose") return dispose();
+  } finally {
+    if (request.type === "get-frame") {
+      recordTiming("get-frame handler", start);
+
+      if (request.data.index % 120 === 119) {
+        logTimings();
+      }
+    }
+  }
 }
 
 scope.onmessage = async (evt) => {
