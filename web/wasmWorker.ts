@@ -1,44 +1,43 @@
-import type { BlueprintArgs, InitOutput } from "@/../pkg/anitorio_wasm";
+import type { BlueprintArgs, InitOutput, RunBlueprintCallbacks } from "@/../pkg/anitorio_wasm";
 import { WASM_BUILD_ARGS } from "@/../pkg/build-info";
 import { BASE_URL, nullify } from "@/utils";
-import type { CanvasSink, InputVideoTrack, WrappedCanvas } from "mediabunny";
 
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
-let hasHevcDecoder = false;
 let wasm: InitOutput | null = null;
 let WasmTracingAllocator: (typeof import("@/wasm-tracing-allocator/hooks"))["WasmTracingAllocator"] | null = null;
 
-export async function getVideoData(source: Blob) {
-  async function getData() {
-    const { ALL_FORMATS, BlobSource, Input } = await import("mediabunny");
-    const videoInput = new Input({ source: new BlobSource(source), formats: ALL_FORMATS });
-    const videoTrack = await videoInput.getPrimaryVideoTrack();
-    if (!videoTrack) throw new Error("No video track found");
-    return { videoInput, videoTrack };
+let appPort: MessagePort;
+let videoPort: MessagePort;
+let writerPort: MessagePort;
+
+type VideoWorkerResponse<T = unknown> = {
+  id: number;
+  result?: T;
+  error?: string;
+};
+
+let nextRequestId = 0;
+
+const pending = new Map<
+  number,
+  {
+    resolve: (value: any) => void;
+    reject: (error: Error) => void;
   }
+>();
 
-  let { videoInput, videoTrack } = await getData();
-
-  if (!(await videoTrack.canDecode())) {
-    const codec = await videoTrack?.getCodec();
-
-    if (codec === "hevc" && !hasHevcDecoder) {
-      const { registerHevcDecoder } = await import("@hevcjs/mediabunny-plugin");
-      await registerHevcDecoder({ workerUrl: `${import.meta.env.BASE_URL}hevcjs/decode-worker.js` });
-
-      ({ videoTrack } = await getData());
-
-      // Check again now that the HEVC decoder is registered.
-      if (!(await videoTrack.canDecode())) throw new Error("HEVC decoding is unavailable.");
-
-      hasHevcDecoder = true;
-    } else {
-      throw new Error(`This browser cannot decode this video with format ${await videoTrack.getCodecParameterString()}`);
-    }
-  }
-
-  return { videoInput, videoTrack };
+function videoRequest<T>(type: string, data?: unknown): Promise<T> {
+  const id = nextRequestId++;
+  return new Promise<T>((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    videoPort.postMessage({ id, type, data });
+  });
 }
+
+self.onmessage = (evt) => {
+  if (evt.data.ports) ({ appPort, videoPort, writerPort } = evt.data.ports);
+  else if (evt.data === "start") main();
+};
 
 async function main() {
   let prevMemoryUsage = 0;
@@ -86,7 +85,7 @@ async function main() {
               bytes: wasm?.memory.buffer.byteLength ?? 0,
               commited: WasmTracingAllocator?.getTotalAllocated(),
             };
-            postMessage({ wasmMemoryUsage });
+            appPort.postMessage({ wasmMemoryUsage });
           });
           WasmTracingAllocator?.addListener("dealloc", ({ size, getStack }) => {
             // if (size > 100000) {
@@ -101,7 +100,7 @@ async function main() {
               bytes: wasm?.memory.buffer.byteLength ?? 0,
               commited: WasmTracingAllocator?.getTotalAllocated(),
             };
-            postMessage({ wasmMemoryUsage });
+            appPort.postMessage({ wasmMemoryUsage });
           });
         }
       }
@@ -112,7 +111,7 @@ async function main() {
         if (!WasmTracingAllocator && bytes === prevMemoryUsage) return;
 
         prevMemoryUsage = bytes;
-        postMessage({ wasmMemoryUsage });
+        appPort.postMessage({ wasmMemoryUsage });
       }, 50);
 
       const { default: init, init: prepare_wasm, set_callbacks } = await import("@/../pkg/anitorio_wasm.js");
@@ -120,10 +119,10 @@ async function main() {
 
       prepare_wasm();
       set_callbacks({
-        onProgress: (percentage: number, status: string) => postMessage({ progress: { percentage, status } }),
-        onLampGroup: (percentage) => postMessage({ lampProgress: { percentage } }),
-        setIsPreview: (isPreview) => postMessage({ isPreview: { isPreview } }),
-        setDownloadSize: (size) => postMessage({ downloadSize: { bytes: size } }),
+        onProgress: (percentage: number, status: string) => appPort.postMessage({ progress: { percentage, status } }),
+        onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
+        setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
+        setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
       });
     })(),
     initThreads: nullify<Promise<void>>(),
@@ -146,16 +145,9 @@ async function main() {
   // For preview of the rendered GIF
   let writerReadyResolve: (() => void) | null = null;
   let writerReady: Promise<void> = Promise.resolve();
+  let currFrameIdx = 0;
 
-  const state = {
-    canvas: nullify<OffscreenCanvas>(),
-    ctx: nullify<OffscreenCanvasRenderingContext2D>(),
-
-    sourceCanvas: nullify<OffscreenCanvas>(),
-    sourceCtx: nullify<OffscreenCanvasRenderingContext2D>(),
-
-    shouldShowPreview: false,
-  };
+  const state = { shouldShowPreview: false };
   const waitForWriterReady = () => new Promise<void>((resolve) => (writerReadyResolve = resolve));
 
   const pendingWrites = new Map();
@@ -167,11 +159,31 @@ async function main() {
 
   syncChannel.port1.onmessage = () => syncQ.shift()?.();
 
+  videoPort.onmessage = ({ data }: MessageEvent<VideoWorkerResponse>) => {
+    const request = pending.get(data.id);
+    if (!request) return;
+
+    pending.delete(data.id);
+
+    if (data.error) {
+      request.reject(new Error(data.error));
+    } else {
+      request.resolve(data.result);
+    }
+  };
+
+  videoPort.onmessageerror = (evt) => {
+    for (const request of pending.values()) {
+      request.reject(new Error(evt.data.message));
+    }
+    pending.clear();
+  };
+
   // Immediately add event listeners
-  addEventListener("message", async (evt) => {
+  appPort.onmessage = async (evt) => {
     await wasmReadyPromises.init;
 
-    const { encode_gif, run_blueprint, set_comb_pos_data, set_signal_data } = await import("@/../pkg/anitorio_wasm");
+    const { run_blueprint, set_comb_pos_data, set_signal_data } = await import("@/../pkg/anitorio_wasm");
 
     if (evt.data.nThreads) {
       wasmReadyPromises.initThreads = (async () => {
@@ -194,59 +206,23 @@ async function main() {
       evt.data.error ? pending.reject(new Error(evt.data.error)) : pending.resolve();
     } else if (evt.data.canvas) {
       const { canvas } = evt.data.canvas;
-      state.canvas = canvas;
-      state.ctx = state.canvas!.getContext("2d", { colorSpace: "srgb", willReadFrequently: true })!;
-      // state.ctx!.imageSmoothingEnabled = false;
+      videoPort.postMessage({ canvas }, [canvas]);
     } else if (evt.data.sourceCanvas) {
       const { canvas } = evt.data.sourceCanvas;
-      state.sourceCanvas = canvas;
-      state.sourceCtx = state.sourceCanvas!.getContext("2d", { colorSpace: "srgb", willReadFrequently: true })!;
-      // state.ctx!.imageSmoothingEnabled = false;
+      videoPort.postMessage({ sourceCanvas: canvas }, [canvas]);
     } else if (evt.data.showPreview) {
       const { showPreview } = evt.data.showPreview;
       state.shouldShowPreview = showPreview;
     } else if (evt.data.generate) {
       await wasmReadyPromises.initThreads;
 
+      currFrameIdx = 0;
+
       const { args: blueprintArgs, imageData }: { args: BlueprintArgs; imageData: Uint8Array | SharedArrayBuffer | File } =
         evt.data.generate;
       const { imageArgs, outputFormat } = blueprintArgs;
       const useJsDecodedVideo = imageArgs.mimeType.startsWith("video/");
       const useSparseDecoding = imageArgs.targetFps <= 10;
-
-      let currFrameIdx = 0;
-      let currSample: WrappedCanvas | null = null;
-      let duration: number | null = null;
-      let sink: CanvasSink | null = null;
-      let track: InputVideoTrack | null = null;
-
-      let samples: AsyncGenerator<WrappedCanvas> | null = null;
-      let sparseSamples: AsyncGenerator<WrappedCanvas | null> | null = null;
-
-      // Clear canvas
-      for (const [canvas, ctx] of [
-        [state.canvas, state.ctx],
-        [state.sourceCanvas, state.sourceCtx],
-      ] as const) {
-        if (!canvas || !ctx) continue;
-        ctx.fillStyle = "#000";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-
-      if (useJsDecodedVideo) {
-        ({ videoTrack: track } = await getVideoData(new Blob([imageData as File])));
-        duration = await track.computeDuration();
-      }
-
-      function createSparseSamples(): AsyncGenerator<WrappedCanvas | null> {
-        return sink!.canvasesAtTimestamps(
-          (function* () {
-            for (let i = 0; i / imageArgs.targetFps < duration!; i++) {
-              yield i / imageArgs.targetFps;
-            }
-          })(),
-        );
-      }
 
       // Safe to do this now as we've already waited for init()
       if (wasmReadyPromises.setCombPosData === null) {
@@ -268,7 +244,7 @@ async function main() {
 
         const filename = `blueprint.${prefix}`;
 
-        postMessage({
+        writerPort.postMessage({
           writerArgs: {
             type: "start",
             filename,
@@ -286,14 +262,32 @@ async function main() {
               ? new Uint8Array(imageData)
               : null;
 
-        try {
-          const [width, height] = imageArgs.dimensions!;
-          if (state.canvas!.width !== width || state.canvas!.height !== height) {
-            Object.assign(state.canvas!, { width, height });
-          }
-          state.ctx!.fillStyle = "#ffffff44";
-          state.ctx!.fillRect(0, 0, state.canvas!.width, state.canvas!.height);
-        } catch {}
+        const onNextFrame: RunBlueprintCallbacks["getNextFrame"] = async function onNextFrame({ dimensions, inBuffer }) {
+          const [width, height] = dimensions!;
+          const ctx = currSample.canvas.getContext("2d", { willReadFrequently: true }) as
+            | CanvasRenderingContext2D
+            | OffscreenCanvasRenderingContext2D;
+          const pixels = ctx.getImageData(0, 0, width, height).data;
+          const dest = new Uint8Array(inBuffer.memory.buffer, inBuffer.ptr, inBuffer.len);
+          if (pixels.byteLength > dest.byteLength) throw new Error("Video frame exceeds WASM buffer capacity");
+          dest.set(pixels);
+        };
+
+        const { imageArgs } = blueprintArgs;
+
+        if (imageArgs.mimeType.startsWith("video/")) {
+          const { duration, totalFrames } = await videoRequest<{
+            duration: number;
+            totalFrames: number;
+          }>("init", {
+            file: new Blob([imageData as File]),
+            dimensions: imageArgs.dimensions!,
+            targetFps: imageArgs.targetFps,
+            maxBufferedFrames: 4,
+          });
+
+          console.log({ duration, totalFrames });
+        }
 
         const reader = new FileReaderSync();
         const blueprintMetadata = await run_blueprint(blueprintArgs, {
@@ -309,7 +303,7 @@ async function main() {
               try {
                 const id = nextWriteId++;
                 pendingWrites.set(id, { resolve, reject });
-                postMessage({ writerArgs: { chunk: { id, data } } }, { targetOrigin: "*", transfer: [data.buffer] });
+                writerPort.postMessage({ writerArgs: { chunk: { id, data } } }, [data.buffer]);
               } catch (e) {
                 console.error(e);
                 reject(e);
@@ -359,80 +353,23 @@ async function main() {
             }
           },
           async getNextFrame({ inBuffer, dimensions, useSparseDecoding: useSparse = useSparseDecoding }) {
-            try {
-              const [width, height] = dimensions!;
-              const targetTimestamp = currFrameIdx / imageArgs.targetFps;
+            const result = await videoRequest<{ isFinished: boolean; timestamp?: number; duration?: number }>("get-frame", {
+              index: currFrameIdx,
+              memory: inBuffer.memory.buffer as SharedArrayBuffer,
+              ptr: inBuffer.ptr,
+              len: inBuffer.len,
+              dimensions,
+            });
 
-              // Stop only when the output timeline reaches the video duration.
-              if (targetTimestamp >= duration!) {
-                currSample = null;
-                return { isFinished: true };
-              }
+            if (result.isFinished) return { isFinished: true };
 
-              // Lazy init so we can set dimensions
-              if (!sink) {
-                const { CanvasSink } = await import("mediabunny");
-                sink = new CanvasSink(track!, {
-                  fit: "contain",
-                  width,
-                  height,
-                  poolSize: 2,
-                  decoderOptions: { hardwareAcceleration: "prefer-hardware" },
-                });
+            currFrameIdx++;
 
-                if (!useSparse) {
-                  samples = sink.canvases();
-                }
-              }
-
-              if (useSparse) {
-                sparseSamples ??= createSparseSamples();
-
-                const result = await sparseSamples!.next();
-
-                if (result.done || !result.value) {
-                  return { isFinished: true };
-                }
-
-                currSample = result.value;
-              } else {
-                // Find the source frame covering targetTimestamp.
-                while (!currSample || currSample.timestamp + currSample.duration <= targetTimestamp) {
-                  currSample = null; // Clear referenes to current sample
-
-                  const result = await samples!.next();
-
-                  if (result.done || !result.value) {
-                    return { isFinished: true };
-                  }
-
-                  currSample = result.value!;
-                }
-              }
-
-              const { sourceCanvas, sourceCtx } = state;
-              if (!sourceCanvas || !sourceCtx) throw new Error("Canvas is not initialized");
-              (sourceCanvas.width !== width || sourceCanvas.height !== height) && Object.assign(sourceCanvas, { width, height });
-
-              const ctx = currSample.canvas.getContext("2d", { willReadFrequently: true }) as
-                | CanvasRenderingContext2D
-                | OffscreenCanvasRenderingContext2D;
-              const pixels = ctx.getImageData(0, 0, width, height).data;
-              const dest = new Uint8Array(inBuffer.memory.buffer, inBuffer.ptr, inBuffer.len);
-              if (pixels.byteLength > dest.byteLength) throw new Error("Video frame exceeds WASM buffer capacity");
-              dest.set(pixels);
-
-              currFrameIdx++;
-
-              return { isFinished: false, duration: 1 / imageArgs.targetFps, timestamp: currSample.timestamp };
-            } catch (e) {
-              console.error(e);
-              throw e;
-            }
+            return { isFinished: false, timestamp: result.timestamp!, duration: result.duration! };
           },
           shouldPreview() {
             try {
-              postMessage({ shouldShowPreview: { showPreview: state.shouldShowPreview } });
+              appPort.postMessage({ shouldShowPreview: { showPreview: state.shouldShowPreview } });
               return state.shouldShowPreview;
             } catch (e) {
               console.error(e);
@@ -450,11 +387,13 @@ async function main() {
           jsYield: () => new Promise((resolve) => (syncQ.push(resolve), syncChannel.port2.postMessage(null))),
         });
 
-        postMessage({ blueprintMetadata });
-        postMessage({ writerArgs: { type: "done" } });
+        appPort.postMessage({ blueprintMetadata });
+        writerPort.postMessage({ writerArgs: { type: "done" } });
+        await videoRequest("dispose");
       } catch (e) {
         console.error(e);
-        postMessage({ error: e?.toString() ?? String(e) });
+        appPort.postMessage({ error: e?.toString() ?? String(e) });
+        writerPort.postMessage({ error: e?.toString() ?? String(e) });
       }
     } else if (evt.data.signalPresetRaw) {
       set_signal_data(evt.data.signalPresetRaw);
@@ -465,6 +404,5 @@ async function main() {
     } else {
       console.error("Worker: Unhandled message", evt.data);
     }
-  });
+  };
 }
-main();

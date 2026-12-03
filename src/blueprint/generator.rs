@@ -54,8 +54,8 @@ impl PositionTransform {
         Self { swap, x_sign, y_sign }
     }
 
-    #[must_use]
     #[inline]
+    #[must_use]
     const fn apply(self, pos: DVec2) -> DVec2 {
         if self.swap {
             dvec2(pos.y * self.x_sign, pos.x * self.y_sign)

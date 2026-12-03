@@ -210,4 +210,5 @@ pub struct EncodeGifArgs {
 const TS_TYPES: &str = r#"
 export type DVec2 = [number, number];
 export type UVec2 = [number, number];
+export type RC<T> = T;
 "#;

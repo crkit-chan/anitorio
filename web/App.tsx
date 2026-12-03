@@ -14,7 +14,6 @@ import { FORM_ELEMENTS, getInitialValues, LAST_FILE_KEY, setInitialValues, SHOW_
 import { loadFileDB, saveFileDB } from "@/db";
 import { FormElementValue } from "@/types";
 import { formatDuration, formatFileSize, kebabCaseToSentenceCase, useErrM, useLocalStorageJSON } from "@/utils";
-import { getVideoData } from "@/worker";
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { Portal } from "solid-js/web";
@@ -26,9 +25,9 @@ export interface AppApi {
 export interface AppProps {
   ref(api: AppApi): void;
   streamingAvailable: boolean;
-  worker: Worker;
+  workerPort: MessagePort;
 }
-export default function App({ ref, streamingAvailable, worker }: AppProps) {
+export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
   const autoGenerate = new URLSearchParams(window.location.search).get("auto-generate");
 
   // State
@@ -100,7 +99,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
   } = {} as any;
 
   // Worker message handler
-  worker.addEventListener("message", async ({ data }) => {
+  workerPort.onmessage = async ({ data }) => {
     if (data.progress) {
       const { percentage, status } = data.progress;
       formRefs.progressBar.style.setProperty("--progress", `${percentage}%`);
@@ -167,7 +166,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
       setIsGenerating(false);
       formRefs.submitButton.disabled = false;
     }
-  });
+  };
   function showToast(...args: Parameters<FactorioToastsApi["showToast"]>) {
     refToasts.showToast(...args);
   }
@@ -296,8 +295,8 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
 
         console.log(e);
 
-        const { videoInput, videoTrack } = await getVideoData(file!);
-        console.log(videoInput, videoTrack);
+        // const { videoInput, videoTrack } = await getVideoTrack(file!);
+        // console.log(videoInput, videoTrack);
       }
       const onFrame: VideoFrameRequestCallback = (now, metadata) => {
         if (refVideo.src !== src) {
@@ -462,7 +461,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
     } satisfies BlueprintArgs;
 
     try {
-      worker.postMessage({ generate: { imageData: data, args: args } });
+      workerPort.postMessage({ generate: { imageData: data, args: args } });
     } catch (err: any) {
       console.error("Failed to process file:", err);
       showToast(`Failed to process file: ${err}`, { isError: true });
@@ -540,14 +539,14 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
     if (!initialThreadCount()) {
       const { nThreads } = formData;
       setInitialThreadCount(nThreads);
-      worker.postMessage({ nThreads });
+      workerPort.postMessage({ nThreads });
     }
     setInitialValues(formData);
   });
 
   createEffect(() => localStorage.setItem(SHOW_ADVANCED_KEY, showAdvanced().toString()));
-  createEffect(() => signalPresetRaw() && worker.postMessage({ signalPresetRaw: signalPresetRaw()! }));
-  createEffect(() => worker.postMessage({ showPreview: { showPreview: showPreview() } }));
+  createEffect(() => signalPresetRaw() && workerPort.postMessage({ signalPresetRaw: signalPresetRaw()! }, [signalPresetRaw()!.buffer]));
+  createEffect(() => workerPort.postMessage({ showPreview: { showPreview: showPreview() } }));
   createEffect(() => {
     formRefs.progressBar.style.setProperty("--progress-color", `var(--preview-${wasPreviewPhase()}-color)`);
   });
@@ -673,7 +672,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
         ref={(ref) => {
           onMount(() => {
             let canvas = ref.transferControlToOffscreen();
-            worker.postMessage({ sourceCanvas: { canvas } }, [canvas]);
+            workerPort.postMessage({ sourceCanvas: { canvas } }, [canvas]);
           });
         }}
       />
@@ -690,7 +689,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
             ref={(ref) => {
               onMount(() => {
                 let canvas = ref.transferControlToOffscreen();
-                worker.postMessage({ canvas: { canvas } }, [canvas]);
+                workerPort.postMessage({ canvas: { canvas } }, [canvas]);
               });
             }}
             class="fixed inset-0 w-full h-full object-contain [image-rendering:pixelated]"
@@ -919,7 +918,7 @@ export default function App({ ref, streamingAvailable, worker }: AppProps) {
                     : new Uint8Array(await currFile()!.arrayBuffer())
                   : new Uint8Array();
                 setIsGenerating(true);
-                worker.postMessage({ encodeToGif: { imageData: data } });
+                workerPort.postMessage({ encodeToGif: { imageData: data } });
               }}
             >
               Encode to GIF

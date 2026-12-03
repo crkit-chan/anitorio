@@ -28,7 +28,21 @@ let state = { ...INITIAL_STATE };
 let downloadFrame!: HTMLIFrameElement;
 let downloadUrl: string | null = null;
 
-const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+const videoWorker = new Worker(new URL("./videoWorker.js", import.meta.url), { type: "module", name: "anitorio-video" });
+const wasmWorker = new Worker(new URL("./wasmWorker.js", import.meta.url), { type: "module", name: "anitorio-wasm" });
+
+const appWorkerChannel = new MessageChannel();
+const wasmVideoChannel = new MessageChannel();
+const writerWorkerChannel = new MessageChannel();
+
+videoWorker.postMessage({ ports: { wasmPort: wasmVideoChannel.port2 } }, [wasmVideoChannel.port2]);
+wasmWorker.postMessage(
+  { ports: { appPort: appWorkerChannel.port2, videoPort: wasmVideoChannel.port1, writerPort: writerWorkerChannel.port1 } },
+  [appWorkerChannel.port2, wasmVideoChannel.port1, writerWorkerChannel.port1],
+);
+
+videoWorker.postMessage("start");
+wasmWorker.postMessage("start");
 
 // Workaround for Firefox to force streamsaver to work
 const observer = new PerformanceObserver((list) => {
@@ -39,7 +53,8 @@ const observer = new PerformanceObserver((list) => {
   }
 });
 observer.observe({ type: "resource" });
-worker.addEventListener("message", async (evt) => {
+
+writerWorkerChannel.port2.onmessage = async (evt) => {
   const { writerArgs } = evt.data;
   if (!writerArgs) return;
 
@@ -66,17 +81,17 @@ worker.addEventListener("message", async (evt) => {
       }
     }
 
-    worker.postMessage({ type: "writerReady" });
+    wasmWorker.postMessage({ type: "writerReady" });
   } else if (writerArgs.chunk) {
     const { id, data } = writerArgs.chunk;
     try {
       if (!state.dryRun) {
         await (state.chunkWriter ?? state.streamWriter)!.write(data);
       }
-      worker.postMessage({ type: "chunkWritten", id });
+      wasmWorker.postMessage({ type: "chunkWritten", id });
     } catch (e) {
       console.error(e);
-      worker.postMessage({ type: "chunkWritten", id, error: e?.toString() ?? String(e) });
+      wasmWorker.postMessage({ type: "chunkWritten", id, error: e?.toString() ?? String(e) });
     }
   } else if (writerArgs.type === "done") {
     try {
@@ -103,7 +118,7 @@ worker.addEventListener("message", async (evt) => {
       }
     }
   }
-});
+};
 
 window.addEventListener("beforeunload", () => state.streamWriter?.abort());
 
@@ -141,7 +156,7 @@ render(() => {
       }}
     >
       <iframe ref={downloadFrame} class="hidden" name="anitorio-download" />
-      <App ref={(api) => (refApp = api)} worker={worker} streamingAvailable={streamSaver.supported} />
+      <App ref={(api) => (refApp = api)} workerPort={appWorkerChannel.port1} streamingAvailable={streamSaver.supported} />
     </ErrorBoundary>
   );
 }, root!);
@@ -149,7 +164,7 @@ render(() => {
 // Cleanup on page exit
 window.addEventListener("beforeunload", () => {
   observer.disconnect();
-  worker.terminate();
+  wasmWorker.terminate();
 
   const activeWriter = state.streamWriter;
   state.streamWriter = null;
