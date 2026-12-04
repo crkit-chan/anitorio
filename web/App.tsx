@@ -677,6 +677,17 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         }}
       />
 
+      {/* This canvas is used for resizing by the video worker */}
+      <canvas
+        class="hidden"
+        ref={(ref) => {
+          onMount(() => {
+            let canvas = ref.transferControlToOffscreen();
+            workerPort.postMessage({ resizeCanvas: { canvas } }, [canvas]);
+          });
+        }}
+      />
+
       <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => formRefs.submitButton.click()} />
       <Background ref={(api) => (refBackground = api)} />
 

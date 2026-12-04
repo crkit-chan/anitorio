@@ -63,6 +63,7 @@ dependencies = [
  "ordered-float",
  "paste",
  "rayon",
+ "rgb",
  "ryu",
  "serde",
  "serde-wasm-bindgen",

@@ -111,6 +111,7 @@ ordered-float = { version = "5.0", default-features = false, features = [
 ] }
 paste = "1.0"
 rayon = { version = "1.10.0", optional = true, features = ["web_spin_lock"] }
+rgb = { version = "0.8.53", features = ["bytemuck"] }
 ryu = "1"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }

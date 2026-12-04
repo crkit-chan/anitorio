@@ -149,7 +149,8 @@ impl<'a> FrameData<'a> {
         };
 
         let mut decoder =
-            FrameDecoder::new(state, args.dimensions.ok_or_js_err("Missing dimensions!")?);
+            FrameDecoder::new(state, args.dimensions.ok_or_js_err("Missing dimensions!")?)
+                .with_target_fps(Some(u32::from(args.target_fps)));
         decoder = decoder.with_use_sparse_decoding((args.target_fps <= 10).then_some(true));
 
         let in_dim = args.dimensions.ok_or_js_err("Missing dimensions!")?;
@@ -221,13 +222,14 @@ impl<'a> FrameData<'a> {
         self.out_n_frames
     }
 
+    #[inline]
     #[must_use]
     pub fn with_progress_message(mut self, msg: impl Into<String>) -> Self {
         self.progress_msg = msg.into();
         self
     }
 
-    // #[crate::perf("FrameData::next()")]
+    #[crate::perf("FrameData::next()")]
     pub async fn next(&mut self) -> Result<Option<RC<image::DynamicImage>>, JsError> {
         let mut img: Option<RC<image::DynamicImage>> = None;
         let use_js_decode = matches!(self.decoder.state, FrameDecoderState::JsFrames { .. });
@@ -263,6 +265,7 @@ impl<'a> FrameData<'a> {
                     callback(frame.as_ref()).await?;
                     self.last_preview_time = now_ms();
                 }
+
                 return Ok(Some(frame));
             } else if self.out_t_us() >= self.curr_n_us {
                 // If decoder is finished, we're done
@@ -330,7 +333,7 @@ impl<'a> FrameData<'a> {
         self.palette.as_ref().map(ColorPalette::get_colors)
     }
 
-    //// Returns the current output time in microseconds.
+    /// Returns the current output time in microseconds.
     #[inline]
     #[must_use]
     const fn out_t_us(&self) -> u64 {
@@ -339,7 +342,7 @@ impl<'a> FrameData<'a> {
 
     /// Converts the input frame to the target output using the specified
     /// settings.
-    // #[crate::perf("")]
+    #[crate::perf("", false)]
     pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
         let out_dim = self.out_dim_raw.round().as_uvec2();
 
@@ -372,12 +375,12 @@ impl<'a> FrameData<'a> {
             let mut luma = img.to_luma8(); // Luma after resize
             match self.args.grayscale_bits {
                 1 => {
-                    for p in luma.as_mut() {
+                    for p in luma.iter_mut() {
                         *p = 255 * u8::from(*p >= constants::GRAYSCALE_THRESH);
                     }
                 },
                 4 => {
-                    for p in luma.as_mut() {
+                    for p in luma.iter_mut() {
                         *p &= 0xF0;
                     }
                 },
@@ -412,15 +415,15 @@ impl<'a> FrameData<'a> {
             match *img {
                 image::DynamicImage::ImageRgb8(ref mut inner) => {
                     let colors = palette.get_colors();
-                    for (pixel, v) in inner.pixels_mut().zip(indices) {
-                        *pixel = image::Rgb(colors[v as usize]);
+                    for (pixel, v) in inner.as_chunks_mut::<3>().0.iter_mut().zip(indices) {
+                        *pixel = colors[v as usize];
                     }
                 },
                 image::DynamicImage::ImageRgba8(ref mut inner) => {
                     let colors = palette.get_colors();
-                    for (pixel, v) in inner.pixels_mut().zip(indices) {
+                    for (pixel, v) in inner.as_chunks_mut::<4>().0.iter_mut().zip(indices) {
                         let [r, g, b] = colors[v as usize];
-                        *pixel = image::Rgba([r, g, b, 255]);
+                        *pixel = [r, g, b, 255];
                     }
                 },
                 image::DynamicImage::ImageLuma8(ref mut inner) => {
@@ -481,42 +484,41 @@ impl<'a> FrameData<'a> {
     ///
     /// The palette colors as RGB triples.
     pub async fn into_palette(mut self, size: u32, speed: i32) -> Result<ColorPalette, JsError> {
-        use imagequant::RGBA;
-
         let mut attr = imagequant::Attributes::new();
         attr.set_max_colors(size)?;
         attr.set_speed(speed)?;
 
         let mut result = {
-            let mut hist = imagequant::Histogram::new(&attr);
+            let mut colors: ColorCountMap = HashMap::with_hasher(IdentityHasherBuilder::default());
 
             while let Some(frame) = self.next().await? {
-                let (w, h) = (frame.width() as usize, frame.height() as usize);
-                let mut qimg = match RC::unwrap_or_clone(frame) {
-                    image::DynamicImage::ImageRgba8(rgba) => {
-                        attr.new_image(bytemuck::cast_slice(&rgba.into_raw()), w, h, 0.0)?
-                    },
-                    image::DynamicImage::ImageLuma8(luma) => {
-                        let pixels = luma.into_raw();
-                        let f = move |row: &mut [std::mem::MaybeUninit<RGBA>], y: usize| {
-                            let start = y * w;
-                            for (x, pixel) in row.iter_mut().enumerate() {
-                                let l = pixels[start + x];
-                                pixel.write(RGBA::new(l, l, l, 255));
+                #[crate::perf("image_palette")]
+                {
+                    match RC::unwrap_or_clone(frame) {
+                        image::DynamicImage::ImageRgba8(rgba) => {
+                            for &pixel in rgba.into_raw().as_chunks::<4>().0 {
+                                (colors.entry(pixel))
+                                    .and_modify(|c| *c = c.saturating_add(1))
+                                    .or_insert(1);
                             }
-                        };
-
-                        // SAFETY: `Image::new_fn` requires the callback to initialize every
-                        // `MaybeUninit<RGBA>` element in each row before returning. The row
-                        // length is `w`, and `pixels` contains exactly `w * h` elements.
-                        // `y` is a valid row index, so `start + x` is in bounds for every
-                        // pixel written.
-                        unsafe { imagequant::Image::new_fn(&attr, f, w, h, 0.0)? }
-                    },
-                    _ => unreachable!("Expected RGBA8 or LumaA8"),
-                };
-                hist.add_image(&attr, &mut qimg)?;
+                        },
+                        image::DynamicImage::ImageLuma8(luma) => {
+                            for l in luma.into_raw() {
+                                (colors.entry([l, l, l, 255]))
+                                    .and_modify(|c| *c = c.saturating_add(1))
+                                    .or_insert(1);
+                            }
+                        },
+                        _ => unreachable!("Expected RGBA8 or LumaA8"),
+                    }
+                }
             }
+
+            let mut hist = imagequant::Histogram::new(&attr);
+            let color_counts_iter = (colors.into_iter()).map(|(color, count)| {
+                imagequant::HistogramEntry { color: bytemuck::cast(color), count }
+            });
+            hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
             hist.quantize(&attr)?
         };
         let mut colors: Box<_> =
@@ -599,7 +601,7 @@ enum FrameDecoderState<'a> {
 }
 impl Default for FrameDecoderState<'_> {
     fn default() -> Self {
-        Self::Frames(DynamicFrames { iterator: Box::new([].into_iter()) })
+        Self::Frames(DynamicFrames { iterator: Box::new(std::iter::empty()) })
     }
 }
 
@@ -668,15 +670,19 @@ struct FrameDecoder<'a> {
     dim:                 UVec2,
     finished:            bool,
     state:               FrameDecoderState<'a>,
+    target_fps:          Option<u32>,
     use_sparse_decoding: Option<bool>,
 }
 impl<'a> FrameDecoder<'a> {
+    #[inline]
+    #[must_use]
     const fn new(state: FrameDecoderState<'a>, dim: UVec2) -> Self {
         FrameDecoder {
             curr_n_us: 0,
             dim,
             finished: false,
             state,
+            target_fps: None,
             use_sparse_decoding: None,
         }
     }
@@ -690,10 +696,18 @@ impl<'a> FrameDecoder<'a> {
 
     #[inline]
     #[must_use]
+    const fn with_target_fps(mut self, target_fps: Option<u32>) -> Self {
+        self.target_fps = target_fps;
+        self
+    }
+
+    #[inline]
+    #[must_use]
     const fn is_finished(&self) -> bool {
         self.finished
     }
 
+    #[crate::perf("", false)]
     async fn next_frame(&mut self) -> Result<Option<FrameWithTime>, JsError> {
         Ok(match self.state {
             FrameDecoderState::Frames(ref mut frames) => {
@@ -740,6 +754,7 @@ impl<'a> FrameDecoder<'a> {
                     dimensions:          Some(self.dim),
                     in_buffer:           wasm_shared_memory(&in_buf)?,
                     use_sparse_decoding: self.use_sparse_decoding,
+                    target_fps:          self.target_fps,
                 })?;
                 let result = get_next_frame.call_n((&js_args,))?.await?;
                 let info: JsVideoFrameData = serde_wasm_bindgen::from_value(result)?;

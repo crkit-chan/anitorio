@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::{ToTokens as _, format_ident, quote};
-use syn::{Expr, ItemFn, LitByteStr, LitStr, Stmt, parse_macro_input};
+use syn::{Expr, ItemFn, LitBool, LitByteStr, LitStr, Stmt, parse_macro_input};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -26,20 +26,30 @@ pub fn json_literal(input: TokenStream) -> TokenStream {
 /// Usage:
 ///
 /// ```rust
-/// #[crate::perf_timed("Possibly heavy computation")]
+/// #[crate::perf("Possibly heavy computation")]
 /// {
 ///     for i in 0..65_536 {
 ///         some_heavy_computation();
 ///     }
 /// }
 ///
-/// #[crate::perf_timed("Doing some stuff...")]
+/// #[crate::perf("Doing some stuff...")]
 /// async fn foo(bar: Baz) -> Qux {
 ///     // some heavy computation
 /// }
 ///
-/// #[crate::perf_timed("Calling some_function()")]
-/// let value = some_function().map(|v| v.as_ref());
+/// let value =
+/// #[crate::perf("Calling some_function()")]
+/// {
+///     some_function().map(|v| v.as_ref())
+/// }
+///
+///
+/// // This will not show performance logs
+/// #[crate::perf("Some computation", false)]
+/// fn another_fn() {
+///     // heavy computations...
+/// }
 /// ```
 ///
 /// Uses the JavaScript ``performance.now()`` API to measure performance timings
@@ -49,7 +59,54 @@ pub fn json_literal(input: TokenStream) -> TokenStream {
 /// compilation. If the flag is disabled, this has no effect.
 #[proc_macro_attribute]
 pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let label = parse_macro_input!(attr as LitStr);
+    let args = parse_macro_input!(attr with syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated);
+    let label = match args.first() {
+        Some(Expr::Lit(expr)) => match &expr.lit {
+            syn::Lit::Str(lit) => lit.clone(),
+            _ => {
+                return syn::Error::new_spanned(expr, "expected a string literal")
+                    .to_compile_error()
+                    .into();
+            },
+        },
+        Some(expr) => {
+            return syn::Error::new_spanned(expr, "expected a string literal")
+                .to_compile_error()
+                .into();
+        },
+        None => {
+            return syn::Error::new(Span::call_site(), "expected a label")
+                .to_compile_error()
+                .into();
+        },
+    };
+
+    let enabled = match args.get(1) {
+        Some(Expr::Lit(expr)) => match &expr.lit {
+            syn::Lit::Bool(value) => value.value(),
+            _ => {
+                return syn::Error::new_spanned(expr, "expected a boolean literal")
+                    .to_compile_error()
+                    .into();
+            },
+        },
+        Some(expr) => {
+            return syn::Error::new_spanned(expr, "expected a boolean literal")
+                .to_compile_error()
+                .into();
+        },
+        None => true,
+    };
+
+    if args.len() > 2 {
+        return syn::Error::new(Span::call_site(), "expected at most two arguments")
+            .to_compile_error()
+            .into();
+    }
+
+    if !enabled {
+        return item;
+    }
 
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
 

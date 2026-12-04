@@ -10,7 +10,8 @@
     hash_set_entry,
     likely_unlikely,
     proc_macro_hygiene,
-    stmt_expr_attributes
+    stmt_expr_attributes,
+    vec_into_chunks
 )]
 
 pub use anitorio_macros::{json_literal, perf};
@@ -68,6 +69,7 @@ pub struct GetNextFrameArgs {
     dimensions:          Option<glam::UVec2>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     in_buffer:           util::WasmSharedMemory,
+    target_fps:          Option<u32>,
     use_sparse_decoding: Option<bool>,
 }
 
@@ -138,7 +140,7 @@ pub async fn run_blueprint(
 
     const SYNC_TIME_MS: f64 = 1000.0;
 
-    let mut download_hasher = Rc::new(RefCell::new(blake3::Hasher::new()));
+    let download_hasher = Rc::new(RefCell::new(blake3::Hasher::new()));
     let mut args: BlueprintArgs = args.to_rust().map_js_err("Could not parse arguments")?;
     let cbs: RunBlueprintCallbacks = callbacks.to_rust().map_js_err("Could not callbacks")?;
     let on_frame = Rc::new(cbs.on_frame);

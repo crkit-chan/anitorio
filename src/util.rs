@@ -169,9 +169,7 @@ pub const unsafe fn raw_value_from_buf(buf: &[u8]) -> &serde_json::value::RawVal
 #[must_use]
 pub fn u8_histogram_8chunks(data: &[u8]) -> [u32; 256] {
     let mut h = [[0_u32; 256]; 8];
-
-    let chunks = data.chunks_exact(8);
-    let remainder = chunks.remainder();
+    let (chunks, remainder) = data.as_chunks::<8>();
 
     for chunk in chunks {
         h[0][chunk[0] as usize] += 1;
@@ -184,15 +182,14 @@ pub fn u8_histogram_8chunks(data: &[u8]) -> [u32; 256] {
         h[7][chunk[7] as usize] += 1;
     }
 
-    let mut result = [0_u32; 256];
-
+    #[allow(clippy::needless_range_loop, reason = "more concise")]
     for i in 0..256 {
-        result[i] = h[0][i] + h[1][i] + h[2][i] + h[3][i] + h[4][i] + h[5][i] + h[6][i] + h[7][i];
+        h[0][i] += h[1][i] + h[2][i] + h[3][i] + h[4][i] + h[5][i] + h[6][i] + h[7][i];
     }
 
     for &byte in remainder {
-        result[byte as usize] += 1;
+        h[0][byte as usize] += 1;
     }
 
-    result
+    h[0]
 }

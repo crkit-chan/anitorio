@@ -81,17 +81,17 @@ writerWorkerChannel.port2.onmessage = async (evt) => {
       }
     }
 
-    writerWorkerChannel.port1.postMessage({ type: "writerReady" });
+    writerWorkerChannel.port2.postMessage({ type: "writerReady" });
   } else if (writerArgs.chunk) {
     const { id, data } = writerArgs.chunk;
     try {
       if (!state.dryRun) {
         await (state.chunkWriter ?? state.streamWriter)!.write(data);
       }
-      writerWorkerChannel.port1.postMessage({ type: "chunkWritten", id });
+      writerWorkerChannel.port2.postMessage({ type: "chunkWritten", id });
     } catch (e) {
       console.error(e);
-      writerWorkerChannel.port1.postMessage({ type: "chunkWritten", id, error: e?.toString() ?? String(e) });
+      writerWorkerChannel.port2.postMessage({ type: "chunkWritten", id, error: e?.toString() ?? String(e) });
     }
   } else if (writerArgs.type === "done") {
     try {
@@ -99,7 +99,7 @@ writerWorkerChannel.port2.onmessage = async (evt) => {
         await state.chunkWriter.flush();
         await state.lastFlushPromise;
 
-        writerWorkerChannel.port1.postMessage({ type: "finished" });
+        writerWorkerChannel.port2.postMessage({ type: "finished" });
 
         for await (const chunk of state.dbStore!.readAllChunks()) {
           try {

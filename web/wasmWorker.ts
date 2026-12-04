@@ -215,6 +215,9 @@ async function main() {
       const { canvas } = evt.data.sourceCanvas;
       state.sourceCanvas = canvas;
       state.sourceCtx = state.sourceCanvas!.getContext("2d", { willReadFrequently: true });
+    } else if (evt.data.resizeCanvas) {
+      const { canvas } = evt.data.resizeCanvas;
+      videoPort.postMessage({ id: -1, type: "canvas", data: { canvas } }, [canvas]);
     } else if (evt.data.showPreview) {
       const { showPreview } = evt.data.showPreview;
       state.shouldShowPreview = showPreview;
@@ -222,6 +225,8 @@ async function main() {
       await wasmReadyPromises.initThreads;
 
       currFrameIdx = 0;
+
+      let currFps = NaN;
 
       const { args: blueprintArgs, imageData }: { args: BlueprintArgs; imageData: Uint8Array | SharedArrayBuffer | File } =
         evt.data.generate;
@@ -270,17 +275,12 @@ async function main() {
         const { imageArgs } = blueprintArgs;
 
         if (imageArgs.mimeType.startsWith("video/")) {
-          const { duration, totalFrames } = await videoRequest<{
-            duration: number;
-            totalFrames: number;
-          }>("init", {
+          await videoRequest("init", {
             file: new Blob([imageData as File]),
             dimensions: imageArgs.dimensions!,
             targetFps: imageArgs.targetFps,
             maxBufferedFrames: 4,
           });
-
-          console.log({ duration, totalFrames });
         }
 
         const reader = new FileReaderSync();
@@ -307,6 +307,8 @@ async function main() {
           },
           async onFrame({ frame, dimensions }) {
             try {
+              const t1 = performance.now();
+
               const { canvas, ctx, sourceCanvas, sourceCtx } = state;
               if (!canvas || !ctx || !sourceCanvas || !sourceCtx) return;
 
@@ -341,13 +343,18 @@ async function main() {
               }
 
               ctx.drawImage(sourceCanvas, -width / 2, -height / 2);
+
+              // console.log("PREVIEW", performance.now() - t1);
             } catch (e) {
               console.error(e);
               throw e;
             }
           },
-          async getNextFrame({ inBuffer, dimensions, useSparseDecoding: useSparse = useSparseDecoding }) {
-            const requestStart = performance.now();
+          async getNextFrame({ inBuffer, dimensions, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
+            if (targetFps !== currFps) {
+              await videoRequest("set-fps", { targetFps });
+              targetFps = currFps;
+            }
 
             const result = await videoRequest<{
               isFinished: boolean;
@@ -361,10 +368,6 @@ async function main() {
               len: inBuffer.len,
               dimensions,
             });
-
-            const requestDuration = performance.now() - requestStart;
-
-            console.log(requestDuration);
 
             if (result.isFinished) return { isFinished: true };
 
@@ -384,9 +387,7 @@ async function main() {
           async resetGenerator() {
             if (useJsDecodedVideo) {
               currFrameIdx = 0;
-              currSample = null;
-              samples?.return(null);
-              sparseSamples?.return(null);
+              await videoRequest("reset");
             }
           },
           jsYield: () => new Promise((resolve) => (syncQ.push(resolve), syncChannel.port2.postMessage(null))),
@@ -399,6 +400,8 @@ async function main() {
         console.error(e);
         appPort.postMessage({ error: e?.toString() ?? String(e) });
         writerPort.postMessage({ error: e?.toString() ?? String(e) });
+      } finally {
+        await videoRequest("dispose");
       }
     } else if (evt.data.signalPresetRaw) {
       set_signal_data(evt.data.signalPresetRaw);
