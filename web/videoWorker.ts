@@ -19,6 +19,7 @@ export type VideoWorkerInitRequest = {
 export type VideoWorkerGetFrameRequest = {
   consumedIndex?: number;
   dimensions: UVec2;
+  highQualityResampling?: boolean;
   index: number;
   len: number;
   memory: SharedArrayBuffer;
@@ -332,13 +333,18 @@ async function getFrame(data: VideoWorkerGetFrameRequest) {
   try {
     const drawStart = performance.now();
 
+    if (data.highQualityResampling !== null || data.highQualityResampling !== undefined) {
+      const { highQualityResampling: imageSmoothingEnabled } = data;
+      if (resizeContext.imageSmoothingEnabled !== imageSmoothingEnabled) {
+        Object.assign(resizeContext, { imageSmoothingEnabled });
+      }
+    }
     resizeContext.drawImage(videoFrame, 0, 0, width, height);
 
     recordTiming("Canvas resize", drawStart);
 
     const readStart = performance.now();
     const pixels = resizeContext.getImageData(0, 0, width, height, { colorSpace: "srgb", pixelFormat: "rgba-unorm8" }).data;
-
     recordTiming("Canvas readback", readStart);
 
     const copyStart = performance.now();

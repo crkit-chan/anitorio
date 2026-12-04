@@ -149,9 +149,11 @@ impl<'a> FrameData<'a> {
         };
 
         let mut decoder =
-            FrameDecoder::new(state, args.dimensions.ok_or_js_err("Missing dimensions!")?)
-                .with_target_fps(Some(u32::from(args.target_fps)));
-        decoder = decoder.with_use_sparse_decoding((args.target_fps <= 10).then_some(true));
+            FrameDecoder::new(state, args.dimensions.ok_or_js_err("Missing dimensions!")?);
+
+        decoder.target_fps = Some(u32::from(args.target_fps));
+        decoder.high_quality_resampling = Some(!for_palette);
+        decoder.use_sparse_decoding = (args.target_fps <= 10).then_some(true);
 
         let in_dim = args.dimensions.ok_or_js_err("Missing dimensions!")?;
         let scale_factor = (f64::from(args.max_size) / f64::from(in_dim.x))
@@ -666,12 +668,18 @@ struct FrameWithTime(DynamicFrame, u64);
 
 #[derive(Default)]
 struct FrameDecoder<'a> {
-    curr_n_us:           u64,
-    dim:                 UVec2,
-    finished:            bool,
-    state:               FrameDecoderState<'a>,
-    target_fps:          Option<u32>,
-    use_sparse_decoding: Option<bool>,
+    /// Current time in microseconds
+    curr_n_us:               u64,
+    /// Target dimensions to output
+    dim:                     UVec2,
+    /// `true` if finished
+    finished:                bool,
+    /// (Optional) - For JS frames only - indicates whether to request higher quality for frame resizing.
+    /// E.g. for generating the palette, high quality is unecessary.
+    high_quality_resampling: Option<bool>,
+    state:                   FrameDecoderState<'a>,
+    target_fps:              Option<u32>,
+    use_sparse_decoding:     Option<bool>,
 }
 impl<'a> FrameDecoder<'a> {
     #[inline]
@@ -681,24 +689,11 @@ impl<'a> FrameDecoder<'a> {
             curr_n_us: 0,
             dim,
             finished: false,
+            high_quality_resampling: None,
             state,
             target_fps: None,
             use_sparse_decoding: None,
         }
-    }
-
-    #[inline]
-    #[must_use]
-    const fn with_use_sparse_decoding(mut self, use_sparse_decoding: Option<bool>) -> Self {
-        self.use_sparse_decoding = use_sparse_decoding;
-        self
-    }
-
-    #[inline]
-    #[must_use]
-    const fn with_target_fps(mut self, target_fps: Option<u32>) -> Self {
-        self.target_fps = target_fps;
-        self
     }
 
     #[inline]
@@ -751,10 +746,11 @@ impl<'a> FrameDecoder<'a> {
             FrameDecoderState::JsFrames(ref mut get_next_frame) => {
                 let in_buf = vec![0_u8; self.dim.element_product() as usize * 4];
                 let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
-                    dimensions:          Some(self.dim),
-                    in_buffer:           wasm_shared_memory(&in_buf)?,
-                    use_sparse_decoding: self.use_sparse_decoding,
-                    target_fps:          self.target_fps,
+                    dimensions:              Some(self.dim),
+                    high_quality_resampling: self.high_quality_resampling,
+                    in_buffer:               wasm_shared_memory(&in_buf)?,
+                    use_sparse_decoding:     self.use_sparse_decoding,
+                    target_fps:              self.target_fps,
                 })?;
                 let result = get_next_frame.call_n((&js_args,))?.await?;
                 let info: JsVideoFrameData = serde_wasm_bindgen::from_value(result)?;

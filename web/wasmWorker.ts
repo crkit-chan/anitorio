@@ -198,6 +198,7 @@ async function main() {
       wasmReadyPromises.initThreads = (async () => {
         const { nThreads } = evt.data;
         const { init_rayon } = await import("@/../pkg/anitorio_wasm");
+
         try {
           const supportsThreads = await init_rayon(nThreads);
           appPort.postMessage({ supportsThreads: { supportsThreads } });
@@ -350,19 +351,16 @@ async function main() {
               throw e;
             }
           },
-          async getNextFrame({ inBuffer, dimensions, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
+          async getNextFrame({ inBuffer, dimensions, highQualityResampling, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
             if (targetFps !== currFps) {
               await videoRequest("set-fps", { targetFps });
               targetFps = currFps;
             }
 
-            const result = await videoRequest<{
-              isFinished: boolean;
-              timestamp?: number;
-              duration?: number;
-            }>("get-frame", {
+            const result = await videoRequest<{ isFinished: boolean; timestamp?: number; duration?: number }>("get-frame", {
               index: currFrameIdx,
               consumedIndex: currFrameIdx > 0 ? currFrameIdx - 1 : undefined,
+              highQualityResampling,
               memory: inBuffer.memory.buffer as SharedArrayBuffer,
               ptr: inBuffer.ptr,
               len: inBuffer.len,
@@ -405,7 +403,6 @@ async function main() {
       }
     } else if (evt.data.signalPresetRaw) {
       set_signal_data(evt.data.signalPresetRaw);
-    } else if (evt.data.wasmMemoryUsage) {
     } else {
       console.error("Worker: Unhandled message", evt.data);
     }

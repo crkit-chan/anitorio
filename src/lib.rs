@@ -66,11 +66,12 @@ pub fn init() {
 #[derive(Default, tsify::Tsify, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GetNextFrameArgs {
-    dimensions:          Option<glam::UVec2>,
+    dimensions:              Option<glam::UVec2>,
+    high_quality_resampling: Option<bool>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    in_buffer:           util::WasmSharedMemory,
-    target_fps:          Option<u32>,
-    use_sparse_decoding: Option<bool>,
+    in_buffer:               util::WasmSharedMemory,
+    target_fps:              Option<u32>,
+    use_sparse_decoding:     Option<bool>,
 }
 
 #[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
