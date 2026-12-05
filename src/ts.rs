@@ -45,7 +45,7 @@ impl<T: DeserializeOwned> TsIntoRust<T> {
         Ok(Self { value, _marker: std::marker::PhantomData })
     }
 }
-impl<T: DeserializeOwned> const From<JsValue> for TsIntoRust<T> {
+const impl<T: DeserializeOwned> From<JsValue> for TsIntoRust<T> {
     fn from(value: JsValue) -> Self {
         Self { value, _marker: std::marker::PhantomData }
     }
@@ -87,7 +87,7 @@ impl<T: DeserializeOwned> UpcastFrom<TsIntoRust<T>> for TsIntoRust<T> {} // A wr
 impl<T: DeserializeOwned> UpcastFrom<TsIntoRust<T>> for JsValue {} // A wrapper can upcast to JsValue.
 
 // JsValue access.
-impl<T: DeserializeOwned> const AsRef<JsValue> for TsIntoRust<T> {
+const impl<T: DeserializeOwned> AsRef<JsValue> for TsIntoRust<T> {
     fn as_ref(&self) -> &JsValue {
         &self.value
     }

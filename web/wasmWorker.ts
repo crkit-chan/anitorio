@@ -33,91 +33,98 @@ async function main() {
   let prevMemoryUsage = 0;
 
   const wasmReadyPromises = {
-    init: (async () => {
-      if (WASM_BUILD_ARGS.includes("--profiling")) {
-        ({ WasmTracingAllocator } = await import("@/wasm-tracing-allocator/hooks"));
-
-        if (false) {
-          const u = new URL(import.meta.url);
-          const BASE_PATH = [u.origin, u.pathname.split("/").filter((v) => !!v)[0], "pkg"].join("/");
-
-          function cleanWasmStack(stack?: string): string {
-            if (!stack) return "";
-            return (
-              stack
-                .split("\n")
-                .map((line) => line.trim())
-                .filter(Boolean)
-                // Remove generated runtime frames
-                .filter((line) => !/wasm_bindgen|js_sys::futures|externref shim/.test(line))
-                // Remove WASM module paths and function indexes
-                .map((line) => line.replace(/^.*?\.wasm\./, "").replace(/@.*$/, ""))
-                // Remove Rust crate disambiguator hashes
-                .map((line) => line.replace(/\[[0-9a-f]{16}\]/g, ""))
-                .filter((line) => !/wasm_tracing_allocator::hooks::on_(?:alloc|dealloc|realloc)/.test(line))
-                .filter((line) => !/<js_sys::futures::queue::QueueState>::run_all/.test(line))
-                .filter((line) => !/<js_sys::futures::queue::Queue>::new()/.test(line))
-                .join("\n")
-                .replaceAll("::{closure#0}", "()")
-            );
-          }
-
-          WasmTracingAllocator?.addListener("alloc", ({ size, getStack }) => {
-            // if (size > 100000) {
-            //   const stack = getStack()
-            //     ?.replaceAll(BASE_PATH, "")
-            //     .split("\n")
-            //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
-            //     .join("\n");
-            //   console.log(formatFileSize(+size), cleanWasmStack(stack));
-            // }
-            const wasmMemoryUsage = {
-              bytes: wasm?.memory.buffer.byteLength ?? 0,
-              commited: WasmTracingAllocator?.getTotalAllocated(),
-            };
-            appPort.postMessage({ wasmMemoryUsage });
-          });
-          WasmTracingAllocator?.addListener("dealloc", ({ size, getStack }) => {
-            // if (size > 100000) {
-            //   const stack = getStack()
-            //     ?.replaceAll(BASE_PATH, "")
-            //     .split("\n")
-            //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
-            //     .join("\n");
-            //   console.log(formatFileSize(-size), cleanWasmStack(stack));
-            // }
-            const wasmMemoryUsage = {
-              bytes: wasm?.memory.buffer.byteLength ?? 0,
-              commited: WasmTracingAllocator?.getTotalAllocated(),
-            };
-            appPort.postMessage({ wasmMemoryUsage });
-          });
-        }
-      }
-
-      setInterval(() => {
-        const bytes = wasm?.memory.buffer.byteLength ?? 0;
-        const wasmMemoryUsage = { bytes, commited: WasmTracingAllocator?.getTotalAllocated() };
-        if (!WasmTracingAllocator && bytes === prevMemoryUsage) return;
-
-        prevMemoryUsage = bytes;
-        appPort.postMessage({ wasmMemoryUsage });
-      }, 50);
-
-      const { default: init, init: prepare_wasm, set_callbacks } = await import("@/../pkg/anitorio_wasm.js");
-      wasm = await init();
-
-      prepare_wasm();
-      set_callbacks({
-        onProgress: (percentage: number, status: string) => appPort.postMessage({ progress: { percentage, status } }),
-        onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
-        setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
-        setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
-      });
-    })(),
+    init: Promise.resolve(),
     initThreads: nullify<Promise<void>>(),
-    setCombPosData: nullify<Promise<void>>(),
+    setCombPosData: Promise.resolve(),
   };
+
+  wasmReadyPromises.init = (async () => {
+    if (WASM_BUILD_ARGS.includes("--profiling")) {
+      ({ WasmTracingAllocator } = await import("@/wasm-tracing-allocator/hooks"));
+
+      if (false) {
+        const u = new URL(import.meta.url);
+        const BASE_PATH = [u.origin, u.pathname.split("/").filter((v) => !!v)[0], "pkg"].join("/");
+
+        function cleanWasmStack(stack?: string): string {
+          if (!stack) return "";
+          return (
+            stack
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+              // Remove generated runtime frames
+              .filter((line) => !/wasm_bindgen|js_sys::futures|externref shim/.test(line))
+              // Remove WASM module paths and function indexes
+              .map((line) => line.replace(/^.*?\.wasm\./, "").replace(/@.*$/, ""))
+              // Remove Rust crate disambiguator hashes
+              .map((line) => line.replace(/\[[0-9a-f]{16}\]/g, ""))
+              .filter((line) => !/wasm_tracing_allocator::hooks::on_(?:alloc|dealloc|realloc)/.test(line))
+              .filter((line) => !/<js_sys::futures::queue::QueueState>::run_all/.test(line))
+              .filter((line) => !/<js_sys::futures::queue::Queue>::new()/.test(line))
+              .join("\n")
+              .replaceAll("::{closure#0}", "()")
+          );
+        }
+
+        WasmTracingAllocator?.addListener("alloc", ({ size, getStack }) => {
+          // if (size > 100000) {
+          //   const stack = getStack()
+          //     ?.replaceAll(BASE_PATH, "")
+          //     .split("\n")
+          //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
+          //     .join("\n");
+          //   console.log(formatFileSize(+size), cleanWasmStack(stack));
+          // }
+          const wasmMemoryUsage = {
+            bytes: wasm?.memory.buffer.byteLength ?? 0,
+            commited: WasmTracingAllocator?.getTotalAllocated(),
+          };
+          appPort.postMessage({ wasmMemoryUsage });
+        });
+        WasmTracingAllocator?.addListener("dealloc", ({ size, getStack }) => {
+          // if (size > 100000) {
+          //   const stack = getStack()
+          //     ?.replaceAll(BASE_PATH, "")
+          //     .split("\n")
+          //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
+          //     .join("\n");
+          //   console.log(formatFileSize(-size), cleanWasmStack(stack));
+          // }
+          const wasmMemoryUsage = {
+            bytes: wasm?.memory.buffer.byteLength ?? 0,
+            commited: WasmTracingAllocator?.getTotalAllocated(),
+          };
+          appPort.postMessage({ wasmMemoryUsage });
+        });
+      }
+    }
+
+    setInterval(() => {
+      const bytes = wasm?.memory.buffer.byteLength ?? 0;
+      const wasmMemoryUsage = { bytes, commited: WasmTracingAllocator?.getTotalAllocated() };
+      if (!WasmTracingAllocator && bytes === prevMemoryUsage) return;
+
+      prevMemoryUsage = bytes;
+      appPort.postMessage({ wasmMemoryUsage });
+    }, 50);
+
+    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@/../pkg/anitorio_wasm.js");
+    wasm = await init();
+
+    prepare_wasm();
+    set_callbacks({
+      onProgress: (percentage: number, status: string) => appPort.postMessage({ progress: { percentage, status } }),
+      onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
+      setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
+      setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
+    });
+
+    wasmReadyPromises.setCombPosData = (async () => {
+      const data = await fetch(`${BASE_URL}assets/data/combinator-positions.json`).then((v) => v.arrayBuffer());
+      set_comb_pos_data(new Uint8Array(data));
+    })();
+  })();
 
   function logWasmAllocationInfo() {
     WasmTracingAllocator?.dumpLiveAllocations({
@@ -223,7 +230,7 @@ async function main() {
       const { showPreview } = evt.data.showPreview;
       state.shouldShowPreview = showPreview;
     } else if (evt.data.generate) {
-      await wasmReadyPromises.initThreads;
+      console.log("STARTING", performance.now());
 
       currFrameIdx = 0;
 
@@ -235,15 +242,7 @@ async function main() {
       const useJsDecodedVideo = imageArgs.mimeType.startsWith("video/");
       const useSparseDecoding = imageArgs.targetFps <= 10;
 
-      // Safe to do this now as we've already waited for init()
-      if (wasmReadyPromises.setCombPosData === null) {
-        wasmReadyPromises.setCombPosData = (async () => {
-          const data = await fetch(`${BASE_URL}assets/data/combinator-positions.json`).then((v) => v.arrayBuffer());
-          set_comb_pos_data(new Uint8Array(data));
-        })();
-      }
-
-      await wasmReadyPromises.setCombPosData;
+      let videoInit = Promise.resolve();
 
       try {
         if (blueprintArgs.streamingDownload) {
@@ -276,13 +275,18 @@ async function main() {
         const { imageArgs } = blueprintArgs;
 
         if (imageArgs.mimeType.startsWith("video/")) {
-          await videoRequest("init", {
+          videoInit = videoRequest("init", {
             file: new Blob([imageData as File]),
             dimensions: imageArgs.dimensions!,
             targetFps: imageArgs.targetFps,
             maxBufferedFrames: 4,
           });
         }
+
+        await wasmReadyPromises.initThreads;
+        await wasmReadyPromises.setCombPosData;
+
+        console.log("HERE", performance.now());
 
         const reader = new FileReaderSync();
         const blueprintMetadata = await run_blueprint(blueprintArgs, {
@@ -352,6 +356,8 @@ async function main() {
             }
           },
           async getNextFrame({ inBuffer, dimensions, highQualityResampling, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
+            await videoInit;
+
             if (targetFps !== currFps) {
               await videoRequest("set-fps", { targetFps });
               targetFps = currFps;

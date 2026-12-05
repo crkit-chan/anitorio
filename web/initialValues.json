@@ -24,6 +24,7 @@
   "shadingSpeed": 4,
   "signalCompressionType": "delta",
   "signalSorting": "auto",
+  "spatialPalette": false,
   "staticImageMode": "constant",
   "streamingDownload": true,
   "targetFps": 60,

@@ -193,3 +193,8 @@ pub fn u8_histogram_8chunks(data: &[u8]) -> [u32; 256] {
 
     h[0]
 }
+
+pub trait IntoExactSizeIterator: IntoIterator
+where Self::IntoIter: ExactSizeIterator
+{
+}

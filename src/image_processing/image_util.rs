@@ -33,31 +33,21 @@ pub const fn resize_dimensions(
     }
 }
 
-pub fn color_counts_to_palette(
+pub fn color_counts_to_histogram(
     color_counts: ColorCountMap, size: u32, speed: i32,
-) -> Result<ColorPalette, JsError> {
+) -> Result<imagequant::QuantizationResult, JsError> {
     let mut attr = imagequant::Attributes::new();
     attr.set_max_colors(size)?;
     attr.set_speed(speed)?;
 
-    let mut result = {
+    Ok({
         let mut hist = imagequant::Histogram::new(&attr);
         let color_counts_iter = (color_counts.into_iter()).map(|(color, count)| {
             imagequant::HistogramEntry { color: bytemuck::cast(color), count }
         });
         hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
         hist.quantize(&attr)?
-    };
-    let mut colors: Box<_> = result.palette_vec().into_iter().map(|c| [c.r, c.g, c.b]).collect();
-
-    if let Some(darkest) = (0..colors.len()).min_by_key(|&i| {
-        let c = colors[i];
-        c[0].saturating_add(c[1]).saturating_add(c[2])
-    }) {
-        colors.swap(0, darkest);
-    }
-
-    ColorPalette::new(colors)
+    })
 }
 
 /// Converts an RGB pixel to an integer using a utility function.
@@ -306,10 +296,12 @@ pub fn grayscale_frames_to_outputs(
 pub fn palette_frames_to_outputs(
     palette: &ColorPalette, frames: &[Box<[u8]>], width: usize, height: usize,
 ) -> Result<Box<[i32]>, JsError> {
-    ensure!(!frames.is_empty(), "No frames provided for packing");
-    ensure!(!palette.get_colors().is_empty(), "Palette cannot be empty");
+    let colors = palette.get_colors();
 
-    let bits_per_index = (usize::BITS - (palette.get_colors().len() - 1).leading_zeros()).max(1);
+    ensure!(!frames.is_empty(), "No frames provided for packing");
+    ensure!(!colors.is_empty(), "Palette cannot be empty");
+
+    let bits_per_index = (colors.len() - 1).bit_width().max(1);
     ensure!(bits_per_index <= 32, "Palette too large to pack into i32");
 
     let frames_per_output = (32_u32.div_euclid(bits_per_index)) as usize;
@@ -332,62 +324,15 @@ pub fn palette_frames_to_outputs(
 
         for (pixel_i, &palette_i) in frame.iter().enumerate() {
             debug_ensure!(
-                (palette_i as usize) < palette.get_colors().len(),
+                (palette_i as usize) < colors.len(),
                 "palette_i ({palette_i}) was < than palette size ({})",
-                palette.get_colors().len()
+                colors.len()
             );
             outputs[group_offset + pixel_i] |= (u32::from(palette_i) << shift).cast_signed();
         }
     }
 
     Ok(outputs)
-}
-
-/// Finds the palette entry closest to a color.9
-///
-/// # Arguments
-///
-/// * `palette` - The palette colors.
-/// * `color` - The RGB color to match.
-///
-/// # Returns
-///
-/// The index of the closest palette entry.
-#[must_use]
-pub fn quantized_frame_to_outputs(
-    frame: &image::SubImage<&image::DynamicImage>, palette: &ColorPalette,
-) -> Box<[u8]> {
-    let (x, y) = frame.offsets();
-    let (width, height) = (frame.width() as usize, frame.height() as usize);
-    let inner = frame.inner();
-    let mut outputs = Vec::<u8>::with_capacity(width * height);
-    let stride = frame.width() as usize;
-
-    match *inner {
-        image::DynamicImage::ImageRgba8(ref img) => {
-            let rgba = img.as_raw();
-            for row in 0..height {
-                let start = ((y as usize + row) * stride + x as usize) * 4;
-                let end = start + width * 4;
-                let targets = (rgba[start..end].as_chunks::<4>().0.iter())
-                    .map(|&[r, g, b, ..]| [r, g, b])
-                    .collect::<Vec<_>>();
-                outputs.extend(palette.nearest_indices_iter(&targets));
-            }
-        },
-        image::DynamicImage::ImageLuma8(ref img) => {
-            let luma = img.as_raw();
-            for row in 0..height {
-                let start = (y as usize + row) * stride + x as usize;
-                let end = start + width;
-                let targets = luma[start..end].iter().map(|&l| [l, l, l]).collect::<Vec<_>>();
-                outputs.extend(palette.nearest_indices_iter(&targets));
-            }
-        },
-        _ => unreachable!("Expected RGBA8 or Luma8"),
-    }
-
-    outputs.into_boxed_slice()
 }
 
 #[inline]

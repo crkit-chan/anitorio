@@ -18,7 +18,7 @@ impl PowerPoleOccupied {
     pub fn new(mut start_pos: DVec2, args: &BlueprintArgs) -> Result<Self, JsError> {
         let quality = args.power_pole_quality.clone();
         let name = args.power_pole_name.as_ref();
-        let name = name.map_or_else(|| constants::DEFAULT_POWER_POLE_NAME, |v| v.as_ref());
+        let name = name.map_or(constants::DEFAULT_POWER_POLE_NAME, |v| v.as_ref());
 
         let data = super::data::with_prototype_data(|data| {
             let p = data.electric_poles.iter().find(|p| *p.name == *name);

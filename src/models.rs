@@ -61,9 +61,14 @@ pub struct ImageArgs {
     pub mime_type:             String,
     pub mode:                  Mode,
     pub n_frames:              Option<u32>,
+    /// Optionally enables nearest-neighbour contrast maps, for higher quality palette outputs + weighted
+    /// frame quantisation.
+    ///
+    /// If disabled, uses basic colour counts + Euclidean distance squared for quantisation
     pub resampling_filter:     ResamplingFilter,
     pub rotate:                ImageRotate,
     pub shading_speed:         u8,
+    pub spatial_palette:       bool,
     pub target_fps:            u8,
 }
 impl ImageArgs {
@@ -72,7 +77,7 @@ impl ImageArgs {
         if self.grayscale_bits > 0 {
             self.grayscale_bits as u32
         } else if self.color_palette_size > 0 {
-            let bits = usize::BITS - (self.color_palette_size - 1).leading_zeros();
+            let bits = (self.color_palette_size - 1).bit_width();
             if bits == 0 { 1 } else { bits }
         } else {
             0

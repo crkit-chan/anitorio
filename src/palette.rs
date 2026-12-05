@@ -1,6 +1,5 @@
 use indexmap::IndexSet;
-#[cfg(feature = "kiddo")]
-use kiddo::{ImmutableKdTree, SquaredEuclidean};
+#[cfg(feature = "kiddo")] use kiddo::{ImmutableKdTree, SquaredEuclidean};
 
 use crate::hash::IdentityHasherBuilder;
 use crate::prelude::*;
@@ -8,91 +7,126 @@ use crate::prelude::*;
 pub type ColorPalettePixel = [u8; 3];
 pub type ColorPalettePixelSlice = indexmap::set::Slice<ColorPalettePixel>;
 
-pub struct ColorPalette {
-    colors: IndexSet<ColorPalettePixel, IdentityHasherBuilder>,
-    #[cfg(feature = "kiddo")]
-    tree:   ImmutableKdTree<u8, 3>,
+pub enum ColorPalette {
+    Linear {
+        colors: IndexSet<ColorPalettePixel, IdentityHasherBuilder>,
+        #[cfg(feature = "kiddo")]
+        tree:   ImmutableKdTree<u8, 3>,
+    },
+    Spatial {
+        attr:   imagequant::Attributes,
+        colors: IndexSet<ColorPalettePixel, IdentityHasherBuilder>,
+        quant:  Box<imagequant::QuantizationResult>,
+    },
 }
 impl ColorPalette {
     #[allow(clippy::unnecessary_wraps, reason = "Result<> used for 'kiddo'")]
-    pub fn new(mut colors: Box<[ColorPalettePixel]>) -> Result<Self, JsError> {
+    pub fn new_linear(mut colors: Box<[ColorPalettePixel]>) -> Result<Self, JsError> {
         colors.sort_unstable(); // Allows better compression
 
-        Ok(Self {
+        Ok(Self::Linear {
             #[cfg(feature = "kiddo")]
             tree: ImmutableKdTree::new_from_slice(&colors)?,
             colors: colors.into_iter().collect(),
         })
     }
 
+    #[allow(clippy::unnecessary_wraps, reason = "Result<> used for 'kiddo'")]
+    pub fn new_spatial(
+        mut quant: imagequant::QuantizationResult, attr: imagequant::Attributes,
+    ) -> Result<Self, JsError> {
+        Ok(Self::Spatial {
+            attr,
+            colors: quant.palette().iter().map(|&c| [c.r, c.g, c.b]).collect(),
+            quant: Box::new(quant),
+        })
+    }
+
     #[inline]
-    #[must_use]
     pub fn get_colors(&self) -> &ColorPalettePixelSlice {
-        self.colors.as_slice()
-    }
-
-    /// Finds the exact index of a pixel. This uses a cached ``HashMap`` and
-    /// will error if the pixel colour is not inside the ``HashMap``.
-    #[inline]
-    #[must_use]
-    pub fn exact_index(&self, target: ColorPalettePixel) -> u32 {
-        #[allow(clippy::unwrap_used, reason = "Convenience function, should panic!")]
-        self.colors.get_index_of(&target).unwrap() as u32
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn nearest_index(&self, target: ColorPalettePixel) -> u32 {
-        #[cfg(feature = "kiddo")]
-        {
-            let query = self.tree.query(&target).nearest_one::<SquaredEuclidean<f32>>();
-            let query = query.without_distances().without_points();
-            query.execute().item
+        match *self {
+            Self::Linear { ref colors, .. } | Self::Spatial { ref colors, .. } => colors.as_slice(),
         }
+    }
 
-        #[cfg(not(feature = "kiddo"))]
-        {
-            let mut best_dist = i32::MAX;
-            let mut best_idx = 0_u32;
+    /// Finds the palette entry closest to a color.
+    ///
+    /// # Arguments
+    ///
+    /// * `frame` - The frame to find the palette entries for.
+    ///
+    /// # Returns
+    ///
+    /// The index of the closest palette entry.
+    pub fn quantize_frame(&mut self, img: &image::DynamicImage) -> Result<Vec<u8>, JsError> {
+        let (width, height) = (img.width() as usize, img.height() as usize);
+        let mut indices = Vec::<u8>::with_capacity(width * height);
 
-            for (i, color) in self.colors.iter().enumerate() {
-                let dr = i32::from(target[0]) - i32::from(color[0]);
-                let dg = i32::from(target[1]) - i32::from(color[1]);
-                let db = i32::from(target[2]) - i32::from(color[2]);
+        match *img {
+            image::DynamicImage::ImageRgba8(ref img) => {
+                match *self {
+                    Self::Linear { ref tree, .. } => {
+                        let rgba: &[u8] = img.as_raw();
 
-                let dist = dr * dr + dg * dg + db * db;
+                        #[cfg(feature = "kiddo")]
+                        {
+                            let mut rgb = Vec::with_capacity(img.as_raw().len().div_euclid(4) * 3);
 
-                if dist < best_dist {
-                    best_idx = i as u32;
-                    if dist == 0 {
-                        break;
-                    }
-                    best_dist = dist;
+                            for &[r, g, b, ..] in rgba.as_chunks::<4>().0 {
+                                rgb.push([r, g, b]);
+                            }
+
+                            let q = tree.query_batch(&rgb).nearest_one::<SquaredEuclidean<f32>>();
+                            let query = q.without_distances().without_points();
+
+                            indices.extend(query.execute().into_iter().map(|v| v.item as u8));
+                        }
+
+                        #[cfg(not(feature = "kiddo"))]
+                        {
+                            todo!();
+                        }
+                    },
+                    Self::Spatial { ref mut quant, ref attr, .. } => {
+                        let pixels: &[imagequant::RGBA] = bytemuck::cast_slice(img.as_raw());
+                        let mut image = attr.new_image_borrowed(pixels, width, height, 0.0)?;
+
+                        // Note: palette generated using histogram is static
+                        quant.remap_into_vec(&mut image, &mut indices)?;
+                    },
                 }
-            }
+            },
+            image::DynamicImage::ImageLuma8(ref img) => {
+                match *self {
+                    Self::Linear { ref tree, .. } => {
+                        let targets = img.as_raw().iter().map(|&l| [l, l, l]).collect::<Vec<_>>();
 
-            best_idx
+                        #[cfg(feature = "kiddo")]
+                        {
+                            let query =
+                                tree.query_batch(&targets).nearest_one::<SquaredEuclidean<f32>>();
+                            let query = query.without_distances().without_points();
+
+                            indices.extend(query.execute().into_iter().map(|v| v.item as u8));
+                        }
+
+                        #[cfg(not(feature = "kiddo"))]
+                        {
+                            todo!();
+                        }
+                    },
+                    Self::Spatial { ref mut quant, ref attr, .. } => {
+                        let pixels: &[imagequant::RGBA] = bytemuck::cast_slice(img.as_raw());
+                        let mut image = attr.new_image_borrowed(pixels, width, height, 0.0)?;
+
+                        // Note: palette generated using histogram is static
+                        quant.remap_into_vec(&mut image, &mut indices)?;
+                    },
+                }
+            },
+            _ => unreachable!("Expected RGBA8 or Luma8"),
         }
-    }
 
-    #[inline]
-    #[must_use]
-    pub fn nearest_indices(&self, targets: &[ColorPalettePixel]) -> Vec<u8> {
-        self.nearest_indices_iter(targets).collect()
-    }
-
-    #[inline]
-    pub fn nearest_indices_iter(&self, targets: &[ColorPalettePixel]) -> impl Iterator<Item = u8> {
-        #[cfg(feature = "kiddo")]
-        {
-            let query = self.tree.query_batch(targets).nearest_one::<SquaredEuclidean<f32>>();
-            let query = query.without_distances().without_points();
-            query.execute().into_iter().map(|v| v.item as u8)
-        }
-
-        #[cfg(not(feature = "kiddo"))]
-        {
-            targets.iter().map(|&v| self.nearest_index(v) as u8)
-        }
+        Ok(indices)
     }
 }

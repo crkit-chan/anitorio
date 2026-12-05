@@ -586,7 +586,7 @@ struct CircuitNetworkSelectionRepr {
     pub green: bool,
 }
 
-impl const From<CircuitNetworkSelectionRepr> for CircuitNetworkSelection {
+const impl From<CircuitNetworkSelectionRepr> for CircuitNetworkSelection {
     fn from(value: CircuitNetworkSelectionRepr) -> Self {
         let mut obj = Self::NONE;
         obj.set_green(value.green);
@@ -594,7 +594,7 @@ impl const From<CircuitNetworkSelectionRepr> for CircuitNetworkSelection {
         obj
     }
 }
-impl const From<CircuitNetworkSelection> for CircuitNetworkSelectionRepr {
+const impl From<CircuitNetworkSelection> for CircuitNetworkSelectionRepr {
     fn from(value: CircuitNetworkSelection) -> Self {
         Self { red: value.red(), green: value.green() }
     }
@@ -603,7 +603,7 @@ impl const From<CircuitNetworkSelection> for CircuitNetworkSelectionRepr {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
 pub struct CircuitNetworkSelection(u8);
-impl const Default for CircuitNetworkSelection {
+const impl Default for CircuitNetworkSelection {
     fn default() -> Self {
         Self::BOTH
     }
@@ -627,7 +627,7 @@ impl<'de> Deserialize<'de> for CircuitNetworkSelection {
         Ok(CircuitNetworkSelectionRepr::deserialize(deserializer)?.into())
     }
 }
-impl const From<&str> for CircuitNetworkSelection {
+const impl From<&str> for CircuitNetworkSelection {
     fn from(value: &str) -> Self {
         if value.eq_ignore_ascii_case("both") {
             Self::BOTH
@@ -692,6 +692,7 @@ impl Color {
     #[inline]
     #[must_use]
     #[deprecated(
+        since = "0.0.0",
         note = "Satisfies the Factorio Lua API. Table of red, green, blue, and alpha float values \
                 between `0` and `1`. Alternatively, values can be from 0-255, they are \
                 interpreted as such if at least one value is `> 1`. Prefer using from_rgba8() for \
@@ -877,6 +878,20 @@ pub enum ComparatorString {
     #[serde(rename = "\u{2260}", alias = "!=")] // ≠
     Ne,
 }
+impl core::str::FromStr for ComparatorString {
+    type Err = JsError;
+    fn from_str(other: &str) -> Result<Self, Self::Err> {
+        Ok(match other.to_lowercase().as_str() {
+            "=" | "==" | "eq" => Self::Eq,
+            ">" | "gt" => Self::Gt,
+            "<" | "lt" => Self::Lt,
+            ">=" | "ge" | "gte" => Self::Ge,
+            "<=" | "le" | "lte" => Self::Le,
+            "!=" | "^" | "ne" | "neq" => Self::Ne,
+            _ => err_js!("Attempted to parse unknown ComparatorString '{other}'"),
+        })
+    }
+}
 impl TryFrom<&str> for ComparatorString {
     type Error = JsError;
     fn try_from(other: &str) -> Result<Self, Self::Error> {
@@ -985,12 +1000,12 @@ pub enum CompareTypeString {
     #[serde(rename = "or")]
     Or,
 }
-impl const Default for CompareTypeString {
+const impl Default for CompareTypeString {
     fn default() -> Self {
         Self::Or
     }
 }
-impl const From<&str> for CompareTypeString {
+const impl From<&str> for CompareTypeString {
     fn from(value: &str) -> Self {
         match value {
             "&" | "&&" => Self::And,
@@ -1343,11 +1358,10 @@ impl WireConnectorId {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Tsify)]
 pub struct Wires {
     entity_ids:  Vec<[u32; 2]>,
-    should_swap: bool, /* We use a flag to determine if we should swap the wires when
-                        * serializing / converting to iterator */
+    should_swap: bool, // We use a flag to determine if we should swap the wires when serializing / converting to iterator
     wire_ids:    Vec<u8>,
 }
-impl const Default for Wires {
+const impl Default for Wires {
     fn default() -> Self {
         Self {
             entity_ids:  Vec::new(),
@@ -1423,6 +1437,7 @@ impl IntoIterator for Wires {
         }
     }
 }
+impl crate::util::IntoExactSizeIterator for Wires {}
 impl Serialize for Wires {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq as _;

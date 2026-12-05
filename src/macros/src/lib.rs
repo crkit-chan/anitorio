@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::{ToTokens as _, format_ident, quote};
-use syn::{Expr, ItemFn, LitBool, LitByteStr, LitStr, Stmt, parse_macro_input};
+use syn::{Expr, ItemFn, LitByteStr, Stmt, parse_macro_input};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -148,6 +148,9 @@ pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
             #[cfg(not(feature = "perf_timing"))]
             #block
         }));
+        func.attrs.push(syn::parse_quote! {
+            #[allow(rust_analyzer::inactive_code)]
+        });
 
         return quote!(#func).into();
     }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use glam::{DVec2, UVec2, uvec2};
-use image::{GenericImageView as _, imageops};
+use image::imageops;
 use wasm_bindgen::JsValue;
 
 use super::image_util;
@@ -76,7 +76,7 @@ impl<'a> FrameData<'a> {
             "image/gif" => {
                 let mut options = gif::DecodeOptions::new();
                 options.set_color_output(gif::ColorOutput::Indexed);
-                options.skip_frame_decoding(for_palette);
+                options.skip_frame_decoding(for_palette && !args.spatial_palette);
 
                 let decoder = options.read_info(Box::new(reader) as Box<dyn BufReadSeek>)?;
                 let screen = gif_dispose::Screen::new_decoder(&decoder);
@@ -407,29 +407,25 @@ impl<'a> FrameData<'a> {
         }
 
         // 5. Palette at the very end
-        if let Some(palette) = self.palette.as_ref() {
-            let indices = image_util::quantized_frame_to_outputs(
-                &img.view(0, 0, img.width(), img.height()),
-                palette,
-            );
-            self.latest_indices = Some(indices.clone());
+        if let Some(ref mut palette) = self.palette {
+            let indices = palette.quantize_frame(img)?;
+            let colors = palette.get_colors();
+
+            self.latest_indices = Some(indices.iter().copied().collect());
 
             match *img {
                 image::DynamicImage::ImageRgb8(ref mut inner) => {
-                    let colors = palette.get_colors();
                     for (pixel, v) in inner.as_chunks_mut::<3>().0.iter_mut().zip(indices) {
                         *pixel = colors[v as usize];
                     }
                 },
                 image::DynamicImage::ImageRgba8(ref mut inner) => {
-                    let colors = palette.get_colors();
                     for (pixel, v) in inner.as_chunks_mut::<4>().0.iter_mut().zip(indices) {
                         let [r, g, b] = colors[v as usize];
                         *pixel = [r, g, b, 255];
                     }
                 },
                 image::DynamicImage::ImageLuma8(ref mut inner) => {
-                    let colors = palette.get_colors();
                     for (pixel, v) in inner.iter_mut().zip(indices) {
                         *pixel = colors[v as usize][0];
                     }
@@ -437,6 +433,7 @@ impl<'a> FrameData<'a> {
                 _ => err_js!("Expected Rgba8 or Luma8, got '{:?}'", img.color()),
             }
         }
+
         Ok(())
     }
 
@@ -490,29 +487,51 @@ impl<'a> FrameData<'a> {
         attr.set_max_colors(size)?;
         attr.set_speed(speed)?;
 
-        let mut result = {
+        if self.args.spatial_palette {
+            let mut hist = imagequant::Histogram::new(&attr);
+
+            while let Some(frame) = self.next().await? {
+                let (width, height) = (frame.width() as usize, frame.height() as usize);
+                let pixels: Vec<imagequant::RGBA> = match RC::unwrap_or_clone(frame) {
+                    image::DynamicImage::ImageRgba8(rgba) => bytemuck::cast_vec(rgba.into_raw()),
+                    image::DynamicImage::ImageLuma8(luma) => bytemuck::cast_vec(
+                        luma.into_raw().into_iter().map(|l| [l, l, l, 255]).collect(),
+                    ),
+                    _ => unreachable!("Expected RGBA8 or LumaA8"),
+                };
+                hist.add_image(&attr, &mut attr.new_image(pixels, width, height, 0.0)?)?;
+            }
+
+            let mut quant = hist.quantize(&attr)?;
+            quant.set_dithering_level(1.0)?;
+
+            return ColorPalette::new_spatial(quant, attr);
+        }
+
+        let mut result = if let Ok(p) = (self.to_gif_color_count_map())
+            .and_then(|c| image_util::color_counts_to_histogram(c, size, speed))
+        {
+            p
+        } else {
             let mut colors: ColorCountMap = HashMap::with_hasher(IdentityHasherBuilder::default());
 
             while let Some(frame) = self.next().await? {
-                #[crate::perf("image_palette")]
-                {
-                    match RC::unwrap_or_clone(frame) {
-                        image::DynamicImage::ImageRgba8(rgba) => {
-                            for &pixel in rgba.into_raw().as_chunks::<4>().0 {
-                                (colors.entry(pixel))
-                                    .and_modify(|c| *c = c.saturating_add(1))
-                                    .or_insert(1);
-                            }
-                        },
-                        image::DynamicImage::ImageLuma8(luma) => {
-                            for l in luma.into_raw() {
-                                (colors.entry([l, l, l, 255]))
-                                    .and_modify(|c| *c = c.saturating_add(1))
-                                    .or_insert(1);
-                            }
-                        },
-                        _ => unreachable!("Expected RGBA8 or LumaA8"),
-                    }
+                match RC::unwrap_or_clone(frame) {
+                    image::DynamicImage::ImageRgba8(rgba) => {
+                        for &pixel in rgba.into_raw().as_chunks::<4>().0 {
+                            (colors.entry(pixel))
+                                .and_modify(|c| *c = c.saturating_add(1))
+                                .or_insert(1);
+                        }
+                    },
+                    image::DynamicImage::ImageLuma8(luma) => {
+                        for l in luma.into_raw() {
+                            (colors.entry([l, l, l, 255]))
+                                .and_modify(|c| *c = c.saturating_add(1))
+                                .or_insert(1);
+                        }
+                    },
+                    _ => unreachable!("Expected RGBA8 or LumaA8"),
                 }
             }
 
@@ -523,8 +542,7 @@ impl<'a> FrameData<'a> {
             hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
             hist.quantize(&attr)?
         };
-        let mut colors: Box<_> =
-            result.palette_vec().into_iter().map(|c| [c.r, c.g, c.b]).collect();
+        let mut colors: Box<_> = result.palette().iter().map(|c| [c.r, c.g, c.b]).collect();
 
         if let Some(darkest) = (0..colors.len()).min_by_key(|&i| {
             let c = colors[i];
@@ -533,22 +551,21 @@ impl<'a> FrameData<'a> {
             colors.swap(0, darkest);
         }
 
-        ColorPalette::new(colors)
+        ColorPalette::new_linear(colors)
     }
 
     #[crate::perf("")]
-    pub fn into_gif_color_count_map(mut self) -> Result<ColorCountMap, JsError> {
+    pub fn to_gif_color_count_map(&mut self) -> Result<ColorCountMap, JsError> {
         let FrameDecoderState::Gif(ref mut decoder) = self.decoder.state else {
             err_js!("Expected self.decoder to be a GIF decoder!");
         };
-        let decoder = &mut decoder.decoder;
         let total_duration = self.args.duration;
 
         let mut colors: ColorCountMap = HashMap::with_hasher(IdentityHasherBuilder::default());
         let mut curr_total_duration = 0_u64;
         let mut frame_i = 0_usize;
 
-        while let Some(frame) = decoder.read_next_frame()? {
+        while let Some(frame) = decoder.decoder.read_next_frame()? {
             let duration_ms = u64::from(frame.delay) * 10; // `frame.delay` is in units of 10ms
             let transparent = frame.transparent;
 
@@ -573,7 +590,7 @@ impl<'a> FrameData<'a> {
             } else {
                 crate::util::u8_histogram_8chunks(&frame.buffer)
             };
-            let palette = decoder.palette()?;
+            let palette = decoder.decoder.palette()?;
 
             for (i, count) in counts.into_iter().enumerate() {
                 if count == 0 || transparent == Some(i as u8) {

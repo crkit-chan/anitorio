@@ -408,6 +408,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         shadingSpeed,
         signalCompressionType,
         signalSorting,
+        spatialPalette,
         staticImageMode,
         targetFps,
         temporalCompressionWindow,
@@ -445,6 +446,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         resamplingFilter: `${formData.resamplingFilter}`,
         rotate: `${formData.imageRotation}` as ImageArgs["rotate"],
         shadingSpeed: +formData.shadingSpeed,
+        spatialPalette: !!formData.spatialPalette,
         targetFps: true ? +formData.targetFps : Math.min(+formData.targetFps, animationInfo()?.minimumFps ?? Infinity),
       },
       maxGroupSize: +formData.maxGroupSize! || undefined,
@@ -595,6 +597,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       </div>
     );
   }
+
   function FormElementsDisplay(props: { isStaticImage: boolean }) {
     const disallowedKeys = ["includePowerPoles", "colorFormat", "outputFormat"];
     const visibleFormElements = createMemo(() =>

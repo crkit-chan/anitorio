@@ -255,7 +255,11 @@ pub fn generate_combinators(
         }
 
         // Offset the height by the size of the generated palette combinators
-        palette_cb_height_diff -= 2.0 * f64::from(1 + data_cbs.grid_pos.y) * cb_midpoint.y;
+        palette_cb_height_diff = f64::mul_add(
+            (2.0 * f64::from(1 + data_cbs.grid_pos.y)),
+            -cb_midpoint.y,
+            palette_cb_height_diff,
+        );
 
         data_cbs.reset();
         data_cbs.grid_pos.x = 0;

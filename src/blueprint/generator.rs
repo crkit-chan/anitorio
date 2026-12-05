@@ -28,6 +28,11 @@ const WIRE_ENCODE_CHUNK_SIZE: usize = 5000;
 
 type SignalDataResult = (Box<[RC<SignalID>]>, RC<[Box<[u8]>]>);
 
+#[crate::perf("")]
+fn test() -> i32 {
+    0
+}
+
 /// Precomputed transformation for flipping entities.
 #[derive(Clone, Copy, Default)]
 struct PositionTransform {
@@ -934,7 +939,7 @@ impl<'a> BlueprintGenerator<'a> {
 
         if let Some(frame_info) = self.frame_info.take() {
             for cb in frame_info.group_data_combs {
-                all_wires.extend(cb.wires.into_iter());
+                all_wires.extend(cb.wires);
             }
         }
 

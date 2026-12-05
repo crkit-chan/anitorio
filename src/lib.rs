@@ -1,17 +1,13 @@
 #![feature(
-    cold_path,
     const_cmp,
     const_convert,
     const_default,
     const_destruct,
-    const_result_trait_fn,
     const_trait_impl,
-    const_slice_make_iter,
     hash_set_entry,
     likely_unlikely,
     proc_macro_hygiene,
-    stmt_expr_attributes,
-    vec_into_chunks
+    stmt_expr_attributes
 )]
 
 pub use anitorio_macros::{json_literal, perf};
@@ -133,7 +129,6 @@ pub async fn run_blueprint(
     use blueprint::generator::BlueprintGenerator;
     use blueprint::models::SignalID;
     use image_processing::frame_data::{FrameCallback, FrameData};
-    use image_processing::image_util;
     use ioutil::JsFileReader;
     use models::BlueprintArgs;
 
@@ -234,65 +229,49 @@ pub async fn run_blueprint(
         if palette_size > 0 {
             callbacks::set_is_preview(true);
 
+            // GIFs are stored with each pixel in a frame referring to an index in a 8-bit
+            // list of colors. Using indexed decode will always be faster, since
+            // decoding to RGBA would require decoding the indexes anyway.
+
+            // For generating the palette (first pass), we reduce resolution and FPS
+            let mut image_args = args.image_args.clone();
+
+            if !args.image_args.full_quality_scanning {
+                if let Some(duration) = image_args.duration {
+                    /// Above this number of seconds, we'll start reducing
+                    /// the FPS we sample at for
+                    /// performance.
+                    const SECS_THRESHOLD: f64 = 5.0;
+
+                    let fps = f64::from(image_args.target_fps);
+
+                    image_args.target_fps = fps
+                        // Gradually reduce the FPS in proportion to how long the video is
+                        .min(((SECS_THRESHOLD * fps) / duration).ceil())
+                        .max(1.0) as u8; // Safety fallback
+                }
+
+                if let Some(dimensions) = image_args.dimensions {
+                    const DIM_THRESHOLD: u16 = 50;
+
+                    image_args.max_size = (image_args.max_size)
+                        .min(dimensions.min_element() as u16)
+                        .min(DIM_THRESHOLD);
+                }
+            }
+
             let reader = JsFileReader::new(cbs.get_data.clone(), u64::from(data_len));
             let reader = std::io::BufReader::with_capacity(chunk_size, reader);
             let generator = FrameData::new(
                 reader,
-                &args.image_args,
+                &image_args,
                 get_next_frame.clone(),
                 on_frame.clone(),
                 true,
             )?
             .with_progress_message("Scanning colors");
 
-            // GIFs are stored with each pixel in a frame referring to an index in a 8-bit
-            // list of colors. Using indexed decode will always be faster, since
-            // decoding to RGBA would require decoding the indexes anyway.
-            if let Ok(p) = (generator.into_gif_color_count_map())
-                .and_then(|c| image_util::color_counts_to_palette(c, palette_size, shading_speed))
-            {
-                palette = Some(p);
-            } else {
-                // For generating the palette (first pass), we reduce resolution and FPS
-                let mut image_args = args.image_args.clone();
-
-                if !args.image_args.full_quality_scanning {
-                    if let Some(duration) = image_args.duration {
-                        /// Above this number of seconds, we'll start reducing
-                        /// the FPS we sample at for
-                        /// performance.
-                        const SECS_THRESHOLD: f64 = 5.0;
-
-                        let fps = f64::from(image_args.target_fps);
-
-                        image_args.target_fps = fps
-                            // Gradually reduce the FPS in proportion to how long the video is
-                            .min(((SECS_THRESHOLD * fps) / duration).ceil())
-                            .max(1.0) as u8; // Safety fallback
-                    }
-
-                    if let Some(dimensions) = image_args.dimensions {
-                        const DIM_THRESHOLD: u16 = 50;
-
-                        image_args.max_size = (image_args.max_size)
-                            .min(dimensions.min_element() as u16)
-                            .min(DIM_THRESHOLD);
-                    }
-                }
-
-                let reader = JsFileReader::new(cbs.get_data.clone(), u64::from(data_len));
-                let reader = std::io::BufReader::with_capacity(chunk_size, reader);
-                let generator = FrameData::new(
-                    reader,
-                    &image_args,
-                    get_next_frame.clone(),
-                    on_frame.clone(),
-                    true,
-                )?
-                .with_progress_message("Scanning colors");
-
-                palette = Some(generator.into_palette(palette_size, shading_speed).await?);
-            }
+            palette = Some(generator.into_palette(palette_size, shading_speed).await?);
 
             cbs.reset_generator.call_n(())?.await?;
         }

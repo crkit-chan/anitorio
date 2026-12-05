@@ -3,6 +3,7 @@
 /// Performs no actual hashing. Not suitable for untrusted or arbitrary input.
 pub type IdentityHasherBuilder = std::hash::BuildHasherDefault<IdentityHasher>;
 
+#[repr(transparent)]
 pub struct IdentityHasher(u64);
 impl std::hash::Hasher for IdentityHasher {
     #[inline]
@@ -24,7 +25,7 @@ impl std::hash::Hasher for IdentityHasher {
         self.0 = u64::from(i);
     }
 }
-impl const Default for IdentityHasher {
+const impl Default for IdentityHasher {
     fn default() -> Self {
         Self(Default::default())
     }
