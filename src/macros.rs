@@ -84,9 +84,13 @@ macro_rules! write_to {
     }};
 }
 
+pub use boxed_slice;
+pub use debug_ensure;
+pub use ensure;
+pub use err_js;
+pub use impl_auto_partial_ord;
+pub use js_err;
 #[allow(unused_imports, reason = "Might not necessarily be used")]
 pub use log;
-pub use {
-    boxed_slice, debug_ensure, ensure, err_js, impl_auto_partial_ord, js_err,
-    write_json_trimmed_to, write_to,
-};
+pub use write_json_trimmed_to;
+pub use write_to;

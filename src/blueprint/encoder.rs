@@ -1,17 +1,22 @@
 use std::io::{self, Write};
 
-#[cfg(feature = "threads")] use async_channel::{Receiver, Sender};
+#[cfg(feature = "threads")]
+use async_channel::{Receiver, Sender};
 use base64::engine::GeneralPurpose;
 use base64::engine::general_purpose::STANDARD;
 use base64::write::EncoderWriter;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-#[cfg(feature = "threads")] use gzp::ZWriter as _;
-#[cfg(feature = "threads")] use gzp::deflate::Zlib;
-#[cfg(feature = "threads")] use gzp::par::compress::ParCompressBuilder;
+#[cfg(feature = "threads")]
+use gzp::ZWriter as _;
+#[cfg(feature = "threads")]
+use gzp::deflate::Zlib;
+#[cfg(feature = "threads")]
+use gzp::par::compress::ParCompressBuilder;
 // let mut output = Vec::new();
 // let mut encoder = ParCompressBuilder::<Zlib>::new().num_threads(4)?.from_writer(output);
-#[cfg(feature = "threads")] use rayon::spawn;
+#[cfg(feature = "threads")]
+use rayon::spawn;
 
 use super::generator::BlueprintGenerator;
 use crate::constants::FACTORIO_VERSION_PREFIX;
