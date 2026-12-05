@@ -98,7 +98,7 @@ image = { version = "0.25.10", default-features = false, features = [
     "webp",
 ] }
 itoa = "1"
-imagequant = { version = "4.4.1", default-features = false }
+imagequant = { version = "4.4.1", default-features = false, features = ["std"] }
 image-webp = "0.2.4"
 indexmap = { version = "2", features = ["serde"] }
 js-sys = "0.3.77"
@@ -192,3 +192,4 @@ __ = [] # Utility, this should never be enabled.
 [patch.crates-io]
 gif-dispose = { path = "src/gif-dispose" }
 gzp = { path = "src/gzp" }
+imagequant = { path = "src/libimagequant" }

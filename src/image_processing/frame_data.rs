@@ -499,7 +499,11 @@ impl<'a> FrameData<'a> {
                     ),
                     _ => unreachable!("Expected RGBA8 or LumaA8"),
                 };
-                hist.add_image(&attr, &mut attr.new_image(pixels, width, height, 0.0)?)?;
+                let mut image = attr.new_image(pixels, width, height, 0.0)?;
+                image.set_skip_alpha_check(true); // custom function from vendored imagequant
+
+                #[crate::perf("add_image")]
+                hist.add_image(&attr, &mut image)?;
             }
 
             let mut quant = hist.quantize(&attr)?;
