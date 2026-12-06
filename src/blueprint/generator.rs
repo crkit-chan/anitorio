@@ -970,16 +970,18 @@ impl<'a> BlueprintGenerator<'a> {
             buf.push(b'0' + w2); // Serialise as a digit but in bytes, garunteed to be 0-9
             buf.push(b']');
 
-            if i.is_multiple_of(4096) {
+            if i.is_multiple_of(8192) {
                 writer.write_all(if i == 0 { &buf[1..] } else { &buf })?;
                 buf.clear();
 
-                set_progress(
-                    0.90,
-                    1.00,
-                    i as f64 / n_wires as f64,
-                    &format!("Generating wires ({i} / {n_wires})..."),
-                );
+                if i.is_multiple_of(0x0001_0000) {
+                    set_progress(
+                        0.90,
+                        1.00,
+                        i as f64 / n_wires as f64,
+                        &format!("Generating wires ({i} / {n_wires})..."),
+                    );
+                }
             }
         }
 

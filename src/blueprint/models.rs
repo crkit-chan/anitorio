@@ -476,8 +476,10 @@ impl BlueprintLampEntity {
 
         output.extend_from_slice(br#"{"name":"small-lamp","always_on":true,"entity_number":"#);
         output.extend_from_slice(itoa_buf.format(self.entity_number).as_bytes());
-        output.extend_from_slice(br#","position":["#);
 
+        // Serialise position by truncating to i32 then adding .5 prefix manually
+        // This is safe since Factorio internally uses `i32` coordinate positioning
+        output.extend_from_slice(br#","position":["#);
         output.extend_from_slice(match self.position.x {
             -0.5 => b"-0",
             v => itoa_buf.format(v as i32).as_bytes(), // casting f64 to i32 truncates
