@@ -11,7 +11,8 @@
 )]
 
 pub use anitorio_macros::{json_literal, perf};
-#[cfg(feature = "perf_timing")] pub use callbacks::perf_now;
+#[cfg(feature = "perf_timing")]
+pub use callbacks::perf_now;
 use wasm_bindgen::prelude::*;
 
 mod blueprint;
@@ -39,11 +40,6 @@ mod util;
     reason = "n_threads only used when threads feature is enabled"
 )]
 pub async fn init_rayon(n_threads: Option<usize>) -> Result<bool, JsError> {
-    #[cfg(not(feature = "threads"))]
-    {
-        Ok(false)
-    }
-
     #[cfg(feature = "threads")]
     {
         use crate::prelude::*;
@@ -51,6 +47,11 @@ pub async fn init_rayon(n_threads: Option<usize>) -> Result<bool, JsError> {
             .await
             .map_js_err("Could not init thread pool")?;
         Ok(true)
+    }
+
+    #[cfg(not(feature = "threads"))]
+    {
+        Ok(false)
     }
 }
 
@@ -252,7 +253,7 @@ pub async fn run_blueprint(
                 }
 
                 if let Some(dimensions) = image_args.dimensions {
-                    const DIM_THRESHOLD: u16 = 50;
+                    const DIM_THRESHOLD: u16 = 120;
 
                     image_args.max_size = (image_args.max_size)
                         .min(dimensions.min_element() as u16)

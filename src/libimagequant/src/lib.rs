@@ -19,7 +19,7 @@
 #![allow(clippy::unreadable_literal)]
 #![allow(clippy::wildcard_imports)]
 #![deny(clippy::semicolon_if_nothing_returned)]
-#![feature(const_cmp, const_convert, const_range, const_trait_impl, likely_unlikely)]
+#![feature(const_cmp, const_convert, const_range, const_trait_impl)]
 
 #[cfg(all(not(feature = "std"), feature = "no_std"))]
 extern crate alloc as std;

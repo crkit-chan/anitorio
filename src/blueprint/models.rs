@@ -472,24 +472,31 @@ pub struct BlueprintLampEntity {
 impl BlueprintLampEntity {
     #[inline]
     pub fn serialize_to_json_bytes(&self, output: &mut Vec<u8>) {
-        let mut ryu_buf = ryu::Buffer::new();
+        let mut itoa_buf = itoa::Buffer::new();
 
         output.extend_from_slice(br#"{"name":"small-lamp","always_on":true,"entity_number":"#);
-        output.extend_from_slice(itoa::Buffer::new().format(self.entity_number).as_bytes());
+        output.extend_from_slice(itoa_buf.format(self.entity_number).as_bytes());
         output.extend_from_slice(br#","position":["#);
-        output.extend_from_slice(ryu_buf.format_finite(self.position.x).as_bytes());
-        output.extend_from_slice(b",");
-        output.extend_from_slice(ryu_buf.format_finite(self.position.y).as_bytes());
+
+        output.extend_from_slice(match self.position.x {
+            -0.5 => b"-0",
+            v => itoa_buf.format(v as i32).as_bytes(), // casting f64 to i32 truncates
+        });
+        output.extend_from_slice(b".5,");
+        output.extend_from_slice(match self.position.y {
+            -0.5 => b"-0",
+            v => itoa_buf.format(v as i32).as_bytes(), // casting f64 to i32 truncates
+        });
 
         match self.mode {
             BlueprintLampEntityMode::Static => {
-                output.extend_from_slice(br#"],"color":"#);
+                output.extend_from_slice(br#".5],"color":"#);
                 output.extend_from_slice(&self.json_bytes);
                 output.extend_from_slice(b"}");
             },
             BlueprintLampEntityMode::Mode1 => {
                 output.extend_from_slice(
-                    br#"],"control_behavior":{"use_colors":true,"color_mode":1,"red_signal":"#,
+                    br#".5],"control_behavior":{"use_colors":true,"color_mode":1,"red_signal":"#,
                 );
                 output.extend_from_slice(&self.json_bytes);
                 output.extend_from_slice(br#","green_signal":"#);
@@ -500,7 +507,7 @@ impl BlueprintLampEntity {
             },
             BlueprintLampEntityMode::Mode2 => {
                 output.extend_from_slice(
-                    br#"],"control_behavior":{"use_colors":true,"color_mode":2,"rgb_signal":"#,
+                    br#".5],"control_behavior":{"use_colors":true,"color_mode":2,"rgb_signal":"#,
                 );
                 output.extend_from_slice(&self.json_bytes);
                 output.extend_from_slice(b"}}");
