@@ -616,7 +616,6 @@ impl<'a> BlueprintGenerator<'a> {
             #[crate::perf("lamps to json")]
             {
                 let mut vec_buf = Vec::<u8>::new();
-
                 for (i, mut en) in grp_lamps.into_iter().enumerate() {
                     vec_buf.push(b',');
 
@@ -634,9 +633,7 @@ impl<'a> BlueprintGenerator<'a> {
                         vec_buf.clear();
                     }
                 }
-
                 writer.write_all(&vec_buf)?;
-                vec_buf.clear();
             }
 
             ent_data.wires.extend(grp_lamp_wires.into_iter());

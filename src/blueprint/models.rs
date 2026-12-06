@@ -624,15 +624,18 @@ const impl Default for CircuitNetworkSelection {
 impl Serialize for CircuitNetworkSelection {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         // Each network selection defaults to being on
-        let buf: &'static [u8] = match *self {
-            Self::GREEN => crate::json_literal!(b"{\"red\":false}"),
-            Self::RED => crate::json_literal!(b"{\"green\":false}"),
-            Self::NONE => crate::json_literal!(b"{\"red\":false,\"green\":false}"),
-            _ => crate::json_literal!(b"{}"),
-        };
+        const REPRS: [&[u8]; 4] = [
+            crate::json_literal!(br#"{"red":false,"green":false}"#),
+            crate::json_literal!(br#"{"red":false}"#),
+            crate::json_literal!(br#"{"green":false}"#),
+            crate::json_literal!(b"{}"),
+        ];
+
+        // SAFETY: Undefined behavior if self.0 >= 4
+        let repr = unsafe { REPRS.get_unchecked(self.0 as usize) };
 
         // SAFETY: Safe, JSON is valid
-        unsafe { raw_value_from_buf(buf) }.serialize(serializer)
+        unsafe { raw_value_from_buf(repr) }.serialize(serializer)
     }
 }
 impl<'de> Deserialize<'de> for CircuitNetworkSelection {
