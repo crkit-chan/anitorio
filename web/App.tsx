@@ -59,6 +59,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
   const [initialThreadCount, setInitialThreadCount] = createSignal<number>();
   const [hasGenerated, setHasGenerated] = createSignal(false);
   const [workerReady, setWorkerReady] = createSignal(false);
+  const [isGifOrWebp, setIsGifOrWebp] = createSignal(false); // used to help track incorrect MIME types
 
   if (autoGenerate !== "always") {
     const url = new URL(window.location.href);
@@ -262,9 +263,11 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         const info = getAnimationInfo(new Uint8Array(await file.arrayBuffer()));
         setAnimationInfo(info);
         isStaticImage = false;
+        setIsGifOrWebp(true);
       } catch (e: any) {
         if (!(e instanceof UnsupportedAnimationError)) throw e;
 
+        setIsGifOrWebp(false);
         data = await getRawImageData(file);
         isStaticImage = true;
 
@@ -434,7 +437,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         fullQualityScanning: !!formData.fullQualityScanning,
         grayscaleBits: +(formData.colorFormat.match(/gray-(\d+)/)?.[1] ?? 0),
         maxSize: +formData.maxSize,
-        mimeType: animationInfo()?.frames === 0 ? "image/x-unknown" : currFile()!.type, // forces parsing as image
+        // Handle incorrect MIME type to fallback to browser-based decoding
+        mimeType: !isGifOrWebp() && ["image/gif", "image/webp"].includes(currFile()!.type) ? "image/x-unknown" : currFile()!.type,
         mode: ((!currFile() || !isStaticImage()) && formData.mode) || {
           staticImage: {
             useConstantCombinators: formData.staticImageMode === "constant",
