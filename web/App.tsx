@@ -434,7 +434,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         fullQualityScanning: !!formData.fullQualityScanning,
         grayscaleBits: +(formData.colorFormat.match(/gray-(\d+)/)?.[1] ?? 0),
         maxSize: +formData.maxSize,
-        mimeType: currFile()!.type,
+        mimeType: animationInfo()?.frames === 0 ? "image/x-unknown" : currFile()!.type, // forces parsing as image
         mode: ((!currFile() || !isStaticImage()) && formData.mode) || {
           staticImage: {
             useConstantCombinators: formData.staticImageMode === "constant",
