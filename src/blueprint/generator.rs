@@ -22,10 +22,6 @@ use crate::{boxed_slice, decider_cond};
 /// faster, but uses more memory.
 const ENCODE_CHUNK_SIZE: usize = 100;
 
-/// Number of wires to encode per chunk. Since wires generate much less data,
-/// we can batch more wires together for better speed.
-const WIRE_ENCODE_CHUNK_SIZE: usize = 5000;
-
 type SignalDataResult = (Box<[RC<SignalID>]>, RC<[Box<[u8]>]>);
 
 #[crate::perf("")]
@@ -581,7 +577,7 @@ impl<'a> BlueprintGenerator<'a> {
                     info.frame_data.get_palette_colors(),
                 )?;
                 ent_data.next_ent_n = new_base_ent_n;
-                if unlikely(group_i == 0) {
+                if std::hint::unlikely(group_i == 0) {
                     ent_data.wires.push([3, WIRE_OUT_R, in_ent_n, WIRE_R]); // Connect timer
                 }
                 group_data_combs.push(data_combs);
@@ -622,24 +618,25 @@ impl<'a> BlueprintGenerator<'a> {
                 let mut vec_buf = Vec::<u8>::new();
 
                 for (i, mut en) in grp_lamps.into_iter().enumerate() {
-                    vec_buf.extend_from_slice(b",");
+                    vec_buf.push(b',');
 
                     let pos = en.position;
                     occupied.request(pos); // Request powerage
                     en.position = self.position_transform.apply(pos);
                     en.serialize_to_json_bytes(&mut vec_buf);
 
-                    if i.is_multiple_of(16) {
-                        if group_i == 0 && i == 0 {
-                            // Write minus the leading comma
-                            writer.write_all(&std::mem::take(&mut vec_buf)[1..])?;
+                    if i.is_multiple_of(64) {
+                        writer.write_all(if group_i == 0 && i == 0 {
+                            &vec_buf[1..]
                         } else {
-                            writer.write_all(&std::mem::take(&mut vec_buf))?;
-                        }
+                            &vec_buf
+                        })?;
+                        vec_buf.clear();
                     }
                 }
 
-                writer.write_all(&std::mem::take(&mut vec_buf))?;
+                writer.write_all(&vec_buf)?;
+                vec_buf.clear();
             }
 
             ent_data.wires.extend(grp_lamp_wires.into_iter());
@@ -891,7 +888,7 @@ impl<'a> BlueprintGenerator<'a> {
                 self.state = BlueprintState::Wires;
                 break;
             }
-            if unlikely(output_data.len() >= ENCODE_CHUNK_SIZE) {
+            if output_data.len() >= ENCODE_CHUNK_SIZE {
                 break;
             }
         }
@@ -908,7 +905,7 @@ impl<'a> BlueprintGenerator<'a> {
                 },
                 BlueprintCombinatorEntity::Other(ref mut en) => {
                     self.occupied.request(en.position); // Request powerage for generated combinators
-                    if unlikely(en.name().as_ref() == CONSTANT_CB) {
+                    if std::hint::unlikely(en.name().as_ref() == CONSTANT_CB) {
                         en.set_player_description(&self.get_description()?);
                     }
                     Self::transform_entity(self.args, &self.position_transform, en); // Translate positions
@@ -935,45 +932,58 @@ impl<'a> BlueprintGenerator<'a> {
     }
 
     fn make_wires<W: io::Write>(&mut self, writer: &mut W) -> Result<(), JsError> {
-        let all_wires = &mut self.entity_data.wires;
+        const FLUSH_EVERY: usize = 4096;
+
+        let mut wires = std::mem::take(&mut self.entity_data.wires);
 
         if let Some(frame_info) = self.frame_info.take() {
             for cb in frame_info.group_data_combs {
-                all_wires.extend(cb.wires);
+                wires.extend(cb.wires);
             }
         }
 
         // Swap all wires if requested (default uses red wires, so swap all for green).
         // Circuit network filters are already handled.
         if !self.args.prefer_green_wires {
-            all_wires.swap_networks();
+            wires.swap_networks();
         }
 
-        let n_wires = all_wires.len();
-        let mut is_first_write = true;
-        let mut buf: Vec<[u32; 4]> = Vec::with_capacity(WIRE_ENCODE_CHUNK_SIZE);
+        let n_wires = wires.len();
+        let mut buf = Vec::<u8>::with_capacity(FLUSH_EVERY * 30);
+        let mut itoa_buf = itoa::Buffer::new();
 
-        for (i, wires) in std::mem::take(all_wires).into_iter().enumerate() {
-            buf.push(wires);
-            if likely(buf.len() < WIRE_ENCODE_CHUNK_SIZE && i < n_wires - 1) {
-                continue;
+        // Note: Currently already wrapped in `[]` when make_wires is called
+        for (i, (ent_ids, wire_id)) in wires.entity_ids.into_iter().zip(wires.wire_ids).enumerate()
+        {
+            let (mut w1, mut w2) = WireConnectorId::unpack(wire_id);
+            if wires.should_swap {
+                (w1, w2) = (WireConnectorId::swap_raw(w1), WireConnectorId::swap_raw(w2));
             }
 
-            set_progress(
-                0.90,
-                1.00,
-                i as f64 / n_wires as f64,
-                &format!("Generating wires ({i} / {n_wires})..."),
-            );
+            buf.extend_from_slice(b",["); // Always write a comma, this will be trimmed out if needed
+            buf.extend_from_slice(itoa_buf.format(ent_ids[0]).as_bytes());
+            buf.push(b',');
+            buf.push(b'0' + w1); // Serialise as a digit but in bytes, garunteed to be 0-9
+            buf.push(b',');
+            buf.extend_from_slice(itoa_buf.format(ent_ids[1]).as_bytes());
+            buf.push(b',');
+            buf.push(b'0' + w2); // Serialise as a digit but in bytes, garunteed to be 0-9
+            buf.push(b']');
 
-            if likely(!is_first_write) {
-                write_to!(writer, b",")?;
+            if i.is_multiple_of(4096) {
+                writer.write_all(if i == 0 { &buf[1..] } else { &buf })?;
+                buf.clear();
+
+                set_progress(
+                    0.90,
+                    1.00,
+                    i as f64 / n_wires as f64,
+                    &format!("Generating wires ({i} / {n_wires})..."),
+                );
             }
-            write_json_trimmed_to!(writer, &buf)?;
-
-            buf.clear();
-            is_first_write = false;
         }
+
+        writer.write_all(&buf)?;
         self.state = BlueprintState::Finished;
 
         Ok(())

@@ -2,7 +2,7 @@
 
 Anitorio is a spin-off project from [GIFtorio](https://giftor.io/).
 
-[Anitorio](https://crkit-chan.github.io/anitorio/) is a web application that converts animated GIFs
+[Anitorio](https://crkit-chan.github.io/anitorio/) is a web application that converts videos
 into Factorio blueprints. The resulting blueprint creates an animated display
 using the game's circuit network and lamps. It requires no mods - works on
 vanilla Factorio version 2.0 and the Space Age DLC.
@@ -11,14 +11,26 @@ vanilla Factorio version 2.0 and the Space Age DLC.
 ## Features
 
 - Convert animated GIFs to Factorio blueprints directly in your browser
+- Optimised for GIFs, but supports almost all video formats
 - Automatically downscale GIFs to fit within signal limitations
-- Configurable frame rate and image size
+- Lots of configurable settings including frame rate, image size, signal presets, etc.
 - Configurable power pole qualities to reduce dead pixels
 - Attempts to maintain animation timing similar to the original GIF
 - Supports different power pole qualities when using the Space Age DLC
 - Supports using small, medium, and large power poles as well as substations
 
-## Features (in 2.0)
+### Other Features
+
+- Streaming frame-output decoder to prevent RAM spikes.
+  Theoretically can generate outputs for infinitely long videos.
+- Uses a custom vendored version of `gzp` to provide parallel threaded compression
+  for WASM.
+
+### Colour Palette Quantisation
+
+- To reduce size, the input video can be quantised using a vendored version of the `imagequant` crate.
+- When using colour palettes, data is stored by their index in a colour, and then extracted
+  using binary operations.
 
 ### Temporal Compression
 
@@ -131,28 +143,22 @@ git clone https://github.com/crkit-chan/anitorio.git
 cd anitorio
 ```
 
-2. Install the nightly rustup toolchain
+2. Install the nightly rustup toolchain + NPM dependencies
 
-```
+```bash
 rustup toolchain install nightly
 rustup component add rust-src --toolchain nightly
 rustup target add wasm32-unknown-unknown --toolchain nightly
+npm ci
 ```
 
-3. Build the WebAssembly module:
+3. Build and run:
 
 ```bash
-wasm-pack build --target web --release
+npm run build:start:threads
 ```
 
-4. Run it with NPM:
-
-```bash
-npm install
-npm start
-```
-
-5. Open your browser and navigate to `http://localhost:3000`
+4. Open your browser and navigate to `http://localhost:3000`
 
 ## Usage
 
@@ -162,6 +168,11 @@ npm start
 4. Click Generate
 5. Copy the generated blueprint string
 6. Import the blueprint string into Factorio
+
+By default, the `npm run build:start:threads` builds with opt-level 2
+and is optimised for balanced performance + low Rust compile times.
+
+For maximum performance, use `npm run build:opt`.
 
 ## How It Works
 

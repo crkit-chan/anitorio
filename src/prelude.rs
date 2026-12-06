@@ -1,5 +1,3 @@
-pub use std::hint::{assert_unchecked, cold_path, likely, unlikely};
-
 pub use wasm_bindgen::JsError;
 
 pub use super::callbacks::{report_progress, set_progress};

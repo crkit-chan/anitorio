@@ -250,7 +250,7 @@ impl<'a, W: Write> BlueprintEncoder<'a, W> {
 
     #[inline]
     pub async fn next(&mut self) -> Result<Option<()>, JsError> {
-        if unlikely(self.generator.done()) {
+        if std::hint::unlikely(self.generator.done()) {
             return Ok(None);
         }
         self.generator.next_chunk(&mut self.writer).await?;

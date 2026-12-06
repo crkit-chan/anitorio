@@ -222,7 +222,7 @@ impl BlueprintDeciderCombinatorEntity {
         }
         buffer.extend_from_slice(b",\"position\":[");
         buffer.extend_from_slice(ryu_buf.format_finite(self.position.x).as_bytes());
-        buffer.extend_from_slice(b",");
+        buffer.push(b',');
         buffer.extend_from_slice(ryu_buf.format_finite(self.position.y).as_bytes());
         buffer.extend_from_slice(b"],\"control_behavior\":{\"decider_conditions\":{");
 
@@ -230,7 +230,7 @@ impl BlueprintDeciderCombinatorEntity {
             buffer.extend_from_slice(b"\"conditions\":");
             serde_json::to_writer(&mut *buffer, &self.conditions).unwrap();
             if !self.indices.is_empty() {
-                buffer.extend_from_slice(b",");
+                buffer.push(b',');
             }
         }
 
@@ -238,7 +238,7 @@ impl BlueprintDeciderCombinatorEntity {
             buffer.extend_from_slice(b"\"outputs\":[");
 
             for (i, &(indice, constant)) in self.indices.iter().enumerate() {
-                if likely(i > 0) {
+                if i > 0 {
                     buffer.extend_from_slice(b"},{\"signal\":");
                 } else {
                     buffer.extend_from_slice(b"{\"signal\":");
@@ -346,7 +346,7 @@ impl Serialize for BlueprintEntity {
                 },
                 BlueprintEntityProperty::Color(ref v) => state.serialize_field("color", v),
                 BlueprintEntityProperty::AlwaysOn(ref v) => {
-                    if likely(*v) {
+                    if std::hint::likely(*v) {
                         state.serialize_field("always_on", RawValue::TRUE)
                     } else {
                         state.skip_field("always_on")
@@ -492,7 +492,7 @@ impl BlueprintLampEntity {
             BlueprintLampEntityMode::Static => {
                 output.extend_from_slice(br#".5],"color":"#);
                 output.extend_from_slice(&self.json_bytes);
-                output.extend_from_slice(b"}");
+                output.push(b'}');
             },
             BlueprintLampEntityMode::Mode1 => {
                 output.extend_from_slice(
@@ -544,10 +544,8 @@ impl BlueprintLogisticFilter {
             count,
         })
     }
-}
-impl Serialize for BlueprintLogisticFilter {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut buf = Vec::<u8>::new();
+
+    pub fn serialize_to_json_bytes(&self, output: &mut Vec<u8>) {
         let mut itoa_buf = itoa::Buffer::new();
 
         let name = self.signal_ref.name.as_bytes();
@@ -555,32 +553,37 @@ impl Serialize for BlueprintLogisticFilter {
         let type_ = self.signal_ref.type_.as_bytes();
 
         if type_ == b"item" {
-            buf.extend_from_slice(b"{\"name\":");
+            output.extend_from_slice(b"{\"name\":\"");
         } else {
-            buf.extend_from_slice(b"{\"type\":\"");
-            buf.extend_from_slice(type_);
-            buf.extend_from_slice(b"\",\"name\":\"");
+            output.extend_from_slice(b"{\"type\":\"");
+            output.extend_from_slice(type_);
+            output.extend_from_slice(b"\",\"name\":\"");
         }
-        buf.extend_from_slice(name);
+        output.extend_from_slice(name);
 
         // Quality always need to be serialised, even if it is `"normal"`
-        buf.extend_from_slice(b"\",\"quality\":\"");
-        buf.extend_from_slice(quality);
-        buf.extend_from_slice(b"\"");
+        output.extend_from_slice(b"\",\"quality\":\"");
+        output.extend_from_slice(quality);
+        output.push(b'\"');
 
-        if let &Some(comparator) = &self.comparator {
+        if let Some(comparator) = self.comparator {
             // comparator.as_json_bytes() already wraps value in "" + ASCII-escaped raw byte string
-            buf.extend_from_slice(b",\"comparator\":");
-            buf.extend_from_slice(comparator.as_json_bytes());
+            output.extend_from_slice(b",\"comparator\":");
+            output.extend_from_slice(comparator.as_json_bytes());
         }
         if self.count != 0 {
-            buf.extend_from_slice(b",\"count\":");
-            buf.extend_from_slice(itoa_buf.format(self.count).as_bytes());
+            output.extend_from_slice(b",\"count\":");
+            output.extend_from_slice(itoa_buf.format(self.count).as_bytes());
         }
-        buf.extend_from_slice(b",\"index\":");
-        buf.extend_from_slice(itoa_buf.format(self.index).as_bytes());
-        buf.extend_from_slice(b"}");
-
+        output.extend_from_slice(b",\"index\":");
+        output.extend_from_slice(itoa_buf.format(self.index).as_bytes());
+        output.push(b'}');
+    }
+}
+impl Serialize for BlueprintLogisticFilter {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut buf = Vec::<u8>::new();
+        self.serialize_to_json_bytes(&mut buf);
         // SAFETY: Valid JSON
         unsafe { raw_value_from_buf(&buf) }.serialize(serializer)
     }
@@ -797,18 +800,18 @@ impl Color {
         let mut ryu_buf = ryu::Buffer::new();
         let mut output = Vec::<u8>::new();
 
-        output.extend_from_slice(b"[");
+        output.push(b'[');
         output.extend_from_slice(ryu_buf.format_finite(self.r.into_inner()).as_bytes());
-        output.extend_from_slice(b",");
+        output.push(b',');
         output.extend_from_slice(ryu_buf.format_finite(self.g.into_inner()).as_bytes());
-        output.extend_from_slice(b",");
+        output.push(b',');
         output.extend_from_slice(ryu_buf.format_finite(self.b.into_inner()).as_bytes());
 
         if self.a != 1.0 {
-            output.extend_from_slice(b",");
+            output.push(b',');
             output.extend_from_slice(ryu_buf.format_finite(self.a.into_inner()).as_bytes());
         }
-        output.extend_from_slice(b"]");
+        output.push(b']');
         output
     }
 
@@ -816,15 +819,15 @@ impl Color {
     #[must_use]
     pub fn serialize_rgb8_to_json_bytes([r, g, b]: [u8; 3]) -> Vec<u8> {
         let mut itoa_buf = itoa::Buffer::new();
-        let mut output = Vec::<u8>::new();
+        let mut output = Vec::<u8>::with_capacity(13);
 
-        output.extend_from_slice(b"[");
+        output.push(b'[');
         output.extend_from_slice(itoa_buf.format(r).as_bytes());
-        output.extend_from_slice(b",");
+        output.push(b',');
         output.extend_from_slice(itoa_buf.format(g).as_bytes());
-        output.extend_from_slice(b",");
+        output.push(b',');
         output.extend_from_slice(itoa_buf.format(b).as_bytes());
-        output.extend_from_slice(b"]");
+        output.push(b']');
 
         output
     }
@@ -1176,14 +1179,35 @@ pub struct Icon {
 
 pub type LogisticFilterIndex = u16;
 
-#[derive(
-    Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize, Tsify,
-)]
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Tsify)]
 pub struct LogisticSection {
     pub index:   u8,
     #[serde(default, skip_serializing_if = "is_default")]
     pub filters: Box<[BlueprintLogisticFilter]>,
 }
+impl Serialize for LogisticSection {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut buf = Vec::<u8>::new();
+        let mut itoa_buf = itoa::Buffer::new();
+
+        buf.extend_from_slice(br#"{"index":"#);
+        buf.extend_from_slice(itoa_buf.format(self.index).as_bytes());
+        buf.extend_from_slice(br#","filters":["#);
+
+        for (i, f) in self.filters.iter().enumerate() {
+            if i > 0 {
+                buf.push(b',');
+            }
+            f.serialize_to_json_bytes(&mut buf);
+        }
+
+        buf.extend_from_slice(b"]}");
+
+        // SAFETY: Valid JSON
+        unsafe { raw_value_from_buf(&buf) }.serialize(serializer)
+    }
+}
+
 #[derive(
     Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize, Tsify,
 )]
@@ -1345,7 +1369,7 @@ impl WireConnectorId {
 
     #[inline]
     #[must_use]
-    const fn swap_raw(wire_id: u8) -> u8 {
+    pub(crate) const fn swap_raw(wire_id: u8) -> u8 {
         match wire_id {
             1 => 2,
             2 => 1,
@@ -1364,9 +1388,9 @@ impl WireConnectorId {
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Tsify)]
 pub struct Wires {
-    entity_ids:  Vec<[u32; 2]>,
-    should_swap: bool, // We use a flag to determine if we should swap the wires when serializing / converting to iterator
-    wire_ids:    Vec<u8>,
+    pub(crate) entity_ids:  Vec<[u32; 2]>,
+    pub(crate) should_swap: bool, // We use a flag to determine if we should swap the wires when serializing / converting to iterator
+    pub(crate) wire_ids:    Vec<u8>,
 }
 const impl Default for Wires {
     fn default() -> Self {
@@ -1420,12 +1444,12 @@ impl Wires {
 
     #[inline]
     #[must_use]
-    pub const fn unpack_item((ents, wires): ([u32; 2], u8), invert: bool) -> [u32; 4] {
-        let (mut w1, mut w2) = WireConnectorId::unpack(wires);
+    pub const fn unpack_item((ent_id, wire_id): ([u32; 2], u8), invert: bool) -> [u32; 4] {
+        let (mut w1, mut w2) = WireConnectorId::unpack(wire_id);
         if invert {
             (w1, w2) = (WireConnectorId::swap_raw(w1), WireConnectorId::swap_raw(w2));
         }
-        [ents[0], w1 as u32, ents[1], w2 as u32]
+        [ent_id[0], w1 as u32, ent_id[1], w2 as u32]
     }
 }
 impl IntoIterator for Wires {

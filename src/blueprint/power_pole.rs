@@ -71,7 +71,7 @@ impl PowerPoleOccupied {
         requests.sort_unstable_by(|&a, &b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
         for (i, &&req) in requests.iter().enumerate() {
-            if unlikely(
+            if std::hint::unlikely(
                 matches!(args.image_args.mode, Mode::Static { .. }) && i.rem_euclid(100) == 0,
             ) {
                 set_progress(
@@ -90,7 +90,7 @@ impl PowerPoleOccupied {
         let offset_left = ivec2(-cov as i32, 0);
 
         for (i, (&pos, &ent_n)) in pole_pos_map.iter().enumerate() {
-            if unlikely(
+            if std::hint::unlikely(
                 matches!(args.image_args.mode, Mode::Static { .. }) && i.rem_euclid(100) == 0,
             ) {
                 set_progress(
@@ -135,7 +135,7 @@ impl PowerPoleOccupied {
     }
 
     fn test_center(&self, mut point: DVec2) -> (bool, DVec2) {
-        if unlikely(self.coverage == 0.0) {
+        if std::hint::unlikely(self.coverage == 0.0) {
             return (true, DVec2::ZERO);
         }
 

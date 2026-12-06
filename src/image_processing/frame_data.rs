@@ -236,7 +236,7 @@ impl<'a> FrameData<'a> {
         let mut img: Option<RC<image::DynamicImage>> = None;
         let use_js_decode = matches!(self.decoder.state, FrameDecoderState::JsFrames { .. });
 
-        if unlikely(matches!(self.args.mode, Mode::Static { .. })) {
+        if std::hint::unlikely(matches!(self.args.mode, Mode::Static { .. })) {
             let Some(FrameWithTime(f, timestamp)) = self.decoder.next_frame().await? else {
                 return Ok(None);
             };
@@ -247,7 +247,7 @@ impl<'a> FrameData<'a> {
             }));
 
             self.curr_n_us = timestamp;
-        } else if unlikely(self.out_frame_i == 0) {
+        } else if std::hint::unlikely(self.out_frame_i == 0) {
             self.fps_timer = now_ms();
         }
 
@@ -271,7 +271,7 @@ impl<'a> FrameData<'a> {
                 return Ok(Some(frame));
             } else if self.out_t_us() >= self.curr_n_us {
                 // If decoder is finished, we're done
-                if unlikely(self.decoder.is_finished()) {
+                if std::hint::unlikely(self.decoder.is_finished()) {
                     return Ok(None);
                 }
 
@@ -289,7 +289,7 @@ impl<'a> FrameData<'a> {
                 self.in_frame_i += 1;
             }
 
-            if unlikely(self.is_first) {
+            if std::hint::unlikely(self.is_first) {
                 self.is_first = false;
             } else {
                 let (duration, progress): (f64, f64);
@@ -303,7 +303,7 @@ impl<'a> FrameData<'a> {
                     progress = self.out_frame_i as f64 / self.out_n_frames as f64;
                 }
 
-                if likely(!self.progress_msg.is_empty()) {
+                if std::hint::likely(!self.progress_msg.is_empty()) {
                     set_progress(
                         0.10,
                         0.90,
@@ -730,11 +730,12 @@ impl<'a> FrameDecoder<'a> {
                 let frame = frames.next().transpose()?.map(|f| {
                     let delay = f.delay();
                     let output = FrameWithTime(f, self.curr_n_us);
-                    let delay: std::time::Duration = if unlikely(delay.numer_denom_ms().0 == 0) {
-                        DEFAULT_FRAME_DELAY
-                    } else {
-                        delay.into()
-                    };
+                    let delay: std::time::Duration =
+                        if std::hint::unlikely(delay.numer_denom_ms().0 == 0) {
+                            DEFAULT_FRAME_DELAY
+                        } else {
+                            delay.into()
+                        };
                     self.curr_n_us += delay.as_micros() as u64;
                     output
                 });
@@ -776,7 +777,7 @@ impl<'a> FrameDecoder<'a> {
                 let result = get_next_frame.call_n((&js_args,))?.await?;
                 let info: JsVideoFrameData = serde_wasm_bindgen::from_value(result)?;
 
-                if unlikely(info.is_finished) {
+                if std::hint::unlikely(info.is_finished) {
                     self.finished = true;
                     return Ok(None);
                 }

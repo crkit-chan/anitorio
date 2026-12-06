@@ -224,7 +224,7 @@ pub async fn encode_gif(
             })?;
             get_next_frame.call_n((&js_args,))?.await?
         })?;
-        if unlikely(info.is_finished) {
+        if std::hint::unlikely(info.is_finished) {
             break;
         }
 
