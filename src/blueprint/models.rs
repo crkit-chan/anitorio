@@ -616,46 +616,6 @@ const impl From<CircuitNetworkSelection> for CircuitNetworkSelectionRepr {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
 pub struct CircuitNetworkSelection(u8);
-const impl Default for CircuitNetworkSelection {
-    fn default() -> Self {
-        Self::BOTH
-    }
-}
-impl Serialize for CircuitNetworkSelection {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Each network selection defaults to being on
-        const REPRS: [&[u8]; 4] = [
-            crate::json_literal!(br#"{"red":false,"green":false}"#),
-            crate::json_literal!(br#"{"red":false}"#),
-            crate::json_literal!(br#"{"green":false}"#),
-            crate::json_literal!(b"{}"),
-        ];
-
-        // SAFETY: Undefined behavior if self.0 >= 4
-        let repr = unsafe { REPRS.get_unchecked(self.0 as usize) };
-
-        // SAFETY: Safe, JSON is valid
-        unsafe { raw_value_from_buf(repr) }.serialize(serializer)
-    }
-}
-impl<'de> Deserialize<'de> for CircuitNetworkSelection {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(CircuitNetworkSelectionRepr::deserialize(deserializer)?.into())
-    }
-}
-const impl From<&str> for CircuitNetworkSelection {
-    fn from(value: &str) -> Self {
-        if value.eq_ignore_ascii_case("both") {
-            Self::BOTH
-        } else if value.eq_ignore_ascii_case("g") || value.eq_ignore_ascii_case("green") {
-            Self::GREEN
-        } else if value.eq_ignore_ascii_case("r") || value.eq_ignore_ascii_case("red") {
-            Self::RED
-        } else {
-            Self::NONE
-        }
-    }
-}
 impl CircuitNetworkSelection {
     #[inline]
     #[must_use]
@@ -685,6 +645,50 @@ impl CircuitNetworkSelection {
     pub const fn swap(&mut self) {
         if self.red() != self.green() {
             self.0 ^= Self::BOTH.0;
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn serialize_to_json_bytes(self) -> &'static [u8] {
+        // Each network selection defaults to being on
+        const REPRS: [&[u8]; 4] = [
+            crate::json_literal!(br#"{"red":false,"green":false}"#),
+            crate::json_literal!(br#"{"red":false}"#),
+            crate::json_literal!(br#"{"green":false}"#),
+            crate::json_literal!(b"{}"),
+        ];
+
+        // SAFETY: Undefined behavior if self.0 >= 4
+        unsafe { REPRS.get_unchecked(self.0 as usize) }
+    }
+}
+const impl Default for CircuitNetworkSelection {
+    fn default() -> Self {
+        Self::BOTH
+    }
+}
+impl Serialize for CircuitNetworkSelection {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // SAFETY: Safe, JSON is valid
+        unsafe { raw_value_from_buf(self.serialize_to_json_bytes()) }.serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for CircuitNetworkSelection {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(CircuitNetworkSelectionRepr::deserialize(deserializer)?.into())
+    }
+}
+const impl From<&str> for CircuitNetworkSelection {
+    fn from(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("both") {
+            Self::BOTH
+        } else if value.eq_ignore_ascii_case("g") || value.eq_ignore_ascii_case("green") {
+            Self::GREEN
+        } else if value.eq_ignore_ascii_case("r") || value.eq_ignore_ascii_case("red") {
+            Self::RED
+        } else {
+            Self::NONE
         }
     }
 }

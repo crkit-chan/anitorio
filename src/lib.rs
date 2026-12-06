@@ -3,6 +3,7 @@
     const_convert,
     const_default,
     const_destruct,
+    const_index,
     const_trait_impl,
     hash_set_entry,
     likely_unlikely,
