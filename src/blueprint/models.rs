@@ -229,13 +229,14 @@ impl BlueprintDeciderCombinatorEntity {
         if !self.conditions.is_empty() {
             buffer.extend_from_slice(b"\"conditions\":");
             serde_json::to_writer(&mut *buffer, &self.conditions).unwrap();
-            if !self.indices.is_empty() {
-                buffer.push(b',');
-            }
         }
 
         if !self.indices.is_empty() {
-            buffer.extend_from_slice(b"\"outputs\":[");
+            buffer.extend_from_slice(if self.conditions.is_empty() {
+                b"\"outputs\":["
+            } else {
+                b",\"outputs\":["
+            });
 
             for (i, &(indice, constant)) in self.indices.iter().enumerate() {
                 if i > 0 {
