@@ -172,3 +172,50 @@ window.addEventListener("beforeunload", () => {
 
   void activeWriter?.abort().catch((error) => console.warn("Failed to abort download during page exit:", error));
 });
+
+function showCrkit() {
+  const cached = localStorage.getItem("crkit-console");
+
+  if (cached) {
+    const { parts, styles } = JSON.parse(cached);
+    console.log(parts, ...styles);
+  } else {
+    fetch(`${import.meta.env.BASE_URL}assets/crkit.txt`)
+      .then((v) => v.text())
+      .then((html) => {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+
+        const parts: string[] = [];
+        const styles: string[] = [];
+
+        function walk(node: Node, inherited = "") {
+          if (node.nodeType === Node.TEXT_NODE) {
+            if (node.textContent) {
+              parts.push(`%c${node.textContent}`);
+              styles.push(`${inherited}font-weight:bold;font-family:monospace;`);
+            }
+            return;
+          } else if (node instanceof HTMLElement) {
+            const style = node.style.color ? `color:${node.style.color};` : inherited;
+
+            node.childNodes.forEach((child) => walk(child, style));
+          }
+        }
+
+        doc.body.childNodes.forEach((node) => walk(node));
+
+        localStorage.setItem("crkit-console", JSON.stringify({ parts: parts.join(""), styles }));
+
+        console.log(parts.join(""), ...styles);
+      });
+  }
+}
+showCrkit();
+
+console.log(
+  [..."Welcome to Anitorio!\n"].map((c) => "%c" + c).join(""),
+  ...[..."Welcome to Anitorio!\n"].map((_, i) => {
+    const glow = i >= 11;
+    return `color: hsl(${(i * 360) / 19}, 100%, 60%); font-size: 32px; font-weight: 900; ${glow ? "text-shadow: 0 0 8px currentColor;" : ""}`;
+  }),
+);

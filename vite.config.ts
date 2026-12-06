@@ -5,7 +5,7 @@ import { viteStaticCopy } from "vite-plugin-static-copy";
 
 export const config = {
   "appType": "mpa",
-  "assetsInclude": ["**/*.png", "**/*.jpg", "**/*.gif", "**/*.jpeg", "**/*.lua"],
+  "assetsInclude": ["**/*.png", "**/*.jpg", "**/*.gif", "**/*.jpeg", "**/*.lua", "**/*.txt"],
   "base": "/",
   "build": { "target": "esnext" },
   "define": {

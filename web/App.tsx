@@ -31,35 +31,35 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
   const autoGenerate = new URLSearchParams(window.location.search).get("auto-generate");
 
   // State
-  const [formData, setFormData] = createStore(getInitialValues());
-  const [currFile, setCurrFile] = createSignal<File | null>(null);
   const [animationInfo, setAnimationInfo] = createSignal<Partial<AnimationInfo>>();
-  const [isGenerating, setIsGenerating] = createSignal(false);
+  const [blueprintDownloadStartTime, setBlueprintDownloadStartTime] = createSignal(performance.now());
+  const [currFile, setCurrFile] = createSignal<File | null>(null);
+  const [dimensions, setDimensions] = createSignal([0, 0]);
+  const [downloadUrl, setDownloadUrl] = createSignal<string | null>(null);
+  const [formData, setFormData] = createStore(getInitialValues());
+  const [hasGenerated, setHasGenerated] = createSignal(false);
+  const [imageData, setImageData] = createSignal<ImageData>();
+  const [initialThreadCount, setInitialThreadCount] = createSignal<number>();
   const [isDragging, setIsDragging] = createSignal(false);
+  const [isGenerating, setIsGenerating] = createSignal(false);
+  const [isGifOrWebp, setIsGifOrWebp] = createSignal(false); // used to help track incorrect MIME types
+  const [isMobile, setIsMobile] = createSignal(false);
+  const [isPreviewPhase, setIsPreviewPhase] = createSignal(false);
+  const [isStaticImage, setIsStaticImage] = createSignal(false);
+  const [lampProgressPercentage, setLampProgressPercentage] = createSignal(0);
   const [offset, setOffset] = createSignal({ x: 0, y: 0 });
   const [showAdvanced, setShowAdvanced] = createSignal(false);
-  const [isMobile, setIsMobile] = createSignal(false);
-  const [imageData, setImageData] = createSignal<ImageData>();
-  const [workerShouldShowPreview, setWorkerShouldShowPreview] = createSignal(false);
-  const [isStaticImage, setIsStaticImage] = createSignal(false);
   const [showPreview, setShowPreview] = useLocalStorageJSON("anitorio-show-preview", true);
+  const [showStreamingWindowWarning, setShowStreamingWindowWarning] = createSignal(false);
   const [signalPreset, setSignalPreset] = createSignal<SignalPreset | null>(null);
   const [signalPresetRaw, setSignalPresetRaw] = createSignal<Uint8Array | null>(null);
-  const [timingSignals, setTimingSignals] = createSignal<TimingSignals | null>(null);
-  const [showStreamingWindowWarning, setShowStreamingWindowWarning] = createSignal(false);
-  const [downloadUrl, setDownloadUrl] = createSignal<string | null>(null);
-  const [wasmMemoryUsage, setWasmMemoryUsage] = createSignal({ bytes: 0, commited: 0 });
-  const [blueprintDownloadStartTime, setBlueprintDownloadStartTime] = createSignal(performance.now());
-  const [lampProgressPercentage, setLampProgressPercentage] = createSignal(0);
   const [supportsThreads, setSupportsThreads] = createSignal(false);
-  const [wasPreviewPhase, setWasPreviewPhase] = createSignal(false);
-  const [isPreviewPhase, setIsPreviewPhase] = createSignal(false);
-  const [dimensions, setDimensions] = createSignal([0, 0]);
+  const [timingSignals, setTimingSignals] = createSignal<TimingSignals | null>(null);
   const [useVideoPreview, setUseVideoPreview] = createSignal(false);
-  const [initialThreadCount, setInitialThreadCount] = createSignal<number>();
-  const [hasGenerated, setHasGenerated] = createSignal(false);
+  const [wasmMemoryUsage, setWasmMemoryUsage] = createSignal({ bytes: 0, commited: 0 });
+  const [wasPreviewPhase, setWasPreviewPhase] = createSignal(false);
   const [workerReady, setWorkerReady] = createSignal(false);
-  const [isGifOrWebp, setIsGifOrWebp] = createSignal(false); // used to help track incorrect MIME types
+  const [workerShouldShowPreview, setWorkerShouldShowPreview] = createSignal(false);
 
   if (autoGenerate !== "always") {
     const url = new URL(window.location.href);
