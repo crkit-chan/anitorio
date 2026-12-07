@@ -1,5 +1,3 @@
-use glam::{DVec2, UVec2, dvec2};
-
 use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use crate::prelude::*;

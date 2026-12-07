@@ -1,8 +1,5 @@
 use std::io;
 
-use glam::{DVec2, UVec2, dvec2, uvec2};
-use image::GenericImageView as _;
-
 use super::combinator::{GenerateCombinatorsOutput, LazyCombinators, generate_combinators};
 use super::lamp::generate_lamps;
 use super::power_pole::PowerPoleOccupied;

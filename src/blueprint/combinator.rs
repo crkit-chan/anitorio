@@ -1,8 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
-use glam::{DVec2, IVec2, dvec2};
-
 use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use crate::palette::ColorPalettePixelSlice;

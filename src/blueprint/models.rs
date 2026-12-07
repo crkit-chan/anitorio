@@ -1,7 +1,6 @@
 #![allow(dead_code, reason = "Satisfy Factorio Lua API")]
 #![allow(clippy::struct_field_names, reason = "Factorio Lua API")]
 
-use glam::DVec2;
 use ordered_float::NotNan;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -272,10 +271,7 @@ impl BlueprintEntity {
     /// Create a new entity with default None values for optional fields
     #[inline]
     #[must_use]
-    #[expect(
-        clippy::unwrap_used,
-        reason = "Convenience function that should panic!"
-    )]
+    #[expect(clippy::unwrap_used, reason = "Convenience function that should panic!")]
     pub fn new(entity_number: u32, name: &str, position: DVec2) -> Self {
         let properties = boxed_slice![];
         let signal_ref = SignalID::intern("entity", name).unwrap();
@@ -702,10 +698,7 @@ pub struct Color {
     pub g: NotNan<f32>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub b: NotNan<f32>,
-    #[serde(
-        default = "Color::default_a",
-        skip_serializing_if = "Color::is_default_a"
-    )]
+    #[serde(default = "Color::default_a", skip_serializing_if = "Color::is_default_a")]
     pub a: NotNan<f32>,
 }
 impl Color {

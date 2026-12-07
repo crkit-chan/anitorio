@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use glam::UVec2;
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 use wasm_bindgen::prelude::*;
 
 use crate::blueprint::models::SignalID;
+use crate::prelude::*;
 
 // Switch backends based on selected flags
 #[cfg(not(feature = "arc_blueprint_generator"))]
@@ -15,10 +15,7 @@ pub type RC<T> = std::sync::Arc<T>;
 
 #[derive(Tsify, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "API may change in the future"
-)]
+#[allow(clippy::struct_excessive_bools, reason = "API may change in the future")]
 pub struct BlueprintArgs {
     pub custom_dim:              Option<UVec2>,
     pub detailed_descriptions:   bool,

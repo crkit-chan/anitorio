@@ -1,5 +1,6 @@
-use glam::{DVec2, IVec2, dvec2};
 use wasm_bindgen::prelude::*;
+
+use crate::prelude::*;
 
 pub fn bounding_box_midpoints(min: DVec2, max: DVec2) -> impl Iterator<Item = DVec2> {
     (min.y as i32..max.y as i32).flat_map(move |y| {

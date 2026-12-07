@@ -62,7 +62,6 @@ wasm-bindgen-futures = "0.4.77"
 wasm-bindgen-rayon = { version = "1", optional = true }
 wasm-tracing-allocator = { version = "0.1.1", optional = true }
 web-sys = { version = "0.3", default-features = false, features = ["console"] }
-weezl = "0.2"
 
 
 [profile.dev]
