@@ -1,5 +1,6 @@
 use indexmap::IndexSet;
-#[cfg(feature = "kiddo")] use kiddo::{ImmutableKdTree, SquaredEuclidean};
+#[cfg(feature = "kiddo")]
+use kiddo::{ImmutableKdTree, SquaredEuclidean};
 
 use crate::hash::IdentityHasherBuilder;
 use crate::prelude::*;
@@ -65,28 +66,22 @@ impl ColorPalette {
         match *img {
             image::DynamicImage::ImageRgba8(ref img) => {
                 match *self {
+                    #[cfg(feature = "kiddo")]
                     Self::Linear { ref tree, .. } => {
                         let rgba: &[u8] = img.as_raw();
+                        let mut rgb = Vec::with_capacity(img.as_raw().len().div_euclid(4) * 3);
 
-                        #[cfg(feature = "kiddo")]
-                        {
-                            let mut rgb = Vec::with_capacity(img.as_raw().len().div_euclid(4) * 3);
-
-                            for &[r, g, b, ..] in rgba.as_chunks::<4>().0 {
-                                rgb.push([r, g, b]);
-                            }
-
-                            let q = tree.query_batch(&rgb).nearest_one::<SquaredEuclidean<f32>>();
-                            let query = q.without_distances().without_points();
-
-                            indices.extend(query.execute().into_iter().map(|v| v.item as u8));
+                        for &[r, g, b, ..] in rgba.as_chunks::<4>().0 {
+                            rgb.push([r, g, b]);
                         }
 
-                        #[cfg(not(feature = "kiddo"))]
-                        {
-                            todo!();
-                        }
+                        let q = tree.query_batch(&rgb).nearest_one::<SquaredEuclidean<f32>>();
+                        let query = q.without_distances().without_points();
+
+                        indices.extend(query.execute().into_iter().map(|v| v.item as u8));
                     },
+                    #[cfg(not(feature = "kiddo"))]
+                    Self::Linear { ref colors } => todo!(),
                     Self::Spatial { ref mut quant, ref attr, .. } => {
                         let pixels: &[imagequant::RGBA] = bytemuck::cast_slice(img.as_raw());
                         let mut image = attr.new_image_borrowed(pixels, width, height, 0.0)?;
@@ -98,23 +93,17 @@ impl ColorPalette {
             },
             image::DynamicImage::ImageLuma8(ref img) => {
                 match *self {
+                    #[cfg(feature = "kiddo")]
                     Self::Linear { ref tree, .. } => {
                         let targets = img.as_raw().iter().map(|&l| [l, l, l]).collect::<Vec<_>>();
+                        let query =
+                            tree.query_batch(&targets).nearest_one::<SquaredEuclidean<f32>>();
+                        let query = query.without_distances().without_points();
 
-                        #[cfg(feature = "kiddo")]
-                        {
-                            let query =
-                                tree.query_batch(&targets).nearest_one::<SquaredEuclidean<f32>>();
-                            let query = query.without_distances().without_points();
-
-                            indices.extend(query.execute().into_iter().map(|v| v.item as u8));
-                        }
-
-                        #[cfg(not(feature = "kiddo"))]
-                        {
-                            todo!();
-                        }
+                        indices.extend(query.execute().into_iter().map(|v| v.item as u8));
                     },
+                    #[cfg(not(feature = "kiddo"))]
+                    Self::Linear { ref colors } => todo!(),
                     Self::Spatial { ref mut quant, ref attr, .. } => {
                         let pixels: &[imagequant::RGBA] = bytemuck::cast_slice(img.as_raw());
                         let mut image = attr.new_image_borrowed(pixels, width, height, 0.0)?;

@@ -104,13 +104,13 @@ impl PowerPoleOccupied {
             let mut en = self.ref_entity.clone();
             let pos = IVec2::from(pos);
 
-            if (horiz || !pole_pos_map.contains_key(&(pos + offset_below).into()))
-                && let Some(&prev) = pole_pos_map.get(&(pos + offset_left).into())
+            if (horiz || !pole_pos_map.contains_key(&into![(i32, i32); pos + offset_below]))
+                && let Some(&prev) = pole_pos_map.get(&into![(i32, i32); pos + offset_left])
             {
                 wires.push([prev, WIRE_C, ent_n, WIRE_C]);
             }
-            if (!horiz || !pole_pos_map.contains_key(&(pos + offset_left).into()))
-                && let Some(&prev) = pole_pos_map.get(&(pos + offset_below).into())
+            if (!horiz || !pole_pos_map.contains_key(&into![(i32, i32); pos + offset_left]))
+                && let Some(&prev) = pole_pos_map.get(&into![(i32, i32); pos + offset_below])
             {
                 wires.push([prev, WIRE_C, ent_n, WIRE_C]);
             }

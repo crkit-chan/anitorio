@@ -730,12 +730,11 @@ impl<'a> FrameDecoder<'a> {
                 let frame = frames.next().transpose()?.map(|f| {
                     let delay = f.delay();
                     let output = FrameWithTime(f, self.curr_n_us);
-                    let delay: std::time::Duration =
-                        if std::hint::unlikely(delay.numer_denom_ms().0 == 0) {
-                            DEFAULT_FRAME_DELAY
-                        } else {
-                            delay.into()
-                        };
+                    let delay = if std::hint::unlikely(delay.numer_denom_ms().0 == 0) {
+                        DEFAULT_FRAME_DELAY
+                    } else {
+                        delay.into()
+                    };
                     self.curr_n_us += delay.as_micros() as u64;
                     output
                 });
