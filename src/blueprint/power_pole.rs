@@ -70,9 +70,11 @@ impl PowerPoleOccupied {
         let horiz = args.prefer_horizontal_wires ^ args.image_args.rotate.swaps_dimensions();
         let mut pole_pos_map = HashMap::<u64, u32>::new();
         let n_poles = self.requests.len();
-        let requests: Vec<_> = std::mem::take(&mut self.requests).into_iter().collect();
-        let mut requests: Vec<IVec2> = bytemuck::cast_vec(requests);
-        requests.sort_unstable_by(|&a, &b| a.y.cmp(&b.y).then_with(|| a.x.cmp(&b.x)));
+        let mut requests: Vec<u64> = std::mem::take(&mut self.requests).into_iter().collect();
+        requests.sort_unstable_by_key(|&packed| {
+            let pos: IVec2 = bytemuck::cast(packed);
+            (pos.y, pos.x)
+        });
 
         for (i, &req) in requests.iter().enumerate() {
             if matches!(args.image_args.mode, Mode::Static { .. }) && i.rem_euclid(100) == 0 {

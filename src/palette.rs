@@ -25,6 +25,13 @@ impl ColorPalette {
     pub fn new_linear(mut colors: Box<[ColorPalettePixel]>) -> Result<Self, JsError> {
         colors.sort_unstable(); // Allows better compression
 
+        if let Some(darkest) = (0..colors.len()).min_by_key(|&i| {
+            let c = colors[i];
+            c[0].saturating_add(c[1]).saturating_add(c[2])
+        }) {
+            colors.swap(0, darkest);
+        }
+
         Ok(Self::Linear {
             #[cfg(feature = "kiddo")]
             tree: ImmutableKdTree::new_from_slice(&colors)?,

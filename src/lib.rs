@@ -284,7 +284,7 @@ pub async fn run_blueprint(
 
         let chunk_size = (1 << (usize::BITS - 1 - data_len.max(1).leading_zeros()))
             // Set chunk size to the largest power of 2 <= data_len, clamped between 16 KiB - 1 MiB
-            .clamp(16 * 1024, 1024 * 1024);
+            .clamp(16 * 1024, 16 * 1024 * 1024);
 
         if palette_size > 0 {
             callbacks::set_is_preview(true);

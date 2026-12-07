@@ -486,6 +486,7 @@ impl<'a> FrameData<'a> {
         let mut attr = imagequant::Attributes::new();
         attr.set_max_colors(size)?;
         attr.set_speed(speed)?;
+        attr.set_swap_darkest_with_black(true); // function from our custom vendored
 
         if self.args.spatial_palette {
             let mut hist = imagequant::Histogram::new(&attr);
@@ -540,22 +541,14 @@ impl<'a> FrameData<'a> {
             }
 
             let mut hist = imagequant::Histogram::new(&attr);
-            let color_counts_iter = (colors.into_iter()).map(|(color, count)| {
+            let color_counts_iter = normalize_color_count_map_iter(colors).map(|(color, count)| {
                 imagequant::HistogramEntry { color: bytemuck::cast(color), count }
             });
             hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
             hist.quantize(&attr)?
         };
-        let mut colors: Box<_> = result.palette().iter().map(|c| [c.r, c.g, c.b]).collect();
 
-        if let Some(darkest) = (0..colors.len()).min_by_key(|&i| {
-            let c = colors[i];
-            c[0].saturating_add(c[1]).saturating_add(c[2])
-        }) {
-            colors.swap(0, darkest);
-        }
-
-        ColorPalette::new_linear(colors)
+        ColorPalette::new_linear(result.palette().iter().map(|c| [c.r, c.g, c.b]).collect())
     }
 
     #[crate::perf("")]
@@ -603,7 +596,7 @@ impl<'a> FrameData<'a> {
                 let i = i * 3;
                 let rgba = [palette[i], palette[i + 1], palette[i + 2], 255];
 
-                *colors.entry(rgba).or_default() += count;
+                *colors.entry(rgba).or_default() += u128::from(count);
             }
 
             curr_total_duration += duration_ms;
@@ -682,7 +675,15 @@ struct GifData<'a> {
     screen:  gif_dispose::Screen,
 }
 
-pub type ColorCountMap = HashMap<[u8; 4], u32, IdentityHasherBuilder>;
+pub type ColorCountMap = HashMap<[u8; 4], u128, IdentityHasherBuilder>;
+
+pub fn normalize_color_count_map_iter(
+    counts: ColorCountMap,
+) -> impl Iterator<Item = ([u8; 4], u32)> {
+    let max = counts.values().copied().max().unwrap_or(0);
+    let scale_factor = f64::from(u32::MAX) / max.min(u128::from(u32::MAX)) as f64;
+    counts.into_iter().map(move |(col, n)| (col, (scale_factor * n as f64) as u32))
+}
 
 #[derive(Clone)]
 struct FrameWithTime(DynamicFrame, u64);

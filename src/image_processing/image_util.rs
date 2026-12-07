@@ -42,9 +42,8 @@ pub fn color_counts_to_histogram(
 
     Ok({
         let mut hist = imagequant::Histogram::new(&attr);
-        let color_counts_iter = (color_counts.into_iter()).map(|(color, count)| {
-            imagequant::HistogramEntry { color: bytemuck::cast(color), count }
-        });
+        let color_counts_iter = super::frame_data::normalize_color_count_map_iter(color_counts)
+            .map(|(c, count)| imagequant::HistogramEntry { color: bytemuck::cast(c), count });
         hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
         hist.quantize(&attr)?
     })

@@ -28,6 +28,7 @@ pub struct Attributes {
     pub(crate) last_index_transparent: bool,
     pub(crate) use_contrast_maps: bool,
     pub(crate) single_threaded_dithering: bool,
+    pub(crate) swap_darkest_with_black: bool,
     pub(crate) use_dither_map: DitherMapMode,
     speed: u8,
     pub(crate) progress_stage1: u8,
@@ -47,26 +48,27 @@ impl Attributes {
     #[must_use]
     pub const fn new() -> Self {
         let mut attr = Self {
-            target_mse:                0.0,
-            max_mse:                   None,
-            max_colors:                MAX_COLORS as PalLen,
-            last_index_transparent:    false,
-            kmeans_iteration_limit:    0.0,
-            max_histogram_entries:     0,
-            min_posterization_output:  0,
-            min_posterization_input:   0,
-            kmeans_iterations:         0,
             feedback_loop_trials:      0,
-            use_contrast_maps:         false,
-            use_dither_map:            DitherMapMode::None,
-            single_threaded_dithering: false,
-            speed:                     0,
+            kmeans_iteration_limit:    0.0,
+            kmeans_iterations:         0,
+            last_index_transparent:    false,
+            log_callback:              None,
+            log_flush_callback:        None,
+            max_colors:                MAX_COLORS as PalLen,
+            max_histogram_entries:     0,
+            max_mse:                   None,
+            min_posterization_input:   0,
+            min_posterization_output:  0,
+            progress_callback:         None,
             progress_stage1:           0,
             progress_stage2:           0,
             progress_stage3:           0,
-            progress_callback:         None,
-            log_callback:              None,
-            log_flush_callback:        None,
+            single_threaded_dithering: false,
+            speed:                     0,
+            swap_darkest_with_black:   false,
+            target_mse:                0.0,
+            use_contrast_maps:         false,
+            use_dither_map:            DitherMapMode::None,
         };
         let _ = attr.set_speed(4);
         attr
@@ -178,6 +180,19 @@ impl Attributes {
     #[must_use]
     pub const fn speed(&self) -> u32 {
         self.speed.into()
+    }
+
+    /// Returns `true` if set to swap the darkest colour with black
+    #[inline(always)]
+    pub const fn set_swap_darkest_with_black(&mut self, value: bool) {
+        self.swap_darkest_with_black = value
+    }
+
+    /// Returns `true` if set to swap the darkest colour with black
+    #[inline(always)]
+    #[must_use]
+    pub const fn swap_darkest_with_black(&self) -> bool {
+        self.swap_darkest_with_black
     }
 
     /// Return max number of colors set
