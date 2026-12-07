@@ -8,10 +8,12 @@ use crate::prelude::*;
 /// Tracks cells occupied by power poles.
 #[derive(Default)]
 pub struct PowerPoleOccupied {
-    bounding_box: DVec2,
     coverage:     f64,
+    half_bounds:  DVec2,
+    has_coverage: bool,
     ref_entity:   BlueprintEntity,
-    requests:     HashSet<(i32, i32)>,
+    /// Requests store a packed (i32, i32) as a u64
+    requests:     HashSet<u64, foldhash::fast::FixedState>,
     start_pos:    DVec2,
 }
 impl PowerPoleOccupied {
@@ -34,8 +36,9 @@ impl PowerPoleOccupied {
         start_pos += bounding_box * const { dvec2(-0.5, 0.5) };
 
         Ok(Self {
-            bounding_box,
             coverage: if args.include_power_poles { cov } else { 0.0 },
+            half_bounds: bounding_box / 2.0,
+            has_coverage: args.include_power_poles,
             ref_entity: BlueprintEntity::new_from_signal(0, ref_sig, start_pos),
             start_pos,
             ..Default::default()
@@ -54,7 +57,7 @@ impl PowerPoleOccupied {
     /// A tuple with power pole entities, their wires, occupied grid cells, and
     /// the next entity number.
     pub fn generate_power_poles(
-        &self, base_ent_n: u32, args: &BlueprintArgs,
+        &mut self, base_ent_n: u32, args: &BlueprintArgs,
     ) -> (Vec<BlueprintEntity>, Wires, u32) {
         let mut poles: Vec<BlueprintEntity> = Vec::new();
         let mut wires = Wires::new();
@@ -65,15 +68,14 @@ impl PowerPoleOccupied {
         }
 
         let horiz = args.prefer_horizontal_wires ^ args.image_args.rotate.swaps_dimensions();
-        let mut pole_pos_map = HashMap::<(i32, i32), u32>::new();
+        let mut pole_pos_map = HashMap::<u64, u32>::new();
         let n_poles = self.requests.len();
-        let mut requests: Box<_> = self.requests.iter().collect();
-        requests.sort_unstable_by(|&a, &b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let requests: Vec<_> = std::mem::take(&mut self.requests).into_iter().collect();
+        let mut requests: Vec<IVec2> = bytemuck::cast_vec(requests);
+        requests.sort_unstable_by(|&a, &b| a.y.cmp(&b.y).then_with(|| a.x.cmp(&b.x)));
 
-        for (i, &&req) in requests.iter().enumerate() {
-            if std::hint::unlikely(
-                matches!(args.image_args.mode, Mode::Static { .. }) && i.rem_euclid(100) == 0,
-            ) {
+        for (i, &req) in requests.iter().enumerate() {
+            if matches!(args.image_args.mode, Mode::Static { .. }) && i.rem_euclid(100) == 0 {
                 set_progress(
                     0.70,
                     0.85,
@@ -81,8 +83,7 @@ impl PowerPoleOccupied {
                     &format!("Preparing power poles ({} / {n_poles})...", i + 1),
                 );
             }
-
-            pole_pos_map.insert(req, curr_ent_n);
+            pole_pos_map.insert(bytemuck::cast(req), curr_ent_n);
             curr_ent_n += 1;
         }
 
@@ -102,15 +103,15 @@ impl PowerPoleOccupied {
             }
 
             let mut en = self.ref_entity.clone();
-            let pos = IVec2::from(pos);
+            let pos: IVec2 = bytemuck::cast(pos);
 
-            if (horiz || !pole_pos_map.contains_key(&into![(i32, i32); pos + offset_below]))
-                && let Some(&prev) = pole_pos_map.get(&into![(i32, i32); pos + offset_left])
+            if (horiz || !pole_pos_map.contains_key(&bytemuck::cast(pos + offset_below)))
+                && let Some(&prev) = pole_pos_map.get(&bytemuck::cast(pos + offset_left))
             {
                 wires.push([prev, WIRE_C, ent_n, WIRE_C]);
             }
-            if (!horiz || !pole_pos_map.contains_key(&into![(i32, i32); pos + offset_left]))
-                && let Some(&prev) = pole_pos_map.get(&into![(i32, i32); pos + offset_below])
+            if (!horiz || !pole_pos_map.contains_key(&bytemuck::cast(pos + offset_left)))
+                && let Some(&prev) = pole_pos_map.get(&bytemuck::cast(pos + offset_below))
             {
                 wires.push([prev, WIRE_C, ent_n, WIRE_C]);
             }
@@ -130,12 +131,21 @@ impl PowerPoleOccupied {
     ///
     /// A `bool` indicating whether the power pole would NOT occupy the given
     /// point.
-    pub fn test(&self, point: DVec2) -> bool {
-        self.test_center(point).0
+    #[inline]
+    #[must_use]
+    pub fn test(&self, mut point: DVec2) -> bool {
+        point -= self.start_pos;
+
+        let center = (point / self.coverage).round() * self.coverage;
+        let delta = (point - center).abs();
+
+        delta.x >= self.half_bounds.x || delta.y >= self.half_bounds.y
     }
 
+    #[inline]
+    #[must_use]
     fn test_center(&self, mut point: DVec2) -> (bool, DVec2) {
-        if std::hint::unlikely(self.coverage == 0.0) {
+        if !self.has_coverage {
             return (true, DVec2::ZERO);
         }
 
@@ -143,7 +153,7 @@ impl PowerPoleOccupied {
 
         let center = (point / self.coverage).round() * self.coverage;
         let delta = (point - center).abs();
-        let did_hit = delta.x >= self.bounding_box.x / 2.0 || delta.y >= self.bounding_box.y / 2.0;
+        let did_hit = delta.x >= self.half_bounds.x || delta.y >= self.half_bounds.y;
 
         (did_hit, center)
     }
@@ -154,9 +164,10 @@ impl PowerPoleOccupied {
     ///
     /// A `bool` indicating whether the power pole would NOT occupy the given
     /// point.
+    #[inline]
     pub fn request(&mut self, point: DVec2) -> bool {
         let (hit, center) = self.test_center(point);
-        self.requests.insert(center.as_ivec2().into());
+        self.requests.insert(bytemuck::cast(center.as_ivec2()));
         hit
     }
 }

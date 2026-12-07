@@ -332,7 +332,7 @@ pub fn generate_combinators(
         };
 
         // Individual placement fallback.
-        let mut placed = HashSet::<(i32, i32)>::new();
+        let mut placed = HashSet::<(i32, i32), foldhash::fast::FixedState>::new();
 
         for &(tag, original_pos) in &original_positions {
             let en = &pos_dict[tag];

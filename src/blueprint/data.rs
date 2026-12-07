@@ -73,9 +73,11 @@ pub fn load_data<R: std::io::Read>(data_json_reader: R) -> Result<(), JsError> {
     data.blacklist_signals.clear();
     data.signals.clear();
 
-    let signal_qualities: IndexSet<_> = data_repr.qualities.into_iter().map(RC::from).collect();
+    let signal_qualities: IndexSet<_, foldhash::fast::FixedState> =
+        data_repr.qualities.into_iter().map(RC::from).collect();
     let mut blacklist_signals = Vec::<SignalIDRepr>::new();
-    let mut uniq_strings: HashSet<_> = signal_qualities.iter().cloned().collect();
+    let mut uniq_strings: HashSet<_, foldhash::fast::FixedState> =
+        signal_qualities.iter().cloned().collect();
 
     // Add required signals to signal list + all power poles.
     // Non-user signals are tracked using ``blacklist-_signals``.

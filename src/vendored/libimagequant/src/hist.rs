@@ -466,12 +466,12 @@ impl hash::BuildHasher for U32Hasher {
     }
 }
 
+#[repr(transparent)]
 pub(crate) struct U32Hasher(pub u32);
 impl hash::Hasher for U32Hasher {
-    // magic constant from fxhash. For a single 32-bit key that's all it needs!
     #[inline(always)]
     fn finish(&self) -> u64 {
-        u64::from(self.0).wrapping_mul(0x517cc1b727220a95)
+        u64::from(self.0)
     }
     #[inline(always)]
     fn write_u32(&mut self, i: u32) {
