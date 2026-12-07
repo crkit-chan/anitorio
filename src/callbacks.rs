@@ -1,4 +1,5 @@
-use std::cell::RefCell;
+use core::cell::RefCell;
+use std::sync::LazyLock;
 
 use wasm_bindgen::prelude::*;
 
@@ -18,32 +19,36 @@ pub struct Callbacks {
     pub set_is_preview:    ts::TsFn<fn(ts::TsBool) -> ts::TsVoid>,
 }
 
-thread_local! {
-    static CALLBACKS: RefCell<Option<Callbacks>> = const { RefCell::new(None) };
+#[thread_local]
+static INNER_CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
 
-    #[cfg(feature = "perf_timing")]
-    static WEB_SYS_PERFORMANCE: std::sync::LazyLock<web_sys::Performance> = std::sync::LazyLock::new(
-        || {
-            fn init() -> Result<web_sys::Performance, JsError> {
-                let performance =
-                    if let Ok(js_global) = js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>() {
-                        js_global.performance()
-                    } else if let Some(window) = web_sys::window() {
-                        window.performance()
-                    } else {
-                        err_js!("Could not access 'global' field on JS");
-                    };
-                performance.ok_or_else(|| js_err!("No 'performance' field!"))
-            }
+#[thread_local]
+static CALLBACKS: LazyLock<Callbacks> = LazyLock::new(|| {
+    #[allow(clippy::expect_used, reason = "Utility")]
+    INNER_CALLBACKS.take().expect("Callbacks not initialised yet!!!")
+});
 
-            #[expect(
-                clippy::unwrap_used,
-                reason = "For performance-critical access, this returns the value directly instead of wrapping in a Result<>"
-            )]
-            init().map_js_err("Could not initialize performance object").unwrap()
-        },
-    );
-}
+#[cfg(feature = "perf_timing")]
+#[thread_local]
+static WEB_SYS_PERFORMANCE: LazyLock<web_sys::Performance> = LazyLock::new(|| {
+    fn init() -> Result<web_sys::Performance, JsError> {
+        (if let Ok(js_global) = js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>() {
+            js_global.performance()
+        } else if let Some(window) = web_sys::window() {
+            window.performance()
+        } else {
+            err_js!("Could not access 'global' field on JS");
+        })
+        .ok_or_else(|| js_err!("No 'performance' field!"))
+    }
+
+    #[expect(
+        clippy::unwrap_used,
+        reason = "For performance-critical access, this returns the value directly instead of \
+                  wrapping in a Result<>"
+    )]
+    init().map_js_err("Could not initialize performance object").unwrap()
+});
 
 /// Sets the static callbacks to be used during blueprint generation.
 ///
@@ -53,10 +58,9 @@ thread_local! {
 ///   generation process.
 #[wasm_bindgen]
 pub fn set_callbacks(callbacks: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
-    CALLBACKS.with_borrow_mut(|cbs| {
-        *cbs = Some(callbacks.to_rust().map_js_err("Could not convert to Rust")?);
-        Ok(())
-    })
+    let callbacks = callbacks.to_rust().map_js_err("Could not convert to Rust")?;
+    INNER_CALLBACKS.replace(Some(callbacks));
+    Ok(())
 }
 
 /// Reports progress by calling the registered progress callback.
@@ -67,36 +71,24 @@ pub fn set_callbacks(callbacks: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
 /// * `status` - A status message indicating the current stage.
 #[inline]
 pub fn report_progress<T: Into<f64>>(percentage: T, status: &str) {
-    CALLBACKS.with_borrow(|cbs| {
-        let Some(cbs) = cbs.as_ref() else { return };
-        let pct = 100.0 * percentage.into();
-        _ = cbs.on_progress.call_n((&pct.into(), &status.into()));
-    });
+    let pct = 100.0 * percentage.into();
+    _ = CALLBACKS.on_progress.call_n((&pct.into(), &status.into()));
 }
 
 #[inline]
 pub fn report_lamp_group<T: Into<f64>>(percentage: T) {
-    CALLBACKS.with_borrow(|cbs| {
-        let Some(cbs) = cbs.as_ref() else { return };
-        let pct = 100.0 * percentage.into();
-        _ = cbs.on_lamp_group.call_n((&pct.into(),));
-    });
+    let pct = 100.0 * percentage.into();
+    _ = CALLBACKS.on_lamp_group.call_n((&pct.into(),));
 }
 
 #[inline]
 pub fn set_is_preview(is_preview: bool) {
-    CALLBACKS.with_borrow(|cbs| {
-        let Some(cbs) = cbs.as_ref() else { return };
-        _ = cbs.set_is_preview.call_n((&is_preview.into(),));
-    });
+    _ = CALLBACKS.set_is_preview.call_n((&is_preview.into(),));
 }
 
 #[inline]
 pub fn set_download_size(size: u32) {
-    CALLBACKS.with_borrow(|cbs| {
-        let Some(cbs) = cbs.as_ref() else { return };
-        _ = cbs.set_download_size.call_n((&size.into(),));
-    });
+    _ = CALLBACKS.set_download_size.call_n((&size.into(),));
 }
 
 #[inline]
@@ -110,7 +102,7 @@ pub fn set_progress(start: f64, end: f64, progress: f64, msg: &str) {
 pub fn perf_now() -> f64 {
     #[cfg(feature = "perf_timing")]
     {
-        WEB_SYS_PERFORMANCE.with(|perf| perf.now())
+        WEB_SYS_PERFORMANCE.now()
     }
 
     #[cfg(not(feature = "perf_timing"))]

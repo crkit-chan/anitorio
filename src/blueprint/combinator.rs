@@ -10,9 +10,8 @@ use crate::prelude::*;
 use crate::util::bounding_box_midpoints;
 use crate::{arithmetic_conds, decider_cond, mkwires};
 
-thread_local! {
-    static COMB_POS_DATA: RefCell<Box<[CombinatorPositionData]>> = RefCell::new(Box::new([]));
-}
+#[thread_local]
+static COMB_POS_DATA: RefCell<Vec<CombinatorPositionData>> = RefCell::new(Vec::new());
 
 pub enum BlueprintCombinatorEntity {
     DeciderCombinator(BlueprintDeciderCombinatorEntity),
@@ -122,10 +121,11 @@ pub fn generate_combinators(
     let use_delta_comp = args.signal_compression == Some(SignalCompression::Delta);
     let bits = args.image_args.bits();
 
-    // Find the most suitable combinator position data
-    COMB_POS_DATA.with_borrow(|data| {
+    {
+        // Find the most suitable combinator position data
+        let data = COMB_POS_DATA.borrow();
         let mut best_data: Option<&CombinatorPositionData> = None;
-        for d in data {
+        for d in data.iter() {
             if d.dim.x <= f64::from(max_cols_per_grp)
                 && use_delta_comp == matches!(d.compression, Some(SignalCompression::Delta))
                 && d.grayscale_bits.contains(&bits)
@@ -135,9 +135,7 @@ pub fn generate_combinators(
             }
         }
         best_pos_data = best_data.cloned();
-
-        Ok::<_, JsError>(())
-    })?;
+    };
 
     if let Some(d) = best_pos_data {
         for en in d.blueprint.blueprint.entities {
