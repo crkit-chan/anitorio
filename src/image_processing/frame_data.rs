@@ -29,6 +29,7 @@ pub struct FrameData<'a> {
     args:              ImageArgs,
     curr_n_us:         u64,
     decoder:           FrameDecoder<'a>,
+    for_palette:       bool,
     fps_timer:         f64,
     in_dim:            UVec2,
     in_frame_i:        usize,
@@ -72,8 +73,9 @@ impl<'a> FrameData<'a> {
             "image/gif" => {
                 let mut options = gif::DecodeOptions::new();
                 options.set_color_output(gif::ColorOutput::Indexed);
+                // options.skip_frame_decoding(for_palette);
 
-                let decoder = options.read_info(Box::new(reader) as Box<dyn BufReadSeek>)?;
+                let decoder = options.read_info(Box::new(reader) as Box<_>)?;
                 let screen = gif_dispose::Screen::new_decoder(&decoder);
                 let gif_data = GifData { decoder: Some(decoder), screen };
 
@@ -167,6 +169,7 @@ impl<'a> FrameData<'a> {
             },
             args,
             fps_timer: now_ms(),
+            for_palette,
             decoder,
             in_dim,
             is_first: true,
@@ -340,17 +343,19 @@ impl<'a> FrameData<'a> {
     /// settings.
     #[crate::perf("", false)]
     pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
+        use image::imageops::colorops as ops;
+
         let out_dim = self.out_dim_raw.round().as_uvec2();
 
         // 1. Apply custom filters.
         for f in &self.args.filters {
-            *img = match *f {
-                ImageFilter::Blur(sigma) => img.blur(sigma),
-                ImageFilter::Brightness(value) => img.brighten(value),
-                ImageFilter::Contrast(c) => img.adjust_contrast(c),
-                ImageFilter::HueRotate(value) => img.huerotate(value),
-                ImageFilter::Unsharpen(sigma, threshold) => img.unsharpen(sigma, threshold),
-            };
+            match *f {
+                ImageFilter::Blur(sigma) => *img = img.blur(sigma),
+                ImageFilter::Brightness(value) => ops::brighten_in_place(img, value),
+                ImageFilter::Contrast(c) => ops::contrast_in_place(img, c),
+                ImageFilter::HueRotate(value) => ops::huerotate_in_place(img, value),
+                ImageFilter::Unsharpen(sigma, threshold) => *img = img.unsharpen(sigma, threshold),
+            }
         }
 
         // 2. Resample after filters, but before grayscale to preserve detail.
@@ -477,12 +482,12 @@ impl<'a> FrameData<'a> {
     ///
     /// The palette colors as RGB triples.
     pub async fn into_palette(mut self, size: u32, speed: i32) -> Result<ColorPalette, JsError> {
+        let use_spatial = self.args.spatial_palette;
         let mut attr = imagequant::Attributes::new();
         attr.set_max_colors(size)?;
         attr.set_speed(speed)?;
-        attr.set_swap_darkest_with_black(true); // function from our custom vendored
 
-        if self.args.spatial_palette {
+        let mut result = if use_spatial {
             let mut hist = imagequant::Histogram::new(&attr);
 
             while let Some(frame) = self.next().await? {
@@ -500,14 +505,10 @@ impl<'a> FrameData<'a> {
                 #[crate::perf("add_image")]
                 hist.add_image(&attr, &mut image)?;
             }
-
             let mut quant = hist.quantize(&attr)?;
             quant.set_dithering_level(1.0)?;
-
-            return ColorPalette::new_spatial(quant, attr);
-        }
-
-        let mut result = if matches!(self.decoder.state, FrameDecoderState::Gif(..)) {
+            quant
+        } else if matches!(self.decoder.state, FrameDecoderState::Gif(..)) {
             let counts = self.into_gif_color_count_map().await?;
             image_util::color_counts_to_histogram(counts, size, speed)?
         } else {
@@ -530,35 +531,47 @@ impl<'a> FrameData<'a> {
             }
 
             let mut hist = imagequant::Histogram::new(&attr);
-            let color_counts_iter = normalize_color_count_map_iter(colors).map(|(color, count)| {
-                imagequant::HistogramEntry { color: bytemuck::cast(color), count }
-            });
+            let color_counts_iter = normalize_color_count_map_iter(colors)
+                .map(|(c, count)| imagequant::HistogramEntry { color: bytemuck::cast(c), count });
             hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
             hist.quantize(&attr)?
         };
 
-        ColorPalette::new_linear(result.palette().iter().map(|c| [c.r, c.g, c.b]).collect())
+        let counts = result.palette().iter().map(|&c| (bytemuck::cast(c), 1)).collect();
+        crate::callbacks::set_color_counts(counts, u128::from(size), true)?;
+
+        if use_spatial {
+            ColorPalette::new_spatial(result, attr)
+        } else {
+            ColorPalette::new_linear(result.palette().iter().map(|c| [c.r, c.g, c.b]).collect())
+        }
     }
 
     #[crate::perf("")]
     async fn into_gif_color_count_map(mut self) -> Result<ColorCountMap, JsError> {
-        let out_dim = self.out_dim_raw();
+        assert!(
+            self.for_palette,
+            "into_gif_color_count_map() requires self.for_palette"
+        );
+
         let total_duration = self.args.duration;
         let FrameDecoderState::Gif(ref mut decoder) = self.decoder.state else {
             err_js!("Expected self.decoder to be a GIF decoder!");
         };
 
-        let mut colors: ColorCountMap = HashMap::with_hasher(IdentityHasherBuilder::default());
+        let decoder = decoder.decoder.take().ok_or_js_err("No GIF decoder!")?;
         let mut curr_total_duration = 0_u128;
+        let mut screen = gif_dispose::IndexedScreen::new_decoder(&decoder);
+        let count_per_frame = u128::from(decoder.width()) * u128::from(decoder.height());
 
-        for (frame_i, frame) in
-            decoder.decoder.take().ok_or_js_err("No GIF decoder!")?.into_iter().enumerate()
-        {
+        for (frame_i, frame) in decoder.into_iter().enumerate() {
             let frame = frame?;
             let delay = u128::from(frame.delay);
             let duration_ms = delay * 10; // `frame.delay` is in units of 10ms
 
-            if frame_i.is_multiple_of(8)
+            screen.blit_frame(&frame)?;
+
+            if frame_i.is_multiple_of(16)
                 && let Some(total_duration) = total_duration
             {
                 set_progress(
@@ -567,33 +580,17 @@ impl<'a> FrameData<'a> {
                     curr_total_duration as f64 / (1000.0 * total_duration),
                     "Finding GIF color palette...",
                 );
-            }
-            decoder.screen.blit_frame(&frame)?; // Advance the screen by 1 frame
+                let counts = screen.indices().iter().map(|(&a, &b)| (a, b)).collect();
+                let total = curr_total_duration.div_euclid(10) * count_per_frame;
 
-            let (buf, width, height) = decoder.screen.pixels_rgba().to_contiguous_buf();
-            let img = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(
-                width as u32,
-                height as u32,
-                bytemuck::cast_slice(&buf),
-            )
-            .ok_or_js_err("Dimension mismatch")?;
-            let img = image::imageops::thumbnail(&img, out_dim.x, out_dim.y);
-
-            for &rgba in image::imageops::thumbnail(&img, out_dim.x, out_dim.y).pixels() {
-                *colors.entry(bytemuck::cast(rgba.0)).or_default() += delay;
-            }
-
-            if let Some(callback) = self.on_frame.clone()
-                && now_ms() - self.last_preview_time >= 1000.0 / MAX_PREVIEW_FPS
-            {
-                callback(&image::DynamicImage::ImageRgba8(img)).await?;
-                self.last_preview_time = now_ms();
+                crate::callbacks::set_color_counts(counts, total, false)?;
             }
 
             curr_total_duration += duration_ms;
         }
 
-        Ok(colors)
+        let colour_durations = screen.finish();
+        Ok(colour_durations.into_iter().map(|(c, n)| (bytemuck::cast(c), n)).collect())
     }
 }
 

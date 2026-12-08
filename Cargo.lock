@@ -641,6 +641,7 @@ dependencies = [
 name = "gif-dispose"
 version = "6.0.0"
 dependencies = [
+ "bytemuck",
  "gif",
  "imgref",
  "rgb",

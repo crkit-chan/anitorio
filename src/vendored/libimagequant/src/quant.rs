@@ -57,9 +57,6 @@ impl QuantizationResult {
             }
         }
 
-        if attr.swap_darkest_with_black {
-            Self::swap_darkest_with_black(&mut palette);
-        }
         sort_palette(attr, &mut palette);
 
         Ok(Self {
@@ -156,15 +153,6 @@ impl QuantizationResult {
         self.gamma = value;
 
         Ok(())
-    }
-
-    pub(crate) fn swap_darkest_with_black(palette: &mut PalF) {
-        if let Some(darkest) = (0..palette.len()).min_by_key(|&i| {
-            let c = palette.as_slice()[i];
-            (65536.0 * c.a * (c.r + c.g + c.b)) as i128
-        }) {
-            palette.swap(0, darkest);
-        }
     }
 
     /// Approximate gamma correction value used for the output

@@ -2,6 +2,8 @@ import type { BlueprintArgs, InitOutput } from "@/../pkg/anitorio_wasm";
 import { WASM_BUILD_ARGS } from "@/../pkg/build-info";
 import { BASE_URL, nullify } from "@/utils";
 
+const scope = self as unknown as DedicatedWorkerGlobalScope;
+
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
 let wasm: InitOutput | null = null;
 let WasmTracingAllocator: (typeof import("@/wasm-tracing-allocator/hooks"))["WasmTracingAllocator"] | null = null;
@@ -13,7 +15,6 @@ let writerPort: MessagePort;
 type VideoWorkerResponse<T = unknown> = { id: number; result?: T; error?: string };
 
 let nextRequestId = 0;
-
 const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
 
 function videoRequest<T>(type: string, data?: unknown): Promise<T> {
@@ -24,10 +25,12 @@ function videoRequest<T>(type: string, data?: unknown): Promise<T> {
   });
 }
 
-self.onmessage = (evt) => {
+scope.onmessage = (evt) => {
   if (evt.data.ports) ({ appPort, videoPort, writerPort } = evt.data.ports);
   else if (evt.data === "start") main();
 };
+
+let __ABORT__: any = null;
 
 async function main() {
   let prevMemoryUsage = 0;
@@ -39,6 +42,7 @@ async function main() {
   };
 
   wasmReadyPromises.init = (async () => {
+    if (wasm) return;
     if (WASM_BUILD_ARGS.includes("--profiling")) {
       ({ WasmTracingAllocator } = await import("@/wasm-tracing-allocator/hooks"));
 
@@ -118,6 +122,7 @@ async function main() {
       onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
       setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
       setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
+      setColorCounts: (colorCounts) => appPort.postMessage({ colorCounts }),
     });
 
     wasmReadyPromises.setCombPosData = (async () => {
@@ -199,10 +204,10 @@ async function main() {
   appPort.onmessage = async (evt) => {
     await wasmReadyPromises.init;
 
-    const { run_blueprint, set_comb_pos_data, set_signal_data } = await import("@/../pkg/anitorio_wasm");
+    const { run_blueprint, set_signal_data } = await import("@/../pkg/anitorio_wasm");
 
     if (evt.data.nThreads) {
-      wasmReadyPromises.initThreads = (async () => {
+      wasmReadyPromises.initThreads ??= (async () => {
         const { nThreads } = evt.data;
         const { init_rayon } = await import("@/../pkg/anitorio_wasm");
 
@@ -288,16 +293,22 @@ async function main() {
 
         console.log("HERE", performance.now());
 
+        __ABORT__ = null;
+
         const reader = new FileReaderSync();
         const blueprintMetadata = await run_blueprint(blueprintArgs, {
           getDataLen: () => inputData?.byteLength ?? 0,
           getData(from, to) {
+            if (__ABORT__) throw "Aborted";
+
             if (useJsDecodedVideo) throw new Error("No data to pass through when using JS decoding");
             if (imageData instanceof File) return new Uint8Array(reader.readAsArrayBuffer(imageData.slice(from, to)));
             if (!(inputData instanceof Uint8Array)) throw new Error("Expected inputData to be instanceof Uint8Array");
             return inputData.slice(from, to);
           },
           onChunk(data) {
+            if (__ABORT__) throw "Aborted";
+
             return new Promise((resolve, reject) => {
               try {
                 const id = nextWriteId++;
@@ -311,9 +322,9 @@ async function main() {
             });
           },
           async onFrame({ frame, dimensions }) {
-            try {
-              const t1 = performance.now();
+            if (__ABORT__) throw "Aborted";
 
+            try {
               const { canvas, ctx, sourceCanvas, sourceCtx } = state;
               if (!canvas || !ctx || !sourceCanvas || !sourceCtx) return;
 
@@ -321,7 +332,9 @@ async function main() {
               if (sourceCanvas.width !== width || sourceCanvas.height !== height) {
                 Object.assign(sourceCanvas, { width, height });
               }
-              sourceCtx.putImageData(new ImageData(new Uint8ClampedArray(frame), width, height), 0, 0);
+
+              const imageData = new ImageData(new Uint8ClampedArray(frame), width, height);
+              sourceCtx.putImageData(imageData, 0, 0);
 
               const rotation = imageArgs.rotate === "none" ? 0 : 360 - parseInt(imageArgs.rotate.match(/\d+/)![0]);
               const swap = rotation === 90 || rotation === 270;
@@ -348,14 +361,14 @@ async function main() {
               }
 
               ctx.drawImage(sourceCanvas, -width / 2, -height / 2);
-
-              // console.log("PREVIEW", performance.now() - t1);
             } catch (e) {
               console.error(e);
               throw e;
             }
           },
           async getNextFrame({ inBuffer, dimensions, highQualityResampling, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
+            if (__ABORT__) throw "Aborted";
+
             await videoInit;
 
             if (targetFps !== currFps) {
@@ -380,6 +393,8 @@ async function main() {
             return { isFinished: false, timestamp: result.timestamp!, duration: result.duration! };
           },
           shouldPreview() {
+            if (__ABORT__) throw "Aborted";
+
             try {
               appPort.postMessage({ shouldShowPreview: { showPreview: state.shouldShowPreview } });
               return state.shouldShowPreview;
@@ -409,6 +424,8 @@ async function main() {
       }
     } else if (evt.data.signalPresetRaw) {
       set_signal_data(evt.data.signalPresetRaw);
+    } else if (evt.data === "app-reload") {
+      __ABORT__ = true;
     } else {
       console.error("Worker: Unhandled message", evt.data);
     }

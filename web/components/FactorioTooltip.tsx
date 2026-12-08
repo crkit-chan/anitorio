@@ -42,6 +42,7 @@ export default function FactorioTooltip(props: FactorioTooltipProps) {
           tooltip.style.top = `${y}px`;
         }}
       />
+
       <div class="tooltip" role="tooltip">
         <div class="tooltip-header">{props.name}</div>
         {props.tooltip && <div class="text-white font-light">{props.tooltip}</div>}

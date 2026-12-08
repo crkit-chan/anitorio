@@ -166,6 +166,47 @@ pub const unsafe fn raw_value_from_buf(buf: &[u8]) -> &serde_json::value::RawVal
     unsafe { &*(std::ptr::from_ref::<str>(json) as *const serde_json::value::RawValue) }
 }
 
+pub const U8_HEX_STR_LOOKUP: [u8; 512] = {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
+    let mut lookup = [0; 512];
+    let mut i = 0;
+
+    while i < 256 {
+        lookup[i * 2] = HEX[i >> 4];
+        lookup[i * 2 + 1] = HEX[i & 0xf];
+        i += 1;
+    }
+
+    lookup
+};
+
+#[inline]
+#[must_use]
+pub const fn rgba_to_hex_bytes(rgba: [u8; 4]) -> [u8; 9] {
+    let mut output = [0_u8; 9];
+    output[0] = b'#';
+
+    let mut i = 0;
+    while i < 4 {
+        let offset = rgba[i] as usize * 2; // Doubled because the lookup returns two characters
+        output[i * 2 + 1] = U8_HEX_STR_LOOKUP[offset];
+        output[i * 2 + 2] = U8_HEX_STR_LOOKUP[offset + 1];
+        i += 1;
+    }
+
+    output
+}
+
+#[inline]
+#[must_use]
+pub fn rgba_to_hex_owned(rgba: [u8; 4]) -> String {
+    let bytes = rgba_to_hex_bytes(rgba);
+
+    // SAFETY: Contains only ASCII characters.
+    unsafe { core::str::from_utf8_unchecked(&bytes).to_owned() }
+}
+
 #[inline]
 #[must_use]
 pub fn u8_histogram_8chunks(data: &[u8]) -> [u32; 256] {

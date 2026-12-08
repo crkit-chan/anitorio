@@ -1,4 +1,4 @@
-import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate } from "@/../pkg/anitorio_wasm";
+import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate, SetColorCountsArgs } from "@/../pkg/anitorio_wasm";
 import getAnimationInfo, { AnimationInfo, getRawImageData, UnsupportedAnimationError } from "@/animationInfo";
 import Background, { BackgroundApi } from "@/components/Background";
 import FactorioDialogDelete, { FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete";
@@ -16,7 +16,7 @@ import { FormElementValue } from "@/types";
 import { formatDuration, formatFileSize, kebabCaseToSentenceCase, useErrM, useLocalStorageJSON } from "@/utils";
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { Portal } from "solid-js/web";
+import AnimationInfoDisplay from "./components/AnimationInfoDisplay";
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -33,11 +33,19 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
   // State
   const [animationInfo, setAnimationInfo] = createSignal<Partial<AnimationInfo>>();
   const [blueprintDownloadStartTime, setBlueprintDownloadStartTime] = createSignal(performance.now());
+  const [colorCounts, setColorCounts] = createSignal<SetColorCountsArgs>({
+    colorCounts: [
+      { color: "#ff0000", count: "90" },
+      { color: "#00ff00", count: "8" },
+      { color: "#0000ff", count: "2" },
+    ],
+    isFinal: true,
+    totalCount: "100",
+  });
   const [currFile, setCurrFile] = createSignal<File | null>(null);
   const [dimensions, setDimensions] = createSignal([0, 0]);
   const [downloadUrl, setDownloadUrl] = createSignal<string | null>(null);
   const [formData, setFormData] = createStore(getInitialValues());
-  const [hasGenerated, setHasGenerated] = createSignal(false);
   const [imageData, setImageData] = createSignal<ImageData>();
   const [initialThreadCount, setInitialThreadCount] = createSignal<number>();
   const [isDragging, setIsDragging] = createSignal(false);
@@ -61,6 +69,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
   const [workerReady, setWorkerReady] = createSignal(false);
   const [workerShouldShowPreview, setWorkerShouldShowPreview] = createSignal(false);
 
+  workerPort.postMessage("app-reload");
+
   if (autoGenerate !== "always") {
     const url = new URL(window.location.href);
     url.searchParams.delete("auto-generate");
@@ -75,7 +85,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
   let refBackground!: BackgroundApi;
   let refDialogLargeFile!: FactorioDialogDeleteApi;
-  let refDialogThreads!: FactorioDialogDeleteApi;
   let refFormContainer!: HTMLDivElement;
   let refToasts!: FactorioToastsApi;
   let refVideo!: HTMLVideoElement;
@@ -119,6 +128,10 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     } else if (data.shouldShowPreview) {
       const { showPreview } = data.shouldShowPreview;
       setWorkerShouldShowPreview(showPreview);
+    } else if (data.colorCounts) {
+      const { colorCounts } = data;
+      console.log(colorCounts);
+      setColorCounts(colorCounts);
     } else if (data.blueprintMetadata) {
       const stopTime = performance.now();
       const { blueprintMetadata } = data;
@@ -341,7 +354,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       return;
     }
 
-    if (hasGenerated() && formData.nThreads > initialThreadCount()!) {
+    if (formData.nThreads > initialThreadCount()!) {
       if (!autoGenerate) {
         const url = new URL(window.location.href);
         if (url.searchParams.get("auto-generate") !== "always") {
@@ -474,8 +487,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       setIsGenerating(false);
       formRefs.submitButton.disabled = false;
     }
-
-    setHasGenerated(true);
   }
 
   function handleMouseDown(e: MouseEvent) {
@@ -570,38 +581,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     }
   });
 
-  function AnimationInfoDisplay(props: Partial<AnimationInfo> & { file: File | null }) {
-    return (
-      <div class="text-gray-300">
-        <div class="flex items-center justify-between">
-          <Show when={props.width && props.height}>
-            <div>
-              <span class="font-semibold">{props.width}</span> x <span class="font-semibold">{props.height}</span> px
-            </div>
-          </Show>
-          <Show when={props.duration}>
-            <div>
-              Length: <span class="font-semibold">{formatDuration(props.duration!)}</span>
-            </div>
-          </Show>
-        </div>
-        <div class="flex items-center justify-between">
-          <Show when={props.file}>
-            <div>
-              <span>{formatFileSize(props.file!.size)}</span>
-            </div>
-          </Show>
-          <Show when={props.frames && props.duration}>
-            <div>
-              Frames: <span class="font-semibold">{props.frames}</span> (~
-              {Math.round((10 * (props.frames! * 1000)) / props.duration!) / 10} FPS)
-            </div>
-          </Show>
-        </div>
-      </div>
-    );
-  }
-
   function FormElementsDisplay(props: { isStaticImage: boolean }) {
     const disallowedKeys = ["includePowerPoles", "colorFormat", "outputFormat"];
     const visibleFormElements = createMemo(() =>
@@ -666,34 +645,26 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
   return (
     <>
-      <Portal>
-        <FactorioDialogDelete ref={(api) => (refDialogThreads = api)} onConfirm={() => window.location.reload()}>
-          <h2>Change number of threads?</h2>
-          <div class="text-white-500 text-center">This requires a full window reload.</div>
-        </FactorioDialogDelete>
-      </Portal>
-
-      {/* This canvas is utility buffer canvas for generation */}
-      <canvas
-        class="hidden"
-        ref={(ref) => {
-          onMount(() => {
-            let canvas = ref.transferControlToOffscreen();
-            workerPort.postMessage({ sourceCanvas: { canvas } }, [canvas]);
-          });
-        }}
-      />
-
-      {/* This canvas is used for resizing by the video worker */}
-      <canvas
-        class="hidden"
-        ref={(ref) => {
-          onMount(() => {
-            let canvas = ref.transferControlToOffscreen();
-            workerPort.postMessage({ resizeCanvas: { canvas } }, [canvas]);
-          });
-        }}
-      />
+      <div class="hidden">
+        {/* This canvas is utility buffer canvas for generation */}
+        <canvas
+          ref={(ref) => {
+            onMount(() => {
+              let canvas = ref.transferControlToOffscreen();
+              workerPort.postMessage({ sourceCanvas: { canvas } }, [canvas]);
+            });
+          }}
+        />
+        {/* This canvas is used for resizing by the video worker */}
+        <canvas
+          ref={(ref) => {
+            onMount(() => {
+              let canvas = ref.transferControlToOffscreen();
+              workerPort.postMessage({ resizeCanvas: { canvas } }, [canvas]);
+            });
+          }}
+        />
+      </div>
 
       <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => formRefs.submitButton.click()} />
       <Background ref={(api) => (refBackground = api)} />
@@ -762,6 +733,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         <Show when={isMobile()}>
           <div class="mobile-warning">⚠️ Anitorio works best on desktop devices. Features may be limited on mobile.</div>
         </Show>
+
         <Show when={!streamingAvailable}>
           <div class="streaming-unavailable-warning">
             ⚠️ Streaming unavailable in this browser. This may cause issues with larger files.
@@ -802,6 +774,49 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       </div>
       <div class="flex flex-col items-center justify-start min-h-screen">
         <FactorioToasts ref={(api) => (refToasts = api)} />
+
+        <Show when={!isMobile() && colorCounts()}>
+          <div
+            class="left-0 top-1/2 -translate-y-1/2 fixed w-120 h-100 bg-gray-600/50 p-5 z-100"
+            style={{
+              "backdrop-filter": "blur(7px)",
+            }}
+          >
+            <h2>
+              <Show when={colorCounts()!.isFinal} fallback="Color Counts">
+                Final Palette
+              </Show>
+            </h2>
+            <div class="grid grid-cols-2 gap-x-8 gap-y-2">
+              <For each={colorCounts()!.colorCounts}>
+                {({ color, count }, i) => {
+                  return (
+                    <div class="flex gap-2 items-center">
+                      <div class="w-5 shrink-0 text-right text-white">
+                        #<span class="font-bold">{i() + 1}</span>
+                      </div>
+                      <div class="group relative">
+                        <div class="w-5 h-5 aspect-square rounded-full border border-black" style={{ background: color }}></div>
+                        <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
+                          rgb(
+                          {color
+                            .match(/[a-f\d]{2}/gi)!
+                            .map((x) => Number.parseInt(x, 16))
+                            .join(",")}
+                          ), appears {<span class="font-bold text-tan-500">{BigInt(count).toLocaleString()}</span>} times
+                        </div>
+                      </div>
+                      <div class="font-mono text-white text-sm">{color}</div>
+                      <div class="w-13 shrink-0 text-right font-bold text-tan-500">
+                        {(Number((BigInt(count) * BigInt(10000)) / BigInt(colorCounts()!.totalCount)) / 100).toFixed(2)}%
+                      </div>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+          </div>
+        </Show>
 
         <hr class="h-[20vh]" />
         <div ref={refFormContainer!} class="panel-container flex">
@@ -1043,6 +1058,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
                   <div ref={(el) => (formRefs.progressBar = el)} id="progressBar" class="progress-bar"></div>
                 </div>
               </div>
+
               <div class="my-5" />
               <button type="button" class="button w-full" onClick={() => setShowPreview((v) => !v)}>
                 Click to {showPreview() ? "hide" : "show"} preview
