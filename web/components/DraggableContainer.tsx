@@ -1,4 +1,5 @@
-import { type JSX, createContext, createSignal, onCleanup, onMount, useContext } from "solid-js";
+import { type JSX, createContext, createEffect, createSignal, onCleanup, onMount, useContext } from "solid-js";
+import { FactorioDialogContext } from "./FactorioDialog";
 
 interface DragContextValue {
   onPointerDown: JSX.EventHandler<HTMLElement, PointerEvent>;
@@ -28,15 +29,18 @@ function DragHandle(props: JSX.HTMLAttributes<HTMLDivElement>) {
 }
 
 interface DraggableContainerProps {
+  autoCenter?: boolean;
   children: JSX.Element;
+  center?: boolean;
   class?: string;
   initialX?: number;
-  initialY?: number;
 }
 
 export default function DraggableContainer(props: DraggableContainerProps) {
+  const dialog = useContext(FactorioDialogContext);
   const [position, setPosition] = createSignal<{ x: number; y: number }>();
 
+  let originalPos: { x: number; y: number } | undefined = undefined;
   let refContainer!: HTMLDivElement;
   let drag: { pointerId: number; startX: number; startY: number; originX: number; originY: number } | undefined;
 
@@ -66,27 +70,40 @@ export default function DraggableContainer(props: DraggableContainerProps) {
     drag = undefined;
   }
 
+  function centerPosition() {
+    const rect = refContainer.getBoundingClientRect();
+    setPosition({ x: (window.innerWidth - rect.width) / 2, y: (window.innerHeight - rect.height) / 2 });
+  }
+
+  function resetPosition() {
+    const rect = refContainer.getBoundingClientRect();
+    return setPosition({ x: rect.left, y: rect.top });
+  }
+
+  createEffect(() => (props.autoCenter ?? true) && dialog?.isOpen() && centerPosition());
+  // createEffect(() => props.center && setPosition(originalPos!));
+
   onMount(() => {
     if (!position()) {
-      const rect = refContainer.getBoundingClientRect();
-      setPosition({ x: rect.left, y: rect.top });
+      originalPos = resetPosition();
     }
   });
   onCleanup(() => (drag = undefined));
 
   return (
     <DragContext.Provider value={{ onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp }}>
-      <div
-        ref={refContainer}
-        class={props.class}
-        style={{
-          // position: "absolute",
-          left: position() ? `${position()!.x}px` : undefined,
-          top: position() ? `${position()!.y}px` : undefined,
-          translate: position() ? "none" : undefined, // Fixes issues when using translate
-        }}
-      >
-        {props.children}
+      <div class="flex w-full h-full justify-center">
+        <div
+          ref={refContainer}
+          class={props.class}
+          style={{
+            position: "fixed",
+            left: position() ? `${position()!.x}px` : undefined,
+            top: position() ? `${position()!.y}px` : undefined,
+          }}
+        >
+          {props.children}
+        </div>
       </div>
     </DragContext.Provider>
   );

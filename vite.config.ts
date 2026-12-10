@@ -23,7 +23,7 @@ export default defineConfig(async ({}) => {
         timestamp: JSON.stringify(new Date().toISOString()),
       },
     } as const,
-    optimizeDeps: { entries: ["web/index.html"], include: ["mediabunny", "@hevcjs/mediabunny-plugin"] },
+    optimizeDeps: { include: ["mediabunny"] },
     plugins: [
       solidPlugin(),
       viteStaticCopy({ targets: [{ src: "robots.txt", dest: "." }] }),
@@ -38,9 +38,6 @@ export default defineConfig(async ({}) => {
     preview: { headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" } },
     resolve: { alias: { "@": path.resolve(import.meta.dirname, "web") } },
     server: {
-      fs: {
-        allow: ["./web", "./pkg", "./node_modules"],
-      },
       headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" },
       host: "0.0.0.0",
       port: 3000,

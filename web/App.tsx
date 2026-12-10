@@ -767,7 +767,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       </Show>
 
       <FactorioDialog ref={refDialogAdvanced}>
-        <DraggableContainer class="fixed panel-container flex w-90 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pt-2!">
+        <DraggableContainer class="panel-container flex pt-2!">
           <div class="panel form flex-shrink-0">
             <div class="flex items-center justify-between h-6 mb-4">
               <div class="text-tan-500 font-semibold text-xl shrink-0">Advanced Options</div>
@@ -862,7 +862,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
       <hr class="h-[20vh]" />
 
-      <DraggableContainer class="panel-container fixed flex top-1/2 -translate-y-1/2">
+      <DraggableContainer class="panel-container flex" center={refDialogAdvanced.isOpen()}>
         <div classList={{ hidden: refDialogAdvanced.isOpen() || isGenerating() }} class="panel form flex-shrink-0">
           <div class="flex items-center justify-between h-6 mb-4">
             <div class="text-tan-500 font-semibold text-xl m-0 leading-none h-6">GIF/WebP to blueprint</div>
@@ -1064,6 +1064,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
           </div>
         </div>
       </DraggableContainer>
+
       <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300">
         <a href="https://github.com/crkit-chan/anitorio" class="pr-8" target="_blank" rel="noopener noreferrer">
           <svg
