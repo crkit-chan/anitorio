@@ -10,7 +10,7 @@
     "build:opt": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std node scripts/run.mjs build:wasm:opt && node scripts/run.mjs build:vite",
     "build:opt:timed": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std node scripts/run.mjs build:wasm:opt:timed && npm start",
     "build:start": "node scripts/run.mjs build:wasm && npm start",
-    "build:start:threads": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std node scripts/run.mjs build:wasm:threads && npm start",
+    "build:start:threads": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std node scripts/run.mjs build:wasm:threads && vite && npm start",
     "build:vite": "vite build",
     "build:wasm-pack": "sh scripts/build-wasm.sh",
     "build:wasm:opt": "node scripts/run.mjs build:wasm-pack --release --features threads,kiddo",
@@ -23,15 +23,15 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.3",
     "@types/node": "^26.6.4",
-    "@types/streamsaver": "^2.0.5",
     "autoprefixer": "^10.4.20",
     "cross-env": "^10.1.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^4.0.0",
-    "vite": "^6.0.0",
-    "vite-plugin-solid": "^2.11.14",
-    "vite-plugin-static-copy": "^2.2.0",
-    "wasm-tracing-allocator": "^0.1.1"
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vite": "^8.1.0",
+    "vite-plugin-solid": "^2.11.17",
+    "vite-plugin-static-copy": "^4.1.1"
   },
   "dependencies": {
     "@hevcjs/mediabunny-plugin": "^0.1.0",
@@ -40,8 +40,7 @@
     "fflate": "^0.8.3",
     "mediabunny": "^1.62.1",
     "pica": "^10.0.3",
-    "solid-js": "^1.9.3",
-    "streamsaver": "^2.0.6"
+    "solid-js": "^1.9.3"
   },
   "allowScripts": {
     "esbuild": true

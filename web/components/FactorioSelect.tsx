@@ -70,6 +70,10 @@ export default function FactorioSelect(props: FactorioSelectProps) {
       <div class="relative overflow-hidden">
         <Show when={props.customTitle}>{props.customTitle}</Show>
 
+        <label class="visually-hidden" for={props.key}>
+          Options
+        </label>
+
         <select
           {...selectProps}
           ref={select}
@@ -77,6 +81,7 @@ export default function FactorioSelect(props: FactorioSelectProps) {
           name={props.key}
           onChange={handleChange}
           title={selectTitle()}
+          aria-label="More options"
           class={props.customTitle ? "no-icon absolute inset-0 h-8 w-8 p-0 m-0 cursor-pointer opacity-50" : undefined}
         >
           <Show when={props.customTitle}>
@@ -89,7 +94,7 @@ export default function FactorioSelect(props: FactorioSelectProps) {
               <option
                 title={typeof v === "string" ? undefined : v.tooltip}
                 value={k}
-                disabled={(v as any)?.disabled}
+                disabled={(v as Partial<{ disabled?: boolean }>)?.disabled}
                 selected={k === currValue()}
               >
                 {typeof v === "string" ? v : v.name}

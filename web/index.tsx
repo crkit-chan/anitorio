@@ -1,21 +1,46 @@
 import App, { AppApi } from "@/App";
 import ResetAllDataButton from "@/components/ResetAllDataButton";
-import { showCrkitImage } from "@/crkit.js";
 import { ChunkWriter, DefaultFileDBChunkStore } from "@/db";
 import "@/index.css";
+import streamSaver from "@/streamsaver"; // If unsupported, this will fall back to a polyfill that buffers in RAM
 import { nullify } from "@/utils";
 import { ErrorBoundary, Show } from "solid-js";
 import { render } from "solid-js/web";
-import streamSaver from "streamsaver"; // If unsupported, this will fall back to a polyfill that buffers in RAM
 
-streamSaver.mitm = `${import.meta.env.BASE_URL}streamsaver/mitm.html`;
+const STREAMSAVER_MITM_SRC = `${import.meta.env.BASE_URL}streamsaver/mitm.html`;
+
+streamSaver.mitm = STREAMSAVER_MITM_SRC;
+
+// {
+//   const observer = new MutationObserver((records) => {
+//     for (const record of records) {
+//       const el = record.target instanceof Element ? record.target : record.target.parentElement;
+
+//       if (!el) continue;
+
+//       const media = el.matches("video, audio, source") ? el : el.closest("video, audio, source");
+
+//       if (!media) continue;
+
+//       const src = media.getAttribute("src");
+
+//       if (src === "" || (media.tagName === "SOURCE" && src === null)) {
+//         console.group("EMPTY MEDIA URI DETECTED");
+//         console.log("Element:", media);
+//         console.log("Tag:", media.tagName);
+//         console.log("src:", src);
+//         console.trace();
+//         console.groupEnd();
+//       }
+//     }
+//   });
+
+//   observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+// }
 
 let refApp: AppApi;
 
-const STREAMSAVER_MITM = new URL(streamSaver.mitm, location.href);
-const SCOPE = new URL("./", STREAMSAVER_MITM.href);
 const ORIGIN = location.origin.replace(/(^\w+:|^)\/\//, "");
-
 const INITIAL_STATE = Object.freeze({
   chunkWriter: nullify<ChunkWriter>(),
   dbStore: nullify<DefaultFileDBChunkStore>(),
@@ -61,6 +86,7 @@ writerWorkerChannel.port2.onmessage = async (evt) => {
   if (!writerArgs) return;
 
   if (writerArgs.type === "start") {
+    const SCOPE = new URL("./", new URL(STREAMSAVER_MITM_SRC, location.href).href);
     const { dryRun, filename, streamingDownload } = writerArgs;
     const pathname = `${Math.random().toString(36).slice(2)}-${Date.now().toString(36).slice(2)}/${filename}`;
 
@@ -185,5 +211,3 @@ console.log(
     return `color: hsl(${(i * 360) / 19}, 100%, 60%); font-size: 32px; font-weight: 900; ${glow ? "text-shadow: 0 0 8px currentColor;" : ""}`;
   }),
 );
-
-showCrkitImage();

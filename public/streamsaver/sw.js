@@ -1,26 +1,22 @@
 /* global self ReadableStream Response */
 
-self.addEventListener("install", () => {
-  self.skipWaiting();
-});
+/** @type {ServiceWorkerGlobalScope} */
+const scope = self;
 
-self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
-});
+scope.addEventListener("install", () => scope.skipWaiting());
+scope.addEventListener("activate", (evt) => evt.waitUntil(scope.clients.claim()));
 
 const map = new Map();
 
 // This should be called once per download
 // Each event has a dataChannel that the data will be piped through
-self.onmessage = (event) => {
+scope.onmessage = (event) => {
   // We send a heartbeat every x second to keep the
   // service worker alive if a transferable stream is not sent
-  if (event.data === "ping") {
-    return;
-  }
+  if (event.data === "ping") return;
 
   const data = event.data;
-  const downloadUrl = data.url || self.registration.scope + Math.random() + "/" + (typeof data === "string" ? data : data.filename);
+  const downloadUrl = data.url || scope.registration.scope + Math.random() + "/" + (typeof data === "string" ? data : data.filename);
   const port = event.ports[0];
   const metadata = new Array(3); // [stream, data, port]
 
@@ -70,16 +66,13 @@ function createStream(port) {
   });
 }
 
-self.onfetch = (event) => {
+scope.onfetch = (event) => {
   const url = event.request.url;
 
   // this only works for Firefox
-  if (url.endsWith("/ping")) {
-    return event.respondWith(new Response("pong"));
-  }
+  if (url.endsWith("/ping")) return event.respondWith(new Response("pong"));
 
   const hijacke = map.get(url);
-
   if (!hijacke) return null;
 
   const [stream, data, port] = hijacke;
@@ -102,12 +95,8 @@ self.onfetch = (event) => {
 
   let headers = new Headers(data.headers || {});
 
-  if (headers.has("Content-Length")) {
-    responseHeaders.set("Content-Length", headers.get("Content-Length"));
-  }
-
-  if (headers.has("Content-Disposition")) {
-    responseHeaders.set("Content-Disposition", headers.get("Content-Disposition"));
+  for (const header of ["Content-Length", "Content-Disposition"].filter((h) => headers.has(h))) {
+    responseHeaders.set(header, headers.get(header));
   }
 
   // data, data.filename and size should not be used anymore
@@ -125,6 +114,5 @@ self.onfetch = (event) => {
   }
 
   event.respondWith(new Response(stream, { headers: responseHeaders }));
-
   port.postMessage({ debug: "Download started" });
 };

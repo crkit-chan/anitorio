@@ -60,7 +60,6 @@ tsify = { version = "0.5.8", default-features = false, features = ["js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4.77"
 wasm-bindgen-rayon = { version = "1", optional = true }
-wasm-tracing-allocator = { version = "0.1.1", optional = true }
 web-sys = { version = "0.3", default-features = false, features = ["console"] }
 
 
@@ -115,7 +114,6 @@ perf_timing = [
     "web-sys/Window",
     "web-sys/WorkerGlobalScope",
 ]
-profiling = ["dep:wasm-tracing-allocator"]
 release = []
 threads = [
     "dep:async-channel",

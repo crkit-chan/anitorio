@@ -27,7 +27,7 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
   const [signalPresetKeys, { refetch: refetchSignalPresetKeys }] = createResource(getSignalPresetNames);
   const getAllSignalPresetKeys = createMemo(() => [...(signalPresetKeys() ?? []), ...DEFAULT_SIGNAL_PRESET_KEYS]);
 
-  let refs = {
+  const refs = {
     dialogDelete: null! as FactorioDialogDeleteApi,
     formExtraction: null! as SignalFormExtractionApi,
   };

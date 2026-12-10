@@ -17,6 +17,9 @@ import { formatDuration, formatFileSize, kebabCaseToSentenceCase, useErrM, useLo
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import AnimationInfoDisplay from "./components/AnimationInfoDisplay";
+import DraggableContainer from "./components/DraggableContainer";
+import FactorioDialog, { FactorioDialogApi } from "./components/FactorioDialog";
+import { printImageData, resizeDimensions, resizeImage, showCrkit } from "./crkit";
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -56,7 +59,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
   const [isStaticImage, setIsStaticImage] = createSignal(false);
   const [lampProgressPercentage, setLampProgressPercentage] = createSignal(0);
   const [offset, setOffset] = createSignal({ x: 0, y: 0 });
-  const [showAdvanced, setShowAdvanced] = createSignal(false);
   const [showPreview, setShowPreview] = useLocalStorageJSON("anitorio-show-preview", true);
   const [showStreamingWindowWarning, setShowStreamingWindowWarning] = createSignal(false);
   const [signalPreset, setSignalPreset] = createSignal<SignalPreset | null>(null);
@@ -84,8 +86,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
   });
 
   let refBackground!: BackgroundApi;
+  let refDialogAdvanced!: FactorioDialogApi;
   let refDialogLargeFile!: FactorioDialogDeleteApi;
-  let refFormContainer!: HTMLDivElement;
   let refToasts!: FactorioToastsApi;
   let refVideo!: HTMLVideoElement;
 
@@ -140,27 +142,16 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       console.log(blueprintMetadata);
       showToast(msg);
 
+      if (imageData()) {
+        const { width, height } = imageData()!;
+        const resized = await resizeImage(imageData()!, ...resizeDimensions([width, height], { maxWidth: 300 }));
+        printImageData(resized, {});
+      }
+
       formRefs.progressContainer.classList.add("hidden");
       formRefs.blueprintResult.classList.remove("hidden");
       formRefs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())})`;
       formRefs.submitButton.disabled = false;
-    } else if (data.wasmProfile) {
-      const { profile } = data.wasmProfile;
-      const blob = new Blob([profile]);
-      function downloadBlob(blob: Blob, filename: string) {
-        const url = URL.createObjectURL(blob);
-
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-
-        URL.revokeObjectURL(url);
-      }
-      downloadBlob(blob, "profile.json");
     } else if (data.lampProgress) {
       const { percentage } = data.lampProgress;
       setLampProgressPercentage(percentage);
@@ -173,6 +164,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     } else if (data.setUseVideoPreview) {
       const { useVideoPreview } = data.setUseVideoPreview;
       setUseVideoPreview(useVideoPreview);
+    } else if (data === "worker-init") {
+      showCrkit();
     } else if (data === "worker-ready") {
       setWorkerReady(true);
     } else if (data.error) {
@@ -289,7 +282,9 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         setAnimationInfo(new AnimationInfo(0, 0, data.width, data.height));
       }
 
-      refVideo.src = "";
+      refVideo.pause();
+      refVideo.removeAttribute("src");
+      refVideo.load();
     } else if (file.type.startsWith("video/")) {
       const src = URL.createObjectURL(file);
       refVideo.src = src;
@@ -489,49 +484,19 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     }
   }
 
-  function handleMouseDown(e: MouseEvent) {
-    e.preventDefault();
-    const r = refFormContainer.getBoundingClientRect();
-    setOffset({ x: e.clientX - r.left, y: e.clientY - r.top });
-    (e.target! as HTMLElement).style.cursor = "grabbing";
-    setIsDragging(true);
-
-    document.addEventListener("mouseup", handleMouseUp);
-  }
-
-  function handleMouseUp(e: MouseEvent) {
-    if (isDragging()) {
-      e.preventDefault();
-      (e.target! as HTMLElement).style.cursor = "pointer";
-      setIsDragging(false);
-    }
-
-    document.removeEventListener("mouseup", handleMouseUp);
-  }
-
-  document.addEventListener("mousemove", (e) => {
-    if (isDragging()) {
-      refFormContainer.style.position = "absolute";
-      refFormContainer.style.left = `${e.clientX - offset().x}px`;
-      refFormContainer.style.top = `${e.clientY - offset().y}px`;
-    }
-  });
-
   onMount(() => {
     // Check if device is mobile
     const IS_MOBILE_WIDTH_THRESHOLD = 768;
     setIsMobile(window.innerWidth <= IS_MOBILE_WIDTH_THRESHOLD);
     window.addEventListener("resize", () => setIsMobile(window.innerWidth <= IS_MOBILE_WIDTH_THRESHOLD));
-
-    const bounds = refFormContainer.getBoundingClientRect();
-    refFormContainer.style.position = "absolute";
-    refFormContainer.style.left = `${bounds.left}px`;
-    refFormContainer.style.top = `${bounds.top}px`;
   });
 
   onMount(() => {
     // Show advanced after first render to preserver original centering
-    setShowAdvanced(localStorage.getItem(SHOW_ADVANCED_KEY) === "true");
+    if (localStorage.getItem(SHOW_ADVANCED_KEY) === "true") {
+      refDialogAdvanced.show();
+    }
+
     loadFileDB(LAST_FILE_KEY)
       .then((file) => {
         if (!file) return;
@@ -561,21 +526,15 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     setInitialValues(formData);
   });
 
-  createEffect(() => localStorage.setItem(SHOW_ADVANCED_KEY, showAdvanced().toString()));
+  createEffect(() => localStorage.setItem(SHOW_ADVANCED_KEY, refDialogAdvanced.isOpen().toString()));
   createEffect(() => signalPresetRaw() && workerPort.postMessage({ signalPresetRaw: signalPresetRaw()! }, [signalPresetRaw()!.buffer]));
   createEffect(() => workerPort.postMessage({ showPreview: { showPreview: showPreview() } }));
-  createEffect(() => {
-    formRefs.progressBar.style.setProperty("--progress-color", `var(--preview-${wasPreviewPhase()}-color)`);
-  });
+  createEffect(() => formRefs.progressBar.style.setProperty("--progress-color", `var(--preview-${wasPreviewPhase()}-color)`));
 
   createEffect(() => {
     if (isGenerating()) {
-      if (currFile()!.size > 1024 * 1024 * 10) {
-        refDialogLargeFile.show();
-      }
-      if (currFile()!.type.startsWith("video/")) {
-        setWorkerShouldShowPreview(true);
-      }
+      if (currFile()!.size > 1024 * 1024 * 10) refDialogLargeFile.show();
+      if (currFile()!.type.startsWith("video/")) setWorkerShouldShowPreview(true);
     } else {
       refDialogLargeFile.hide();
     }
@@ -635,337 +594,190 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         return [key, value] as const;
       }),
     );
-    return (
-      <For each={visibleFormElements().filter((v) => !!v)}>
-        {/* Use our custom form element parser to dynamically generate the elements */}
-        {([key, value]) => <FormElement {...{ key, value }} />}
-      </For>
-    );
+    return <For each={visibleFormElements().filter((v) => !!v)}>{([key, value]) => <FormElement {...{ key, value }} />}</For>;
   }
 
-  return (
-    <>
-      <div class="hidden">
-        {/* This canvas is utility buffer canvas for generation */}
+  return [
+    <div class="hidden">
+      {/* This canvas is utility buffer canvas for generation */}
+      <canvas
+        ref={(ref) => {
+          onMount(() => {
+            let canvas = ref.transferControlToOffscreen();
+            workerPort.postMessage({ sourceCanvas: { canvas } }, [canvas]);
+          });
+        }}
+      />
+      {/* This canvas is used for resizing by the video worker */}
+      <canvas
+        ref={(ref) => {
+          onMount(() => {
+            let canvas = ref.transferControlToOffscreen();
+            workerPort.postMessage({ resizeCanvas: { canvas } }, [canvas]);
+          });
+        }}
+      />
+    </div>,
+
+    <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => formRefs.submitButton.click()} />,
+
+    <Background ref={(api) => (refBackground = api)} />,
+
+    <div classList={{ hidden: !isGenerating() || !showPreview() }}>
+      <div class="fixed inset-0 bg-black w-full h-full" />
+
+      {/* This canvas renders the preview */}
+      <div class="pixel-preview" style={`--columns: ${dimensions()[0]}; --rows: ${dimensions()[1]};`}>
         <canvas
           ref={(ref) => {
             onMount(() => {
               let canvas = ref.transferControlToOffscreen();
-              workerPort.postMessage({ sourceCanvas: { canvas } }, [canvas]);
+              workerPort.postMessage({ canvas: { canvas } }, [canvas]);
             });
           }}
-        />
-        {/* This canvas is used for resizing by the video worker */}
-        <canvas
-          ref={(ref) => {
-            onMount(() => {
-              let canvas = ref.transferControlToOffscreen();
-              workerPort.postMessage({ resizeCanvas: { canvas } }, [canvas]);
-            });
+          class="fixed inset-0 w-full h-full object-contain [image-rendering:pixelated]"
+          style={{
+            // Make the lamp generation preview update according to rotaton and flip
+            "clip-path": (() => {
+              const flip = formData.flippedAxes as ImageFlip;
+              const rotate = formData.imageRotation as ImageRotate;
+              const progress = 100 - lampProgressPercentage();
+              let pos = (["deg90", "none", "deg270", "deg180"] as const).indexOf(rotate);
+
+              if (pos % 2 !== 0 && (flip === "x" || flip === "both")) pos += 2;
+              if (pos % 2 === 0 && (flip === "y" || flip === "both")) pos += 2;
+              pos %= 4;
+
+              if (pos === 0) return `inset(${progress}% 0 0 0)`;
+              if (pos === 1) return `inset(0 ${progress}% 0 0)`;
+              if (pos === 2) return `inset(0 0 ${progress}% 0)`;
+              if (pos === 3) return `inset(0 0 0 ${progress}%)`;
+            })(),
           }}
         />
+        {/* <div class="pixel-grid"></div> */}
       </div>
 
-      <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => formRefs.submitButton.click()} />
-      <Background ref={(api) => (refBackground = api)} />
+      <Show
+        when={workerShouldShowPreview()}
+        fallback={[
+          <div class="fixed inset-0 bg-black w-full h-full opacity-50" />,
+          <h2 class="fixed inset-0 grid place-items-center [text-shadow:1px_1px_2px_black]">Requesting preview...</h2>,
+        ]}
+      >
+        <h2 class="fixed bottom-[20%] left-1/2 -translate-x-1/2 [text-shadow:1px_1px_2px_black]">Live Preview</h2>
+      </Show>
+    </div>,
 
-      <div classList={{ hidden: !isGenerating() || !showPreview() }}>
-        <div class="fixed inset-0 bg-black w-full h-full" />
+    <div class="fixed inset-0 w-full h-full opacity-30 pointer-events-none" inert>
+      <video
+        ref={refVideo}
+        aria-label="Video preview"
+        class="w-full h-full object-contain"
+        autoplay
+        muted
+        loop
+        playsinline
+        classList={{ "opacity-0": isGenerating() && showPreview() }}
+      />
+    </div>,
 
-        {/* This canvas renders the preview */}
-        <div class="pixel-preview" style={`--columns: ${dimensions()[0]}; --rows: ${dimensions()[1]};`}>
-          <canvas
-            ref={(ref) => {
-              onMount(() => {
-                let canvas = ref.transferControlToOffscreen();
-                workerPort.postMessage({ canvas: { canvas } }, [canvas]);
-              });
-            }}
-            class="fixed inset-0 w-full h-full object-contain [image-rendering:pixelated]"
-            style={{
-              // Make the lamp generation preview update according to rotaton and flip
-              "clip-path": (() => {
-                const flip = formData.flippedAxes as ImageFlip;
-                const rotate = formData.imageRotation as ImageRotate;
-                const progress = 100 - lampProgressPercentage();
-                let pos = (["deg90", "none", "deg270", "deg180"] as const).indexOf(rotate);
+    <div class="fixed top-0 left-0 right-0 font-semibold">
+      <Show when={isMobile()}>
+        <div class="mobile-warning">⚠️ Anitorio works best on desktop devices. Features may be limited on mobile.</div>
+      </Show>
 
-                if (pos % 2 !== 0 && (flip === "x" || flip === "both")) pos += 2;
-                if (pos % 2 === 0 && (flip === "y" || flip === "both")) pos += 2;
-                pos %= 4;
+      <Show when={!streamingAvailable}>
+        <div class="streaming-unavailable-warning">⚠️ Streaming unavailable in this browser. This may cause issues with larger files.</div>
+      </Show>
 
-                if (pos === 0) return `inset(${progress}% 0 0 0)`;
-                if (pos === 1) return `inset(0 ${progress}% 0 0)`;
-                if (pos === 2) return `inset(0 0 ${progress}% 0)`;
-                if (pos === 3) return `inset(0 0 0 ${progress}%)`;
-              })(),
-            }}
-          />
-          {/* <div class="pixel-grid"></div> */}
-        </div>
-
-        <Show
-          when={workerShouldShowPreview()}
-          fallback={
-            <>
-              <div class="fixed inset-0 bg-black w-full h-full opacity-50" />
-              <h2 class="fixed inset-0 grid place-items-center [text-shadow:1px_1px_2px_black]">Requesting preview...</h2>
-            </>
-          }
-        >
-          <h2 class="fixed bottom-[20%] left-1/2 -translate-x-1/2 [text-shadow:1px_1px_2px_black]">Live Preview</h2>
-        </Show>
+      <div
+        class="pointer-events-none text-center shadow-2xl h-22 transition-opacity duration-300"
+        classList={{ "opacity-0": isGenerating() }}
+      >
+        <div class="text-center mt-5 text-6xl font-black text-orange-500 [-webkit-text-stroke:2px_black]">Anitorio</div>
+        {/* <div class="text-center mt-1 font-semibold text-gray-400 shadow-2xl text-shadow-black/50">
+          An insanely optimised spin-off project from <a href="https://giftor.io">GIFtorio</a>
+        </div> */}
       </div>
 
-      <div class="fixed inset-0 w-full h-full opacity-30">
-        <video
-          ref={refVideo}
-          class="w-full h-full object-contain"
-          autoplay
-          muted
-          loop
-          playsinline
-          classList={{ "opacity-0": isGenerating() && showPreview() }}
-        />
-      </div>
-
-      <div class="fixed top-0 left-0 right-0 font-semibold">
-        <Show when={isMobile()}>
-          <div class="mobile-warning">⚠️ Anitorio works best on desktop devices. Features may be limited on mobile.</div>
-        </Show>
-
-        <Show when={!streamingAvailable}>
-          <div class="streaming-unavailable-warning">
-            ⚠️ Streaming unavailable in this browser. This may cause issues with larger files.
-          </div>
-        </Show>
-
-        <div class="text-center shadow-2xl h-22 transition-opacity duration-300" classList={{ "opacity-0": isGenerating() }}>
-          <div class="text-center mt-5 text-4xl font-semibold text-tan-500 ">Anitorio</div>
-          <div class="text-center mt-1 font-semibold text-gray-400 shadow-2xl text-shadow-black/50">
-            An insanely optimised spin-off project from <a href="https://giftor.io">GIFtorio</a>
-          </div>
-        </div>
-
-        <FactorioDialogDelete
-          ref={(api) => (refDialogLargeFile = api)}
-          cancelTitle="Cancel"
-          deleteTitle="Continue Anyway"
-          onCancel={() => window.location.reload()}
-        >
-          <Show when={currFile()}>
-            <h2>Large file warning ({formatFileSize(currFile()!.size)})!</h2>
-            <div class="text-white-500">
-              <div class="text-start">
-                <div>Importing large compressed blueprint strings into Factorio is buggy.</div>
-                <div>If the blueprint errors whilst importing, try using the "Raw JSON" format instead.</div>
-              </div>
+      <FactorioDialogDelete
+        ref={(api) => (refDialogLargeFile = api)}
+        cancelTitle="Cancel"
+        deleteTitle="Continue Anyway"
+        onCancel={() => window.location.reload()}
+      >
+        <Show when={currFile()}>
+          <h2>Large file warning ({formatFileSize(currFile()!.size)})!</h2>
+          <div class="text-white-500">
+            <div class="text-start">
+              <div>Importing large compressed blueprint strings into Factorio is buggy.</div>
+              <div>If the blueprint errors whilst importing, try using the "Raw JSON" format instead.</div>
             </div>
-          </Show>
-        </FactorioDialogDelete>
+          </div>
+        </Show>
+      </FactorioDialogDelete>
 
-        <div
-          class="streaming-unavailable-warning transition-opacity duration-300"
-          classList={{ "opacity-0": !showStreamingWindowWarning(), "opacity-100": showStreamingWindowWarning() }}
-        >
-          ⚠️ Opened a new window to download the file as the download stream appeared to be stuck. If you're on Firefox, try soft refreshing
-          the page (Ctrl + R).
-        </div>
+      <div
+        class="streaming-unavailable-warning transition-opacity duration-300"
+        classList={{ "opacity-0": !showStreamingWindowWarning(), "opacity-100": showStreamingWindowWarning() }}
+      >
+        ⚠️ Opened a new window to download the file as the download stream appeared to be stuck. If you're on Firefox, try soft refreshing
+        the page (Ctrl + R).
       </div>
-      <div class="flex flex-col items-center justify-start min-h-screen">
-        <FactorioToasts ref={(api) => (refToasts = api)} />
+    </div>,
 
-        <Show when={!isMobile() && colorCounts()}>
-          <div
-            class="left-0 top-1/2 -translate-y-1/2 fixed w-120 h-100 bg-gray-600/50 p-5 z-100"
-            style={{
-              "backdrop-filter": "blur(7px)",
-            }}
-          >
-            <h2>
-              <Show when={colorCounts()!.isFinal} fallback="Color Counts">
-                Final Palette
-              </Show>
-            </h2>
-            <div class="grid grid-cols-2 gap-x-8 gap-y-2">
-              <For each={colorCounts()!.colorCounts}>
-                {({ color, count }, i) => {
-                  return (
-                    <div class="flex gap-2 items-center">
-                      <div class="w-5 shrink-0 text-right text-white">
-                        #<span class="font-bold">{i() + 1}</span>
-                      </div>
-                      <div class="group relative">
-                        <div class="w-5 h-5 aspect-square rounded-full border border-black" style={{ background: color }}></div>
-                        <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
-                          rgb(
-                          {color
-                            .match(/[a-f\d]{2}/gi)!
-                            .map((x) => Number.parseInt(x, 16))
-                            .join(",")}
-                          ), appears {<span class="font-bold text-tan-500">{BigInt(count).toLocaleString()}</span>} times
-                        </div>
-                      </div>
-                      <div class="font-mono text-white text-sm">{color}</div>
-                      <div class="w-13 shrink-0 text-right font-bold text-tan-500">
-                        {(Number((BigInt(count) * BigInt(10000)) / BigInt(colorCounts()!.totalCount)) / 100).toFixed(2)}%
+    <div class="flex flex-col items-center justify-start min-h-screen">
+      <FactorioToasts ref={(api) => (refToasts = api)} />
+      <Show when={!isMobile() && colorCounts()}>
+        <div class="left-0 top-1/2 -translate-y-1/2 fixed w-120 h-100 bg-gray-600/50 p-5 z-100" style={{ "backdrop-filter": "blur(7px)" }}>
+          <Show when={colorCounts()!.isFinal} fallback={<h2>Color Counts</h2>}>
+            <h2>Final Palette</h2>
+          </Show>
+
+          <div class="grid grid-cols-2 gap-x-8 gap-y-2">
+            <For each={colorCounts()!.colorCounts}>
+              {({ color, count }, i) => {
+                return (
+                  <div class="flex gap-2 items-center">
+                    <div class="w-5 shrink-0 text-right text-white">
+                      #<span class="font-bold">{i() + 1}</span>
+                    </div>
+                    <div class="group relative">
+                      <div class="w-5 h-5 aspect-square rounded-full border border-black" style={{ background: color }}></div>
+                      <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
+                        rgb(
+                        {color
+                          .match(/[a-f\d]{2}/gi)!
+                          .map((x) => Number.parseInt(x, 16))
+                          .join(",")}
+                        ), appears <span class="font-bold text-tan-500">{BigInt(count).toLocaleString()}</span> times
                       </div>
                     </div>
-                  );
-                }}
-              </For>
-            </div>
-          </div>
-        </Show>
-
-        <hr class="h-[20vh]" />
-        <div ref={refFormContainer!} class="panel-container flex">
-          <div classList={{ hidden: isGenerating() }} class="panel form flex-shrink-0">
-            <div class="flex items-center justify-between">
-              <h2>GIF/WebP to Blueprint</h2>
-              <div class="handle cursor-pointer" onMouseDown={handleMouseDown}></div>
-              <div
-                class="mb-[10px] w-5 h-5 flex items-center content-center justify-center"
-                classList={{
-                  "panel-inset-orange": showAdvanced(),
-                  "text-black": showAdvanced(),
-                  "panel-inset-light": !showAdvanced(),
-                  "text-white": !showAdvanced(),
-                }}
-                onClick={() => setShowAdvanced((x) => !x)}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke-width="1.5"
-                  stroke="currentColor"
-                  class="size-4"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"
-                  />
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
-                </svg>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmit} id="main" class="panel-inset-light bg-gray-500 p-6 rounded shadow-md w-full min-w-100 max-w-md">
-              <div class="mb-4 flex items-center justify-between">
-                {/* File Input */}
-                <div class="factorio-form-element">
-                  <input
-                    ref={(el) => (formRefs.fileInput = el)}
-                    class="text-white-500 w-full focus:outline-none focus:ring"
-                    type="file"
-                    id="gifInput"
-                    required={formData.mode === "full"}
-                    onChange={(el) => {
-                      const errM = useErrM(el.currentTarget);
-                      setInputFile(el.target.files![0])
-                        .catch((e) => {
-                          errM.report(e.toString());
-                          el.target.value = "";
-                          showToast(e.toString(), { isError: true });
-                        })
-                        .finally(() => errM.test());
-                    }}
-                    accept="image/*,video/*"
-                  />
-                </div>
-              </div>
-              <Show when={currFile()} fallback={<div class="text-gray-300">Please select a file.</div>}>
-                <Show when={animationInfo()} fallback={"Loading..."}>
-                  <AnimationInfoDisplay {...animationInfo()!} file={currFile()} />
-                </Show>
-              </Show>
-
-              {/* Max Size Input */}
-              <div class="mt-5 flex items-center justify-between factorio-form-element" aria-disabled={formData.mode !== "full"}>
-                <label class="text-white-500" for="maxsize">
-                  Max Size
-                  <FactorioTooltip
-                    tooltip="Maximum size of the longest side (length or width) of the output image in tiles. Larger values create higher resolution blueprints but take longer to generate and import, and can negatively impact on game performance."
-                    name="Max Size"
-                    splash="Blueprint size increases x4 for a x2 increase in max size."
-                  />
-                </label>
-
-                <input
-                  ref={(el) => (formRefs.maxsize = el)}
-                  class="bg-gray-100 focus:bg-tan-500 w-24 px-3 py-2 border rounded focus:outline-none focus:ring"
-                  type="number"
-                  id="maxsize"
-                  onInput={(e) => setFormData("maxSize", +e.target.value)}
-                  value={formData.maxSize}
-                  min="2"
-                  max="7680"
-                />
-              </div>
-
-              {(formData.mode === "lamps" || formData.mode === "lampGrid") && (
-                <>
-                  <FormElement key="customHeight" value={FORM_ELEMENTS.customHeight} />
-                  <FormElement key="customWidth" value={FORM_ELEMENTS.customWidth} />
-                </>
-              )}
-
-              <SignalPresetSelect setSignalPreset={setSignalPreset} setSignalPresetRaw={setSignalPresetRaw} showToast={showToast} />
-              <For each={["outputFormat"]}>{(k) => <FormElement key={k} value={FORM_ELEMENTS[k as keyof typeof FORM_ELEMENTS]} />}</For>
-
-              <Show
-                when={isStaticImage()}
-                fallback={<FormElement key="colorFormat" value={FORM_ELEMENTS["colorFormat" as keyof typeof FORM_ELEMENTS]} />}
-              >
-                {(() => {
-                  const target = FORM_ELEMENTS["colorFormat"];
-                  const value = { ...target, options: Object.entries(target.options).filter(([k]) => !k.includes("color")) };
-                  return <FormElement key="colorFormat" value={value} />;
-                })()}
-              </Show>
-
-              <div class="mb-4" />
-
-              {/* Advanced Settings and Submit Buttons */}
-              <div>
-                <div class="flex items-center justify-between">
-                  <button class="button bg-gray-100 px-4" type="button" onClick={() => setShowAdvanced(!showAdvanced())}>
-                    Settings
-                  </button>
-                  <button class="button button-green-right" ref={(el) => (formRefs.submitButton = el)} id="submit" type="submit">
-                    Generate
-                  </button>
-                </div>
-              </div>
-            </form>
-
-            <button
-              class="button w-full hidden"
-              type="button"
-              onClick={async () => {
-                const data = currFile()
-                  ? imageData()
-                    ? new Uint8Array(imageData()!.data.buffer, imageData()!.data.byteOffset, imageData()!.data.byteLength)
-                    : new Uint8Array(await currFile()!.arrayBuffer())
-                  : new Uint8Array();
-                setIsGenerating(true);
-                workerPort.postMessage({ encodeToGif: { imageData: data } });
+                    <div class="font-mono text-white text-sm">{color}</div>
+                    <div class="w-13 shrink-0 text-right font-bold text-tan-500">
+                      {(Number((BigInt(count) * BigInt(10000)) / BigInt(colorCounts()!.totalCount)) / 100).toFixed(2)}%
+                    </div>
+                  </div>
+                );
               }}
-            >
-              Encode to GIF
-            </button>
+            </For>
           </div>
+        </div>
+      </Show>
 
-          <div class="panel w-90 z-10" classList={{ hidden: !showAdvanced() || isGenerating() }}>
-            <div class="flex items-center justify-between">
-              <h3>Advanced Options</h3>
-              <div class="handle cursor-pointer" onMouseDown={handleMouseDown} onMouseUp={handleMouseUp}></div>
+      <FactorioDialog ref={refDialogAdvanced}>
+        <DraggableContainer class="fixed panel-container flex w-90 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pt-2!">
+          <div class="panel form flex-shrink-0">
+            <div class="flex items-center justify-between h-6 mb-4">
+              <div class="text-tan-500 font-semibold text-xl shrink-0">Advanced Options</div>
+              <DraggableContainer.DragHandle class="handle cursor-pointer ml-5 flex-1 min-w-0" />
+              <div class="mr-2" />
               {/* <button class="button button-red icon-button w-8 h-8 self-start" type="button">
-                ↻
-              </button> */}
+                  ↻
+                </button> */}
             </div>
+
             <div class="panel-inset-light px-3 pt-2 py-1 shadow-md w-full max-w-md overflow-y-auto" style={{ "max-height": "50vh" }}>
               <FormElement key="includePowerPoles" value={FORM_ELEMENTS.includePowerPoles} />
 
@@ -976,21 +788,20 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
                   title="The quality level of the power poles."
                   disabled={!formData.includePowerPoles}
                   options={
-                    signalPreset()!.qualities.length
-                      ? [
-                          ["<default>", { name: "(Default)", tooltip: `Alias for "${signalPreset()!.qualities[0]}"` }],
-                          ...signalPreset()!.qualities.map((q) => {
-                            const poleData = signalPreset()!.electric_poles;
-                            const targetName = formData.powerPoleName;
-                            const { supply_area_distance: dist } = (
-                              poleData.find((d) => d.name === targetName) ?? poleData[0]!
-                            ).supply_area_distances.find((v) => v.quality === q)!;
+                    (signalPreset()!.qualities.length && [
+                      ["<default>", { name: "(Default)", tooltip: `Alias for "${signalPreset()!.qualities[0]}"` }],
+                      ...signalPreset()!.qualities.map((q) => {
+                        const poleData = signalPreset()!.electric_poles;
+                        const targetName = formData.powerPoleName;
+                        const { supply_area_distance: dist } = (
+                          poleData.find((d) => d.name === targetName) ?? poleData[0]!
+                        ).supply_area_distances.find((v) => v.quality === q)!;
 
-                            const tooltip = `${dist * 2}x${dist * 2} Supply area`;
-                            return [q, { name: kebabCaseToSentenceCase(q), tooltip }] as const;
-                          }),
-                        ]
-                      : []
+                        const tooltip = `${dist * 2}x${dist * 2} Supply area`;
+                        return [q, { name: kebabCaseToSentenceCase(q), tooltip }] as const;
+                      }),
+                    ]) ||
+                    []
                   }
                   tooltip="The quality level of the power poles."
                   splash={
@@ -1046,103 +857,255 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
               <ResetAllDataButton />
             </div>
           </div>
+        </DraggableContainer>
+      </FactorioDialog>
 
-          {/* Blueprint Status Section */}
-          <div ref={(el) => (formRefs.blueprintStatus = el)} classList={{ hidden: !isGenerating() }} class="panel w-full min-w-[384px] ">
-            <div class="progress-container" ref={(el) => (formRefs.progressContainer = el)} id="progressContainer">
-              <p ref={(el) => (formRefs.progressStatus = el)} id="progressStatus" class="progress-status text-tan-500">
-                Starting...
-              </p>
-              <div class="progress-bar-container">
-                <div class="progress-bar-wrapper">
-                  <div ref={(el) => (formRefs.progressBar = el)} id="progressBar" class="progress-bar"></div>
-                </div>
-              </div>
+      <hr class="h-[20vh]" />
 
-              <div class="my-5" />
-              <button type="button" class="button w-full" onClick={() => setShowPreview((v) => !v)}>
-                Click to {showPreview() ? "hide" : "show"} preview
-              </button>
-            </div>
+      <DraggableContainer class="panel-container fixed flex top-1/2 -translate-y-1/2">
+        <div classList={{ hidden: refDialogAdvanced.isOpen() || isGenerating() }} class="panel form flex-shrink-0">
+          <div class="flex items-center justify-between h-6 mb-4">
+            <div class="text-tan-500 font-semibold text-xl m-0 leading-none h-6">GIF/WebP to blueprint</div>
+            <DraggableContainer.DragHandle class="handle cursor-pointer h-6! w-35!" />
             <div
-              ref={(el) => (formRefs.blueprintResult = el)}
-              id="blueprintResult"
-              class="p-3 mb-3"
-              classList={{ hidden: !isGenerating() }}
+              class="w-6 h-6 flex items-center content-center justify-center"
+              classList={{
+                "panel-inset-orange": refDialogAdvanced.isOpen(),
+                "text-black": refDialogAdvanced.isOpen(),
+                "panel-inset-light": !refDialogAdvanced.isOpen(),
+                "text-white": !refDialogAdvanced.isOpen(),
+              }}
+              onClick={() => refDialogAdvanced.toggle()}
             >
-              <h2>Blueprint Download</h2>
-              <div
-                ref={(el) => (formRefs.responseText = el)}
-                id="responseText"
-                class="panel-inset-light text-gray-100 p-3 border rounded mb-6 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all h-32"
-              ></div>
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"
+                />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+              </svg>
+            </div>
+          </div>
 
+          <form onSubmit={handleSubmit} id="main" class="panel-inset-light p-2 rounded shadow-md w-full min-w-100 max-w-md">
+            <div class="mb-4 flex items-center justify-between w-full">
+              {/* File Input */}
+              <div class="factorio-form-element w-full">
+                <input
+                  ref={(el) => (formRefs.fileInput = el)}
+                  class="hidden"
+                  type="file"
+                  id="gifInput"
+                  required={formData.mode === "full"}
+                  onChange={(el) => {
+                    const errM = useErrM(el.currentTarget);
+                    setInputFile(el.target.files![0])
+                      .catch((e) => {
+                        errM.report(e.toString());
+                        el.target.value = "";
+                        showToast(e.toString(), { isError: true });
+                      })
+                      .finally(() => errM.test());
+                  }}
+                  accept="image/*,video/*"
+                />
+
+                <label
+                  for="gifInput"
+                  class=" inline-flex items-center justify-center button w-full cursor-pointer h-12! px-2"
+                  classList={{
+                    "button-green": !currFile(),
+                  }}
+                >
+                  {currFile() ? "Change File" : "Choose file"}
+
+                  {/* Filename */}
+                  <span class="mr-2" />
+                  <span class="text-black font-medium text-sm truncate mt-0.5 [-webkit-text-stroke:0.1px_currentColor]">
+                    {currFile()?.name ?? "No file selected."}
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <Show when={currFile()} fallback={<div class="text-gray-300">Please select a file.</div>}>
+              <Show when={animationInfo()} fallback={"Loading..."}>
+                <AnimationInfoDisplay {...animationInfo()!} file={currFile()} />
+              </Show>
+            </Show>
+
+            {/* Max Size Input */}
+            <div class="mt-5 flex items-center justify-between factorio-form-element" aria-disabled={formData.mode !== "full"}>
+              <label class="text-white-500" for="maxsize">
+                Max Size
+                <FactorioTooltip
+                  tooltip="Maximum size of the longest side (length or width) of the output image in tiles. Larger values create higher resolution blueprints but take longer to generate and import, and can negatively impact on game performance."
+                  name="Max Size"
+                  splash="Blueprint size increases x4 for a x2 increase in max size."
+                />
+              </label>
+
+              <input
+                ref={(el) => (formRefs.maxsize = el)}
+                class="bg-gray-100 focus:bg-tan-500 w-24 px-3 py-2 border rounded focus:outline-none focus:ring"
+                type="number"
+                id="maxsize"
+                onInput={(e) => setFormData("maxSize", +e.target.value)}
+                value={formData.maxSize}
+                min="2"
+                max="7680"
+              />
+            </div>
+
+            <Show when={formData.mode === "lamps" || formData.mode === "lampGrid"}>
+              <FormElement key="customHeight" value={FORM_ELEMENTS.customHeight} />
+              <FormElement key="customWidth" value={FORM_ELEMENTS.customWidth} />
+            </Show>
+
+            <SignalPresetSelect setSignalPreset={setSignalPreset} setSignalPresetRaw={setSignalPresetRaw} showToast={showToast} />
+            <For each={["outputFormat"]}>{(k) => <FormElement key={k} value={FORM_ELEMENTS[k as keyof typeof FORM_ELEMENTS]} />}</For>
+
+            <Show when={isStaticImage()} fallback={<FormElement key="colorFormat" value={FORM_ELEMENTS["colorFormat"]} />}>
+              {(() => {
+                const target = FORM_ELEMENTS["colorFormat"];
+                const value = { ...target, options: Object.entries(target.options).filter(([k]) => !k.includes("color")) };
+                return <FormElement key="colorFormat" value={value} />;
+              })()}
+            </Show>
+
+            <div class="mb-4" />
+
+            {/* Advanced Settings and Submit Buttons */}
+            <div>
               <div class="flex items-center justify-between">
-                <button onClick={() => setIsGenerating(false)} id="backButton" class="button">
-                  Back
+                <button class="button bg-gray-100 px-4" type="button" onClick={() => refDialogAdvanced.toggle()}>
+                  Settings
                 </button>
               </div>
-              <div class="mt-6 text-center text-white-500">
-                <p>
-                  Liking Anitorio? Consider{" "}
-                  <a
-                    href="https://www.buymeacoffee.com/colinchilds"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="text-bright-green-500 hover:text-tan-500"
-                  >
-                    supporting the original creator
-                  </a>
-                  !
-                </p>
+            </div>
+
+            <hr class="mb-4" />
+
+            <button
+              class="button button-green w-full h-12!"
+              ref={(el) => (formRefs.submitButton = el)}
+              id="submit"
+              title={currFile() ? "Start blueprint generation" : "Please select a file first."}
+              type="submit"
+              classList={{ disabled: !currFile() }}
+            >
+              Generate
+            </button>
+          </form>
+
+          <button
+            class="button w-full hidden"
+            type="button"
+            onClick={async () => {
+              const data = currFile()
+                ? imageData()
+                  ? new Uint8Array(imageData()!.data.buffer, imageData()!.data.byteOffset, imageData()!.data.byteLength)
+                  : new Uint8Array(await currFile()!.arrayBuffer())
+                : new Uint8Array();
+
+              setIsGenerating(true);
+              workerPort.postMessage({ encodeToGif: { imageData: data } });
+            }}
+          >
+            Encode to GIF
+          </button>
+        </div>
+
+        {/* Blueprint Status Section */}
+        <div ref={(el) => (formRefs.blueprintStatus = el)} classList={{ hidden: !isGenerating() }} class="panel w-full min-w-[384px] ">
+          <div class="progress-container" ref={(el) => (formRefs.progressContainer = el)} id="progressContainer">
+            <p ref={(el) => (formRefs.progressStatus = el)} id="progressStatus" class="progress-status text-tan-500">
+              Starting...
+            </p>
+            <div class="progress-bar-container">
+              <div class="progress-bar-wrapper">
+                <div ref={(el) => (formRefs.progressBar = el)} id="progressBar" class="progress-bar"></div>
               </div>
+            </div>
+
+            <div class="my-5" />
+            <button type="button" class="button w-full" onClick={() => setShowPreview((v) => !v)}>
+              Click to {showPreview() ? "hide" : "show"} preview
+            </button>
+          </div>
+          <div ref={(el) => (formRefs.blueprintResult = el)} id="blueprintResult" class="p-3 mb-3" classList={{ hidden: !isGenerating() }}>
+            <h2>Blueprint Download</h2>
+            <div
+              ref={(el) => (formRefs.responseText = el)}
+              id="responseText"
+              class="panel-inset-light text-gray-100 p-3 border rounded mb-6 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all h-32"
+            ></div>
+
+            <div class="flex items-center justify-between">
+              <button onClick={() => setIsGenerating(false)} id="backButton" class="button">
+                Back
+              </button>
+            </div>
+            <div class="mt-6 text-center text-white-500">
+              <p>
+                Liking Anitorio? Consider{" "}
+                <a
+                  href="https://www.buymeacoffee.com/colinchilds"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-bright-green-500 hover:text-tan-500"
+                >
+                  supporting the original creator
+                </a>
+                !
+              </p>
             </div>
           </div>
         </div>
+      </DraggableContainer>
+      <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300">
+        <a href="https://github.com/crkit-chan/anitorio" class="pr-8" target="_blank" rel="noopener noreferrer">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 30 30"
+            width="1em"
+            height="1em"
+            fill="currentColor"
+            class="inline-block align-middle mr-1.5"
+          >
+            <path d="M15 3C8.373 3 3 8.373 3 15c0 5.623 3.872 10.328 9.092 11.63a1.8 1.8 0 0 1-.092-.583v-2.051h-1.508c-.821 0-1.551-.353-1.905-1.009-.393-.729-.461-1.844-1.435-2.526-.289-.227-.069-.486.264-.451.615.174 1.125.596 1.605 1.222.478.627.703.769 1.596.769.433 0 1.081-.025 1.691-.121.328-.833.895-1.6 1.588-1.962-3.996-.411-5.903-2.399-5.903-5.098 0-1.162.495-2.286 1.336-3.233-.276-.94-.623-2.857.106-3.587 1.798 0 2.885 1.166 3.146 1.481A9 9 0 0 1 15.495 9c1.036 0 2.024.174 2.922.483C18.675 9.17 19.763 8 21.565 8c.732.731.381 2.656.102 3.594.836.945 1.328 2.066 1.328 3.226 0 2.697-1.904 4.684-5.894 5.097C18.199 20.49 19 22.1 19 23.313v2.734c0 .104-.023.179-.035.268C23.641 24.676 27 20.236 27 15c0-6.627-5.373-12-12-12"></path>
+          </svg>
+          <span class="align-middle">Contribute or report an issue</span>
+        </a>
+        <a href="https://www.buymeacoffee.com/colinchilds" target="_blank" rel="noopener noreferrer">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 24 24"
+            width="1em"
+            height="1em"
+            fill="currentColor"
+            class="inline-block align-middle mr-1.5"
+          >
+            <path d="M23.881 8.948c-.773-4.085-4.859-4.593-4.859-4.593H.723c-.604 0-.679.798-.679.798s-.082 7.324-.022 11.822c.164 2.424 2.586 2.672 2.586 2.672s8.267-.023 11.966-.049c2.438-.426 2.683-2.566 2.658-3.734 4.352.24 7.422-2.831 6.649-6.916m-11.062 3.511c-1.246 1.453-4.011 3.976-4.011 3.976s-.121.119-.31.023c-.076-.057-.108-.09-.108-.09-.443-.441-3.368-3.049-4.034-3.954-.709-.965-1.041-2.7-.091-3.71.951-1.01 3.005-1.086 4.363.407 0 0 1.565-1.782 3.468-.963s1.832 3.011.723 4.311m6.173.478c-.928.116-1.682.028-1.682.028V7.284h1.77s1.971.551 1.971 2.638c0 1.913-.985 2.667-2.059 3.015"></path>
+          </svg>
+          <span class="align-middle">Support</span>
+        </a>
 
-        <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300">
-          <a href="https://github.com/crkit-chan/anitorio" class="pr-8" target="_blank" rel="noopener noreferrer">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 30 30"
-              width="1em"
-              height="1em"
-              fill="currentColor"
-              class="inline-block align-middle mr-1.5"
-            >
-              <path d="M15 3C8.373 3 3 8.373 3 15c0 5.623 3.872 10.328 9.092 11.63a1.8 1.8 0 0 1-.092-.583v-2.051h-1.508c-.821 0-1.551-.353-1.905-1.009-.393-.729-.461-1.844-1.435-2.526-.289-.227-.069-.486.264-.451.615.174 1.125.596 1.605 1.222.478.627.703.769 1.596.769.433 0 1.081-.025 1.691-.121.328-.833.895-1.6 1.588-1.962-3.996-.411-5.903-2.399-5.903-5.098 0-1.162.495-2.286 1.336-3.233-.276-.94-.623-2.857.106-3.587 1.798 0 2.885 1.166 3.146 1.481A9 9 0 0 1 15.495 9c1.036 0 2.024.174 2.922.483C18.675 9.17 19.763 8 21.565 8c.732.731.381 2.656.102 3.594.836.945 1.328 2.066 1.328 3.226 0 2.697-1.904 4.684-5.894 5.097C18.199 20.49 19 22.1 19 23.313v2.734c0 .104-.023.179-.035.268C23.641 24.676 27 20.236 27 15c0-6.627-5.373-12-12-12"></path>
-            </svg>
-            <span class="align-middle">Contribute or report an issue</span>
-          </a>
-          <a href="https://www.buymeacoffee.com/colinchilds" target="_blank" rel="noopener noreferrer">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              width="1em"
-              height="1em"
-              fill="currentColor"
-              class="inline-block align-middle mr-1.5"
-            >
-              <path d="M23.881 8.948c-.773-4.085-4.859-4.593-4.859-4.593H.723c-.604 0-.679.798-.679.798s-.082 7.324-.022 11.822c.164 2.424 2.586 2.672 2.586 2.672s8.267-.023 11.966-.049c2.438-.426 2.683-2.566 2.658-3.734 4.352.24 7.422-2.831 6.649-6.916m-11.062 3.511c-1.246 1.453-4.011 3.976-4.011 3.976s-.121.119-.31.023c-.076-.057-.108-.09-.108-.09-.443-.441-3.368-3.049-4.034-3.954-.709-.965-1.041-2.7-.091-3.71.951-1.01 3.005-1.086 4.363.407 0 0 1.565-1.782 3.468-.963s1.832 3.011.723 4.311m6.173.478c-.928.116-1.682.028-1.682.028V7.284h1.77s1.971.551 1.971 2.638c0 1.913-.985 2.667-2.059 3.015"></path>
-            </svg>
-            <span class="align-middle">Support</span>
-          </a>
-
-          <div class="fixed bottom-0 left-0 text-tan-500 m-1 text-xs opacity-20">
-            <Show when={__BUILD_INFO__.commit} fallback="Local build">
-              Build {__BUILD_INFO__.commit.slice(0, 7)}
+        <div class="fixed bottom-0 left-0 text-tan-500 m-1 text-xs opacity-20">
+          <Show when={__BUILD_INFO__.commit} fallback="Local build">
+            Build {__BUILD_INFO__.commit.slice(0, 7)}
+          </Show>
+        </div>
+        <Show when={wasmMemoryUsage()} keyed>
+          <div class="z-50000 fixed bottom-0 right-0 text-tan-500 m-1 text-xs opacity-40">
+            <Show when={wasmMemoryUsage().bytes}>
+              WASM memory: Reserved: {formatFileSize(wasmMemoryUsage().bytes)}
+              <Show when={wasmMemoryUsage().commited}> | Used: {formatFileSize(wasmMemoryUsage().commited)}</Show>
             </Show>
           </div>
-          <Show when={wasmMemoryUsage()} keyed>
-            <div class="z-50000 fixed bottom-0 right-0 text-tan-500 m-1 text-xs opacity-40">
-              <Show when={wasmMemoryUsage().bytes}>
-                WASM memory: Reserved: {formatFileSize(wasmMemoryUsage().bytes)}
-                <Show when={wasmMemoryUsage().commited}> | Used: {formatFileSize(wasmMemoryUsage().commited)}</Show>
-              </Show>
-            </div>
-          </Show>
-        </footer>
-      </div>
-    </>
-  );
+        </Show>
+      </footer>
+    </div>,
+  ];
 }

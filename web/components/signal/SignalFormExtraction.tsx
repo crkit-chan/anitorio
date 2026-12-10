@@ -28,7 +28,7 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
   const [formData, setFormData] = createStore({ ...DEFAULT_FORM_DATA });
   const [codeCommand] = createResource(() => fetch(`${BASE_URL}assets/data/generate-signals.lua`).then((v) => v.text()));
 
-  let refs = {
+  const refs = {
     dialog: null! as HTMLDialogElement,
 
     dataInput: nullify<HTMLTextAreaElement>(),
@@ -221,8 +221,8 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
                       props.showToast("JSON did not match expected format", { isError: true });
                     }
                   } catch (e) {
-                    errM.report("Invalid JSON");
-                    props.showToast("Invalid JSON", { isError: true });
+                    errM.report(`Invalid JSON: ${e}`);
+                    props.showToast(`Invalid JSON: ${e}`, { isError: true });
                   }
 
                   if (!errM.test()) return;
@@ -280,7 +280,9 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
                         errM.report(`Name is too long (${value.length} characters, max ${MAX_LENGTH}).`);
                       }
 
-                      errM.test() && setFormData("name", e.currentTarget.value);
+                      if (errM.test()) {
+                        setFormData("name", e.currentTarget.value);
+                      }
                     }}
                   />
                 </div>

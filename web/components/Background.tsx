@@ -69,7 +69,8 @@ export default function Background(props: BackgroundProps) {
       }
       function onError() {
         cleanup();
-        reject(new Error("Video failed to load"));
+
+        reject(new Error(`Video failed to load: ${source}\n` + `MediaError: ${video.error?.message}\n` + `Code: ${video.error?.code}`));
       }
 
       video.addEventListener("loadeddata", onLoaded, { once: true });
@@ -218,8 +219,10 @@ export default function Background(props: BackgroundProps) {
         class="absolute top-0 left-0 w-full h-full object-cover transition-opacity duration-1000 ease-in-out opacity-0 z-0"
         classList={{ "opacity-100": activeSlot() === 0 && !imageVisible() }}
         muted
+        inert
         loop
         playsinline
+        aria-label="Background video 1"
         preload="none"
       />
 
@@ -228,14 +231,16 @@ export default function Background(props: BackgroundProps) {
         class="absolute top-0 left-0 w-full h-full object-cover transition-opacity duration-1000 ease-in-out opacity-0 z-0"
         classList={{ "opacity-100": activeSlot() === 1 && !imageVisible() }}
         muted
+        inert
         loop
         playsinline
+        aria-label="Background video 2"
         preload="none"
       />
 
       <img
         src={imageURL()}
-        alt=""
+        alt="Image Preview"
         onLoad={() => imageURL() && setImageVisible(true)}
         class="absolute top-0 left-0 w-full h-full object-contain transition-opacity duration-1000 ease-in-out opacity-0 z-10"
         classList={{ "opacity-30": imageVisible() }}

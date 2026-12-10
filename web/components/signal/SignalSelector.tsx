@@ -1,23 +1,23 @@
+import type { SignalID } from "@/../pkg/anitorio_wasm";
 import FactorioSelect from "@/components/FactorioSelect";
 import FactorioTooltip from "@/components/FactorioTooltip";
 import { SignalData } from "@/data";
 import { useErrM } from "@/utils";
 import { createEffect, createSignal } from "solid-js";
-import { TimingSignal } from "./SignalSelectors";
 
 export interface SignalSelectorProps {
   allowedTypeMap: Map<string, string[]>;
-  onChange(v: TimingSignal): void;
-  otherValues: TimingSignal[];
+  onChange(v: SignalID): void;
+  otherValues: SignalID[];
   signalData: SignalData;
-  value: TimingSignal;
+  value: SignalID;
 }
 export function SignalSelector(props: SignalSelectorProps) {
   const [currValue, setCurrValue] = createSignal(props.value);
 
   createEffect(() => props.onChange(currValue()));
 
-  function hasSignal(signal: TimingSignal) {
+  function hasSignal(signal: SignalID) {
     const { type, name, quality } = signal;
     return props.otherValues.find((v) => v.type === type && v.name === name && v.quality === quality);
   }
@@ -51,7 +51,7 @@ export function SignalSelector(props: SignalSelectorProps) {
             if (!props.allowedTypeMap.has(type)) {
               errM.report(
                 `Signal type "${type}" not found.\n\nAvailable types: ` +
-                  [...new Set(props.allowedTypeMap.keys().map((t) => `"${t}"`))].join(", "),
+                  [...new Set([...props.allowedTypeMap.keys()].map((t) => `"${t}"`))].join(", "),
               );
             } else if (!props.allowedTypeMap.get(type)!.includes(name)) {
               errM.report(`Signal "${type}.${name}" does not exist.`);
@@ -70,13 +70,7 @@ export function SignalSelector(props: SignalSelectorProps) {
         key="quality"
         name="Quality"
         onChange={(quality) => setCurrValue((prev) => ({ ...prev, quality }))}
-        options={props.signalData.qualities.map((v) => [
-          v,
-          {
-            name: v,
-            tooltip: `Maps to the internal quality "${v}".`,
-          },
-        ])}
+        options={props.signalData.qualities.map((v) => [v, { name: v, tooltip: `Maps to the internal quality "${v}".` }])}
       />
     </div>
   );

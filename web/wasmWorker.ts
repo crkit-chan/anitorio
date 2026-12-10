@@ -1,12 +1,10 @@
 import type { BlueprintArgs, InitOutput } from "@/../pkg/anitorio_wasm";
-import { WASM_BUILD_ARGS } from "@/../pkg/build-info";
 import { BASE_URL, nullify } from "@/utils";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
-
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
+
 let wasm: InitOutput | null = null;
-let WasmTracingAllocator: (typeof import("@/wasm-tracing-allocator/hooks"))["WasmTracingAllocator"] | null = null;
 
 let appPort: MessagePort;
 let videoPort: MessagePort;
@@ -43,77 +41,17 @@ async function main() {
 
   wasmReadyPromises.init = (async () => {
     if (wasm) return;
-    if (WASM_BUILD_ARGS.includes("--profiling")) {
-      ({ WasmTracingAllocator } = await import("@/wasm-tracing-allocator/hooks"));
-
-      if (false) {
-        const u = new URL(import.meta.url);
-        const BASE_PATH = [u.origin, u.pathname.split("/").filter((v) => !!v)[0], "pkg"].join("/");
-
-        function cleanWasmStack(stack?: string): string {
-          if (!stack) return "";
-          return (
-            stack
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean)
-              // Remove generated runtime frames
-              .filter((line) => !/wasm_bindgen|js_sys::futures|externref shim/.test(line))
-              // Remove WASM module paths and function indexes
-              .map((line) => line.replace(/^.*?\.wasm\./, "").replace(/@.*$/, ""))
-              // Remove Rust crate disambiguator hashes
-              .map((line) => line.replace(/\[[0-9a-f]{16}\]/g, ""))
-              .filter((line) => !/wasm_tracing_allocator::hooks::on_(?:alloc|dealloc|realloc)/.test(line))
-              .filter((line) => !/<js_sys::futures::queue::QueueState>::run_all/.test(line))
-              .filter((line) => !/<js_sys::futures::queue::Queue>::new()/.test(line))
-              .join("\n")
-              .replaceAll("::{closure#0}", "()")
-          );
-        }
-
-        WasmTracingAllocator?.addListener("alloc", ({ size, getStack }) => {
-          // if (size > 100000) {
-          //   const stack = getStack()
-          //     ?.replaceAll(BASE_PATH, "")
-          //     .split("\n")
-          //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
-          //     .join("\n");
-          //   console.log(formatFileSize(+size), cleanWasmStack(stack));
-          // }
-          const wasmMemoryUsage = {
-            bytes: wasm?.memory.buffer.byteLength ?? 0,
-            commited: WasmTracingAllocator?.getTotalAllocated(),
-          };
-          appPort.postMessage({ wasmMemoryUsage });
-        });
-        WasmTracingAllocator?.addListener("dealloc", ({ size, getStack }) => {
-          // if (size > 100000) {
-          //   const stack = getStack()
-          //     ?.replaceAll(BASE_PATH, "")
-          //     .split("\n")
-          //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
-          //     .join("\n");
-          //   console.log(formatFileSize(-size), cleanWasmStack(stack));
-          // }
-          const wasmMemoryUsage = {
-            bytes: wasm?.memory.buffer.byteLength ?? 0,
-            commited: WasmTracingAllocator?.getTotalAllocated(),
-          };
-          appPort.postMessage({ wasmMemoryUsage });
-        });
-      }
-    }
 
     setInterval(() => {
       const bytes = wasm?.memory.buffer.byteLength ?? 0;
-      const wasmMemoryUsage = { bytes, commited: WasmTracingAllocator?.getTotalAllocated() };
-      if (!WasmTracingAllocator && bytes === prevMemoryUsage) return;
+      const wasmMemoryUsage = { bytes };
 
       prevMemoryUsage = bytes;
       appPort.postMessage({ wasmMemoryUsage });
     }, 50);
 
-    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@/../pkg/anitorio_wasm.js");
+    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@/../pkg/anitorio_wasm");
+
     wasm = await init();
 
     prepare_wasm();
@@ -129,20 +67,9 @@ async function main() {
       const data = await fetch(`${BASE_URL}assets/data/combinator-positions.json`).then((v) => v.arrayBuffer());
       set_comb_pos_data(new Uint8Array(data));
     })();
-  })();
 
-  function logWasmAllocationInfo() {
-    WasmTracingAllocator?.dumpLiveAllocations({
-      keyLabel: "Allocation function",
-      valueLabel: "Memory (MiB)",
-      // getKey(allocation: { stack: string }) {
-      //   const frame = allocation.stack.split("\n").find((line) => line.includes("anitorio_wasm.wasm."));
-      //   const first = frame?.split("@")[0];
-      //   return first?.replace("anitorio_wasm.wasm.", "").replace(/\[[a-f0-9]{16}\]/g, "") ?? "Unknown";
-      // },
-      getValue: (allocation: { size: number }) => allocation.size / 1024 / 1024,
-    });
-  }
+    appPort.postMessage("worker-init");
+  })();
 
   // For preview of the rendered GIF
   let writerReadyResolve: (() => void) | null = null;
