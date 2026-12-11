@@ -1,7 +1,8 @@
-import FactorioTooltip from "@/components/FactorioTooltip";
-import { FormElementValue } from "@/types";
-import { maybeToEntries } from "@/utils";
-import { createEffect, createSignal, For, JSX, Show } from "solid-js";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
+import type { FormElementValue } from "@/types.ts";
+import { maybeToEntries, toAria } from "@/utils.ts";
+import type { JSX } from "@solidjs/web/jsx-runtime";
+import { createEffect, createMemo, createSignal, For, Loading, Show } from "solid-js";
 
 export type SelectOption = { name: string; disabled?: boolean; tooltip?: string };
 export interface FactorioSelectProps extends Omit<JSX.SelectHTMLAttributes<HTMLSelectElement>, "onChange"> {
@@ -16,14 +17,12 @@ export interface FactorioSelectProps extends Omit<JSX.SelectHTMLAttributes<HTMLS
   splash?: string;
 }
 export default function FactorioSelect(props: FactorioSelectProps) {
-  let selectProps: JSX.SelectHTMLAttributes<HTMLSelectElement>;
   let select!: HTMLSelectElement;
 
-  {
-    const { formArgs, key, name, disabled, onChange, options, tooltip, splash, ref, ..._selectProps } = props;
-    selectProps = _selectProps;
-  }
-
+  const selectProps = createMemo(() => {
+    const { formArgs, key, name, disabled, onChange, options, tooltip, splash, ref, ...rest } = props;
+    return rest;
+  });
   const currValue = () => (props.customTitle ? null : props.initialValue);
   const [selectTitle, setSelectTitle] = createSignal<string>();
 
@@ -35,34 +34,37 @@ export default function FactorioSelect(props: FactorioSelectProps) {
     }
   }
 
-  createEffect(() => {
-    const value = currValue();
-    const option = maybeToEntries(props.options).find(([k]) => k === value);
-    if (!option) return;
+  createEffect(
+    () => ({ currValue: currValue(), options: props.options, tooltip: props.tooltip }),
+    ({ currValue, options, tooltip }) => {
+      const option = maybeToEntries(options).find(([k]) => k === currValue);
+      if (!option) return;
 
-    const [, info] = option;
+      const [, info] = option;
 
-    if (typeof info === "string") {
-      setSelectTitle(props.tooltip);
-    } else {
-      setSelectTitle(`${props.tooltip}\n\n${info.name}: ${info.tooltip}`);
-    }
-  });
+      if (typeof info === "string") {
+        setSelectTitle(tooltip);
+      } else {
+        setSelectTitle(`${tooltip}\n\n${info.name}: ${info.tooltip}`);
+      }
+    },
+  );
 
-  createEffect(() => {
-    if (props.customTitle) {
-      select.value = ""; // Set to placeholder so it can be used as a context menu
-    }
-  });
+  createEffect(
+    () => props.customTitle,
+    (title) => {
+      title && (select.value = ""); // Set to placeholder so it can be used as a context menu
+    },
+  );
 
   return (
     <div
-      class={"flex items-center justify-between factorio-form-element factorio-select-container " + (props.customTitle ? "" : "mt-1 mb-1")}
-      aria-disabled={props.formArgs?.disabled || props.disabled}
+      class={["flex items-center justify-between factorio-form-element factorio-select-container", { "mt-1 mb-1": !props.customTitle }]}
+      aria-disabled={toAria(props.formArgs?.disabled || props.disabled)}
     >
       <Show when={props.name && !props.customTitle}>
         <label class="block text-white-500" for={props.key}>
-          <span classList={{ "opacity-50": props.disabled }}>{props.name}</span>
+          <span class={{ "opacity-50": !!props.disabled }}>{props.name}</span>
           <FactorioTooltip name={props.name!} tooltip={props.tooltip} splash={props.splash} options={maybeToEntries(props.options)} />
         </label>
       </Show>
@@ -75,7 +77,7 @@ export default function FactorioSelect(props: FactorioSelectProps) {
         </label>
 
         <select
-          {...selectProps}
+          {...selectProps()}
           ref={select}
           id={props.key}
           name={props.key}
@@ -84,10 +86,12 @@ export default function FactorioSelect(props: FactorioSelectProps) {
           aria-label="More options"
           class={props.customTitle ? "no-icon absolute inset-0 h-8 w-8 p-0 m-0 cursor-pointer opacity-50" : undefined}
         >
-          <Show when={props.customTitle}>
-            {/* In context menu mode, we use an empty option as utility to reset the value */}
-            <option value="" disabled hidden />
-          </Show>
+          <Loading>
+            <Show when={props.customTitle}>
+              {/* In context menu mode, we use an empty option as utility to reset the value */}
+              <option value="" disabled hidden />
+            </Show>
+          </Loading>
 
           <For each={maybeToEntries(props.options)}>
             {([k, v]) => (

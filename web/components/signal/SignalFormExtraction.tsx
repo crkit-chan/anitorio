@@ -1,20 +1,24 @@
-import CopyButton from "@/components/CopyButton";
-import EventListener from "@/components/EventListener";
-import { FactorioToastsApi } from "@/components/FactorioToasts";
-import FactorioTooltip from "@/components/FactorioTooltip";
-import KeyboardListener from "@/components/KeyboardListener";
-import { SignalData, SignalPreset, validateSignalData } from "@/data";
-import { formatJson } from "@/jsonUtil";
-import { BASE_URL, nullify, useErrM } from "@/utils";
-import { createResource, createSignal, Match, onMount, Show, Suspense, Switch } from "solid-js";
-import { createStore } from "solid-js/store";
+import CopyButton from "@/components/CopyButton.tsx";
+import EventListener from "@/components/EventListener.tsx";
+import { FactorioToastsApi } from "@/components/FactorioToasts.tsx";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
+import KeyboardListener from "@/components/KeyboardListener.tsx";
+import { SignalData, SignalPreset, validateSignalData } from "@/data.ts";
+import { formatJson } from "@/jsonUtil.ts";
+import { BASE_URL, createValue, nullify, onRefSettled, useErrM } from "@/utils.ts";
+import { createMemo, createStore, Loading, Match, Show, Switch, type Ref } from "solid-js";
+
+const codeCommandPromise = fetch(`${BASE_URL}assets/data/generate-signals.lua`).then((response) => {
+  if (!response.ok) throw new Error(`Failed to load script: ${response.status}`);
+  return response.text();
+});
 
 export interface SignalFormExtractionApi {
   show(preset?: SignalPreset, args?: { kind: "edit" | "copy"; name?: string }): void;
   hide(): void;
 }
 export interface SignalFormExtractionProps {
-  ref(api: SignalFormExtractionApi): void;
+  ref: Ref<SignalFormExtractionApi>;
   onSubmit(key: string, v: SignalPreset): void;
   showToast: FactorioToastsApi["showToast"];
   signalPresetKeys: string[];
@@ -22,11 +26,12 @@ export interface SignalFormExtractionProps {
 export default function SignalFormExtraction(props: SignalFormExtractionProps) {
   const DEFAULT_FORM_DATA = { name: "", description: "" };
 
-  const [currText, setCurrText] = createSignal(""); // Current data we're editing
-  const [currData, setCurrData] = createSignal<SignalData | null>(null); // Current data we're editing
-  const [status, setStatus] = createSignal<("copyCommand" | "copyData" | "pasteSignals" | "metadata") | null>(null);
   const [formData, setFormData] = createStore({ ...DEFAULT_FORM_DATA });
-  const [codeCommand] = createResource(() => fetch(`${BASE_URL}assets/data/generate-signals.lua`).then((v) => v.text()));
+
+  const codeCommand = createMemo(() => codeCommandPromise);
+  const currText = createValue(""); // Current data we're editing
+  const currData = createValue<SignalData | null>(null); // Current data we're editing
+  const status = createValue<"copyCommand" | "copyData" | "pasteSignals" | "metadata" | null>(null);
 
   const refs = {
     dialog: null! as HTMLDialogElement,
@@ -37,36 +42,35 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
   };
 
   const show: SignalFormExtractionApi["show"] = (preset, { kind, name } = { kind: "edit" }) => {
-    setFormData({ ...DEFAULT_FORM_DATA }); // clear previous data
+    setFormData(() => ({ ...DEFAULT_FORM_DATA })); // clear previous data
 
     if (preset) {
-      setCurrData(preset);
-      setCurrText(formatJson(JSON.stringify(preset)));
-      setFormData("name", name!);
-      setFormData("description", preset.description);
+      currData.set(preset);
+      currText.set(formatJson(JSON.stringify(preset)));
+      setFormData((s) => Object.assign(s, { name, description: preset.description }));
 
       if (kind === "edit") {
-        setStatus("pasteSignals");
+        status.set("pasteSignals");
       } else if (kind === "copy") {
-        setStatus("copyData");
+        status.set("copyData");
       } else {
         throw new Error(`Invalid kind "${kind}"`);
       }
     } else {
-      setCurrData(null);
-      setCurrText("");
-      setStatus("copyCommand"); // extract from scratch
+      currData.set(null);
+      currText.set("");
+      status.set("copyCommand"); // extract from scratch
     }
 
     refs.dialog.showModal();
   };
   const hide: SignalFormExtractionApi["hide"] = () => {
     // Note: we reset the state on show() instead of hide()
-    setStatus(null);
+    status.set(null);
     refs.dialog.close();
   };
 
-  props.ref?.({ show, hide });
+  (props.ref as Function)?.({ show, hide });
 
   return (
     <dialog ref={refs.dialog}>
@@ -80,12 +84,12 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
               method="dialog"
               onSubmit={(e) => {
                 e.preventDefault();
-                setStatus(null);
+                status.set(null);
                 hide();
               }}
             >
               <EventListener event="copy" handler={() => props.showToast("Copied to clipboard!")} />
-              <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => setStatus(null)} />
+              <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => status.set(null)} />
               <div class="font-semibold mb-5 text-tan-500 text-xl">Signal Preset JSON Data for "{formData.name}"</div>
               <div class="text-white-500">
                 <div>This is the raw JSON data for the currently selected preset "{formData.name}".</div>
@@ -125,7 +129,7 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
 
               <div class="my-5" />
 
-              <textarea class="w-full h-full" ref={(e) => onMount(() => (e.focus(), e.select()))} readonly value={currText()} />
+              <textarea class="w-full h-full" ref={onRefSettled((e) => (e().focus(), e().select()))} readonly value={currText()} />
 
               <div class="my-10" />
               <div class="flex justify-between w-full">
@@ -140,9 +144,9 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
             </form>
           </Match>
           <Match when={status() === "copyCommand"}>
-            <form class="panel flex flex-col min-h-md h-[75vh] w-[50vw]" method="dialog" onSubmit={() => setStatus("pasteSignals")}>
+            <form class="panel flex flex-col min-h-md h-[75vh] w-[50vw]" method="dialog" onSubmit={() => status.set("pasteSignals")}>
               <EventListener event="copy" handler={() => props.showToast("Copied to clipboard!")} />
-              <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => setStatus("pasteSignals")} />
+              <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => status.set("pasteSignals")} />
               <div class="font-semibold mb-5 text-tan-500 text-xl">Create Signal Preset</div>
               <div class="text-white-500">
                 <div>
@@ -164,14 +168,14 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
               </div>
               <div class="my-5" />
 
-              <Suspense fallback="Loading script...">
+              <Loading fallback="Loading script...">
                 <textarea
                   class="w-full h-full"
-                  ref={(e) => onMount(() => (e.focus(), e.select()))}
+                  ref={onRefSettled((e) => (e().focus(), e().select()))}
                   readonly
                   value={`/c ${codeCommand()}`}
                 />
-              </Suspense>
+              </Loading>
 
               <div class="my-10" />
               <div class="flex justify-between w-full">
@@ -191,7 +195,7 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
               onSubmit={() => {
                 const { signals, qualities } = currData()!;
                 props.showToast(`Successfully imported ${signals.length} signals and ${qualities.length} qualities!`);
-                setStatus("metadata");
+                status.set("metadata");
               }}
             >
               <div class="font-semibold mb-5 text-tan-500 text-xl">Signal and Quality Extraction: Paste Signals</div>
@@ -204,22 +208,19 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
                 class="w-full h-full"
                 required
                 value={currText()}
-                onChange={(evt) => {
+                onChange={async (evt) => {
                   evt.preventDefault();
 
-                  setCurrText(evt.currentTarget.value);
+                  currText.set(evt.currentTarget.value);
 
                   const errM = useErrM(evt.currentTarget);
                   let parsed = null;
 
                   try {
                     parsed = JSON.parse(evt.currentTarget.value);
-                    if (validateSignalData(parsed)) {
-                      setCurrData(parsed);
-                    } else {
-                      errM.report("JSON did not match expected format");
-                      props.showToast("JSON did not match expected format", { isError: true });
-                    }
+
+                    await validateSignalData(parsed);
+                    currData.set(parsed);
                   } catch (e) {
                     errM.report(`Invalid JSON: ${e}`);
                     props.showToast(`Invalid JSON: ${e}`, { isError: true });
@@ -227,12 +228,12 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
 
                   if (!errM.test()) return;
 
-                  setFormData("description", parsed.description);
+                  setFormData((s) => Object.assign(s, { description: parsed.description }));
                 }}
               />
               <div class="my-10" />
               <div class="flex justify-between w-full">
-                <button class="button bg-gray-100 px-4" type="button" onClick={() => setStatus("copyCommand")}>
+                <button class="button bg-gray-100 px-4" type="button" onClick={() => status.set("copyCommand")}>
                   Back
                 </button>
                 <div />
@@ -281,7 +282,7 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
                       }
 
                       if (errM.test()) {
-                        setFormData("name", e.currentTarget.value);
+                        setFormData((s) => Object.assign(s, { name: e.currentTarget.value }));
                       }
                     }}
                   />
@@ -298,14 +299,14 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
                     id="presetDescription"
                     name="presetDescription"
                     value={formData.description}
-                    onChange={(e) => setFormData("description", e.currentTarget.value)}
+                    onChange={(e) => setFormData((s) => Object.assign(s, { description: e.currentTarget.value }))}
                   />
                 </div>
               </div>
               <div class="h-full" />
               <div class="my-10" />
               <div class="flex justify-between w-full">
-                <button class="button bg-gray-100 px-4" type="button" onClick={() => setStatus("pasteSignals")}>
+                <button class="button bg-gray-100 px-4" type="button" onClick={() => status.set("pasteSignals")}>
                   Back
                 </button>
                 <div />

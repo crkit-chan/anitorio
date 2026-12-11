@@ -1,6 +1,6 @@
-import infoIcon from "@/assets/img/info.png";
-import { SelectOption } from "@/components/FactorioSelect";
-import { For, JSX, Show } from "solid-js";
+import { SelectOption } from "@/components/FactorioSelect.tsx";
+import type { JSX } from "@solidjs/web/jsx-runtime";
+import { createMemo, For, Loading, Show } from "solid-js";
 
 export interface FactorioTooltipProps {
   name: string;
@@ -9,39 +9,45 @@ export interface FactorioTooltipProps {
   splash?: JSX.Element;
 }
 export default function FactorioTooltip(props: FactorioTooltipProps) {
+  const infoIcon = createMemo(() => import("@/assets/img/info.png").then((m) => m.default));
+
   return (
     <>
-      <img
-        role="note"
-        src={infoIcon}
-        class="inline-block ml-1 mb-0.5 w-4 h-4 tooltip-trigger"
-        alt="Info"
-        onMouseMove={(e) => {
-          const trigger = e.currentTarget;
-          const tooltip = trigger.nextElementSibling! as HTMLElement;
-          const rect = trigger.getBoundingClientRect();
+      <Loading>
+        <Show when={infoIcon()}>
+          <img
+            role="note"
+            src={infoIcon()}
+            class="inline-block ml-1 mb-0.5 w-4 h-4 tooltip-trigger"
+            alt="Info"
+            onMouseMove={(e) => {
+              const trigger = e.currentTarget;
+              const tooltip = trigger.nextElementSibling! as HTMLElement;
+              const rect = trigger.getBoundingClientRect();
 
-          const vpWidth = window.innerWidth;
-          const vpHeight = window.innerHeight;
-          const tooltipRect = tooltip.getBoundingClientRect();
+              const vpWidth = window.innerWidth;
+              const vpHeight = window.innerHeight;
+              const tooltipRect = tooltip.getBoundingClientRect();
 
-          let x = e.clientX + 20;
-          let y = e.clientY + 20;
+              let x = e.clientX + 20;
+              let y = e.clientY + 20;
 
-          // Check if tooltip would go off-screen to the right
-          if (x + tooltipRect.width > vpWidth) {
-            x = e.clientX - tooltipRect.width - 10;
-          }
+              // Check if tooltip would go off-screen to the right
+              if (x + tooltipRect.width > vpWidth) {
+                x = e.clientX - tooltipRect.width - 10;
+              }
 
-          // Check if tooltip would go off-screen at the bottom
-          if (y + tooltipRect.height > vpHeight) {
-            y = e.clientY - tooltipRect.height - 10;
-          }
+              // Check if tooltip would go off-screen at the bottom
+              if (y + tooltipRect.height > vpHeight) {
+                y = e.clientY - tooltipRect.height - 10;
+              }
 
-          tooltip.style.left = `${x}px`;
-          tooltip.style.top = `${y}px`;
-        }}
-      />
+              tooltip.style.left = `${x}px`;
+              tooltip.style.top = `${y}px`;
+            }}
+          />
+        </Show>
+      </Loading>
 
       <div class="tooltip" role="tooltip">
         <div class="tooltip-header">{props.name}</div>

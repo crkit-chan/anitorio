@@ -1,16 +1,21 @@
-import gumpMp4 from "@/assets/img/gump.mp4";
-import gumpWebm from "@/assets/img/gump.webm";
-import nyanGif from "@/assets/img/nyan.gif";
-import nyanMp4 from "@/assets/img/nyan.mp4";
-import nyanWebm from "@/assets/img/nyan.webm";
-import rickMp4 from "@/assets/img/rick.mp4";
-import rickWebm from "@/assets/img/rick.webm";
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { createSignal, onSettled, type Ref } from "solid-js";
 
 const MEDIA = [
-  { mp4: nyanMp4, webm: nyanWebm, fallback: nyanGif },
-  { mp4: rickMp4, webm: rickWebm, fallback: nyanGif },
-  { mp4: gumpMp4, webm: gumpWebm, fallback: nyanGif },
+  {
+    mp4: `${import.meta.env.BASE_URL}assets/img/nyan.mp4`,
+    webm: `${import.meta.env.BASE_URL}assets/img/nyan.webm`,
+    fallback: `${import.meta.env.BASE_URL}assets/img/nyan.gif`,
+  },
+  {
+    mp4: `${import.meta.env.BASE_URL}assets/img/rick.mp4`,
+    webm: `${import.meta.env.BASE_URL}assets/img/rick.webm`,
+    fallback: `${import.meta.env.BASE_URL}assets/img/nyan.gif`,
+  },
+  {
+    mp4: `${import.meta.env.BASE_URL}assets/img/gump.mp4`,
+    webm: `${import.meta.env.BASE_URL}assets/img/gump.webm`,
+    fallback: `${import.meta.env.BASE_URL}assets/img/nyan.gif`,
+  },
 ] as const;
 
 const TRANSITION_DURATION = 1000;
@@ -20,7 +25,7 @@ export interface BackgroundApi {
 }
 
 export interface BackgroundProps {
-  ref?(api: BackgroundApi): void;
+  ref?: Ref<BackgroundApi>;
   interval?: number;
 }
 
@@ -162,13 +167,13 @@ export default function Background(props: BackgroundProps) {
     }
   }
 
-  props.ref?.({
+  (props.ref as Function)?.({
     setImageURL(url) {
       url ? showCustomImage(url) : clearCustomImage();
     },
   } satisfies BackgroundApi);
 
-  onMount(() => {
+  onSettled(() => {
     const initialIndex = Math.floor(Math.random() * MEDIA.length);
     const initialVideo = videos[0];
 
@@ -195,19 +200,19 @@ export default function Background(props: BackgroundProps) {
       if (busy || imageURL()) return;
       void switchToVideo(pickNextIndex());
     }, props.interval ?? 10000);
-  });
 
-  onCleanup(() => {
-    disposed = true;
+    return () => {
+      disposed = true;
 
-    if (interval !== undefined) {
-      window.clearInterval(interval);
-    }
-    window.clearTimeout(transitionTimeout);
+      if (interval !== undefined) {
+        window.clearInterval(interval);
+      }
+      window.clearTimeout(transitionTimeout);
 
-    for (const video of videos) {
-      releaseVideo(video);
-    }
+      for (const video of videos) {
+        releaseVideo(video);
+      }
+    };
   });
 
   return (
@@ -216,8 +221,10 @@ export default function Background(props: BackgroundProps) {
 
       <video
         ref={(el) => (videos[0] = el)}
-        class="absolute top-0 left-0 w-full h-full object-cover transition-opacity duration-1000 ease-in-out opacity-0 z-0"
-        classList={{ "opacity-100": activeSlot() === 0 && !imageVisible() }}
+        class={[
+          "absolute top-0 left-0 w-full h-full object-cover transition-opacity duration-1000 ease-in-out opacity-0 z-0",
+          { "opacity-100": activeSlot() === 0 && !imageVisible() },
+        ]}
         muted
         inert
         loop
@@ -228,8 +235,10 @@ export default function Background(props: BackgroundProps) {
 
       <video
         ref={(el) => (videos[1] = el)}
-        class="absolute top-0 left-0 w-full h-full object-cover transition-opacity duration-1000 ease-in-out opacity-0 z-0"
-        classList={{ "opacity-100": activeSlot() === 1 && !imageVisible() }}
+        class={[
+          "absolute top-0 left-0 w-full h-full object-cover transition-opacity duration-1000 ease-in-out opacity-0 z-0",
+          { "opacity-100": activeSlot() === 1 && !imageVisible() },
+        ]}
         muted
         inert
         loop
@@ -242,8 +251,10 @@ export default function Background(props: BackgroundProps) {
         src={imageURL()}
         alt="Image Preview"
         onLoad={() => imageURL() && setImageVisible(true)}
-        class="absolute top-0 left-0 w-full h-full object-contain transition-opacity duration-1000 ease-in-out opacity-0 z-10"
-        classList={{ "opacity-30": imageVisible() }}
+        class={[
+          "absolute top-0 left-0 w-full h-full object-contain transition-opacity duration-1000 ease-in-out opacity-0 z-10",
+          { "opacity-30": imageVisible() },
+        ]}
         style={{ "image-rendering": "pixelated" }}
       />
     </div>

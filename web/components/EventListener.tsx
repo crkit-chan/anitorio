@@ -1,4 +1,4 @@
-import { onCleanup, onMount } from "solid-js";
+import { onSettled } from "solid-js";
 
 export interface EventListenerProps<K extends keyof DocumentEventMap> {
   event: K;
@@ -6,9 +6,9 @@ export interface EventListenerProps<K extends keyof DocumentEventMap> {
 }
 export default function EventListener<K extends keyof DocumentEventMap>(props: EventListenerProps<K>) {
   const { event, handler } = props;
-  onMount(() => {
+  onSettled(() => {
     document.addEventListener(event, handler);
-    onCleanup(() => document.removeEventListener(event, handler));
+    return () => document.removeEventListener(event, handler);
   });
   return null;
 }

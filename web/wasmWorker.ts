@@ -1,5 +1,5 @@
-import type { BlueprintArgs, InitOutput } from "@/../pkg/anitorio_wasm";
-import { BASE_URL, nullify } from "@/utils";
+import { BASE_URL, nullify } from "@/utils.ts";
+import type { BlueprintArgs, InitOutput } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
@@ -50,7 +50,7 @@ async function main() {
       appPort.postMessage({ wasmMemoryUsage });
     }, 50);
 
-    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@/../pkg/anitorio_wasm");
+    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@anitorio_wasm");
 
     wasm = await init();
 
@@ -131,12 +131,11 @@ async function main() {
   appPort.onmessage = async (evt) => {
     await wasmReadyPromises.init;
 
-    const { run_blueprint, set_signal_data } = await import("@/../pkg/anitorio_wasm");
+    const { init_rayon, run_blueprint, set_signal_data } = await import("@anitorio_wasm");
 
     if (evt.data.nThreads) {
       wasmReadyPromises.initThreads ??= (async () => {
         const { nThreads } = evt.data;
-        const { init_rayon } = await import("@/../pkg/anitorio_wasm");
 
         try {
           const supportsThreads = await init_rayon(nThreads);

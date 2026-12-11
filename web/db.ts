@@ -1,5 +1,5 @@
-import { SignalPreset } from "@/data";
-import { BASE_URL } from "@/utils";
+import type { SignalPreset } from "@/data.ts";
+import { BASE_URL } from "@/utils.ts";
 import { gunzipSync, gzipSync } from "fflate";
 
 const DB_VERSION = 3;
@@ -10,7 +10,6 @@ const FILE_STORAGE_KEY = "file-storage";
 const SIGNAL_PRESETS_STORAGE_KEY = "signal-data-presets";
 
 const CHUNK_SIZE = 32 * 1024 * 1024;
-
 const chunkKey = (key: string, index: number) => [key, "chunk", index];
 
 const PRESET_MAP = {

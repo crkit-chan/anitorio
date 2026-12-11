@@ -1,15 +1,27 @@
-import App, { AppApi } from "@/App";
-import ResetAllDataButton from "@/components/ResetAllDataButton";
-import { ChunkWriter, DefaultFileDBChunkStore } from "@/db";
+import App, { type AppApi } from "@/App.tsx";
+import ResetAllDataButton from "@/components/ResetAllDataButton.tsx";
+import { ChunkWriter, DefaultFileDBChunkStore } from "@/db.ts";
 import "@/index.css";
-import streamSaver from "@/streamsaver"; // If unsupported, this will fall back to a polyfill that buffers in RAM
-import { nullify } from "@/utils";
-import { ErrorBoundary, Show } from "solid-js";
-import { render } from "solid-js/web";
+import { nullify } from "@/utils.ts";
+import { render } from "@solidjs/web";
+import { Errored, Show } from "solid-js";
+
+if (import.meta.env.DEV && false) {
+  const { attribution } = await import("solid-js/attribution");
+  attribution.enable();
+}
 
 const STREAMSAVER_MITM_SRC = `${import.meta.env.BASE_URL}streamsaver/mitm.html`;
 
-streamSaver.mitm = STREAMSAVER_MITM_SRC;
+let _streamSaver: (typeof import("@/streamsaver"))["default"] | null = null;
+
+async function streamSaver() {
+  if (!_streamSaver) {
+    _streamSaver = await import("@/streamsaver").then((v) => v.default);
+    _streamSaver!.mitm = STREAMSAVER_MITM_SRC;
+  }
+  return _streamSaver!;
+}
 
 // {
 //   const observer = new MutationObserver((records) => {
@@ -96,7 +108,7 @@ writerWorkerChannel.port2.onmessage = async (evt) => {
     refApp.setDownloadUrl(downloadUrl);
 
     if (!state.dryRun) {
-      state.streamWriter = streamSaver.createWriteStream(filename, { pathname }).getWriter();
+      state.streamWriter = (await streamSaver()).createWriteStream(filename, { pathname }).getWriter();
 
       if (!streamingDownload) {
         state.dbStore = new DefaultFileDBChunkStore("default");
@@ -162,19 +174,19 @@ const root = document.getElementById("root");
 
 render(() => {
   return (
-    <ErrorBoundary
+    <Errored
       fallback={(err) => {
-        console.error(err);
+        console.error(err());
         return (
           <div class="min-w-screen min-h-screen bg-gray-800">
             <pre class="whitespace-pre-wrap text-red-300 p-4 rounded">
               <h2>Error:</h2>
-              <div>{String(err)}</div>
+              <div>{String(err())}</div>
 
               <Show when={err instanceof Error}>
                 <hr class="my-5" />
                 <h2>Stack Trace:</h2>
-                <div>{(err as Error).stack}</div>
+                <div>{(err() as Error).stack}</div>
               </Show>
             </pre>
 
@@ -185,8 +197,12 @@ render(() => {
     >
       <canvas class="hidden" ref={canvas} />
       <iframe ref={downloadFrame} class="hidden" name="anitorio-download" />
-      <App ref={(api) => (refApp = api)} workerPort={appWorkerChannel.port1} streamingAvailable={streamSaver.supported} />
-    </ErrorBoundary>
+      <App
+        ref={(api) => (refApp = api)}
+        workerPort={appWorkerChannel.port1}
+        streamingAvailable={() => streamSaver().then((s) => s.supported)}
+      />
+    </Errored>
   );
 }, root!);
 

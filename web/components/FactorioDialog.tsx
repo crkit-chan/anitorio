@@ -1,11 +1,11 @@
+import type { JSX } from "@solidjs/web/jsx-runtime";
 import { createContext, createEffect, createSignal } from "solid-js";
-import { JSX } from "solid-js/jsx-runtime";
 
 interface FactorioDialogContextValue {
   isOpen(): boolean;
 }
 
-export const FactorioDialogContext = createContext<FactorioDialogContextValue>();
+export const FactorioDialogContext = createContext<FactorioDialogContextValue | null>(null);
 
 export interface FactorioDialogApi {
   hide(): void;
@@ -45,9 +45,10 @@ export default function FactorioDialog(props: FactorioDialogProps) {
 
   (props.ref as (api: FactorioDialogApi) => void)?.({ hide, isOpen, setIsOpen, show, toggle });
 
-  createEffect(() => {
-    if (isOpen()) {
+  createEffect(isOpen, (open) => {
+    if (open) {
       if (!dialog.open) dialog.showModal();
+      window.dispatchEvent(new Event("factorio-dialog-open"));
     } else if (dialog.open) {
       dialog.close();
     }
@@ -58,9 +59,12 @@ export default function FactorioDialog(props: FactorioDialogProps) {
     props.onClose?.();
   }
 
-  createEffect(() => {
-    props.open === !!props.open && setIsOpen(props.open);
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      open === !!open && setIsOpen(open);
+    },
+  );
 
   return (
     <dialog
@@ -71,7 +75,7 @@ export default function FactorioDialog(props: FactorioDialogProps) {
     >
       <div class="fixed inset-0 w-screen h-screen m-auto bg-transparent pointer-events-none">
         <div class="pointer-events-auto">
-          <FactorioDialogContext.Provider value={{ isOpen }}>{props.children}</FactorioDialogContext.Provider>
+          <FactorioDialogContext value={{ isOpen }}>{props.children}</FactorioDialogContext>
         </div>
       </div>
     </dialog>

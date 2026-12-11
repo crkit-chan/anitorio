@@ -1,32 +1,32 @@
-import FactorioTooltip from "@/components/FactorioTooltip";
-import { SignalData } from "@/data";
-import { createEffect, createResource, createSignal, For, Show } from "solid-js";
-import type { SignalID } from "../../../pkg/anitorio_wasm";
-import { SignalSelector } from "./SignalSelector";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
+import type { SignalData } from "@/data.ts";
+import type { SignalID } from "@anitorio_wasm";
+import { createMemo, For, Show, type Signal } from "solid-js";
+import { SignalSelector } from "./SignalSelector.tsx";
 
 export const SIGNAL_SELECTOR_KEYS = Object.freeze(["f", "p", "s", "t"] as const);
 export type TimingSignals = Record<(typeof SIGNAL_SELECTOR_KEYS)[number], SignalID>;
 
 export interface SignalSelectorsProps {
-  values: TimingSignals;
+  setValues: Signal<TimingSignals>[1];
   signalData: SignalData;
-  onChange(v: TimingSignals): void;
+  values: TimingSignals;
 }
 export default function SignalSelectors(props: SignalSelectorsProps) {
-  const [currValues, setCurrValues] = createSignal(props.values);
-  const [allowedTypeMap] = createResource(
-    () => props.signalData.signals,
-    (sigs) => {
-      const typeMap = new Map<string, string[]>();
-      for (const s of sigs) {
-        typeMap.set(s.type, typeMap.get(s.type) ?? []);
-        typeMap.get(s.type)!.push(s.name);
-      }
-      return typeMap;
-    },
-  );
+  const allowedTypeMap = createMemo(() => {
+    const sigs = props.signalData.signals;
+    const typeMap = new Map<string, string[]>();
+    for (const s of sigs) {
+      typeMap.set(s.type, typeMap.get(s.type) ?? []);
+      typeMap.get(s.type)!.push(s.name);
+    }
+    return typeMap;
+  });
 
-  createEffect(() => props.onChange(currValues()));
+  function hasSignal(key: string, signal: SignalID) {
+    const { type, name, quality } = signal;
+    return !!Object.entries(props.values).find(([k, v]) => k !== key && v.type === type && v.name === name && v.quality === quality);
+  }
 
   return (
     <div class="w-full space-evenly flex flex-col gap-5">
@@ -48,13 +48,11 @@ export default function SignalSelectors(props: SignalSelectorsProps) {
                   splash="Reserved for timing wires; data combinators will not use these signals."
                 />
               </label>
+
               <SignalSelector
-                otherValues={(() => {
-                  const { [key]: _, ...rest } = currValues();
-                  return Object.values(rest);
-                })()}
-                onChange={(v) => setCurrValues((prev) => ({ ...prev, [key]: v }))}
-                value={currValues()[key]}
+                hasSignal={(signal) => hasSignal(key, signal)}
+                setValue={(v) => props.setValues((prev) => ({ ...prev, [key]: v }))}
+                value={() => props.values[key]}
                 signalData={props.signalData}
                 allowedTypeMap={allowedTypeMap()!}
               />

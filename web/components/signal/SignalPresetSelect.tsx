@@ -1,12 +1,14 @@
-import FactorioDialogDelete, { FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete";
-import FactorioSelect from "@/components/FactorioSelect";
-import { FactorioToastsApi } from "@/components/FactorioToasts";
-import FactorioTooltip from "@/components/FactorioTooltip";
-import { CURR_SIGNAL_PRESET_KEY, SignalPreset } from "@/data";
-import { addSignalPreset, DEFAULT_SIGNAL_PRESET_KEYS, getSignalPreset, getSignalPresetNames, removeSignalPreset } from "@/db";
-import { createEffect, createMemo, createResource, createSignal, For, onMount, Show } from "solid-js";
-import { Portal } from "solid-js/web";
-import SignalFormExtraction, { SignalFormExtractionApi } from "./SignalFormExtraction";
+import FactorioDialogDelete, { type FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete.tsx";
+import FactorioSelect from "@/components/FactorioSelect.tsx";
+import type { FactorioToastsApi } from "@/components/FactorioToasts.tsx";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
+import { CURR_SIGNAL_PRESET_KEY, SignalPreset } from "@/data.ts";
+import { addSignalPreset, DEFAULT_SIGNAL_PRESET_KEYS, getSignalPreset, getSignalPresetNames, removeSignalPreset } from "@/db.ts";
+import { createValue } from "@/utils.ts";
+import { Portal } from "@solidjs/web";
+import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
+import type { SignalFormExtractionApi } from "./SignalFormExtraction.tsx";
+import SignalFormExtraction from "./SignalFormExtraction.tsx";
 
 export interface SignalPresetSelectProps {
   setSignalPreset(v: SignalPreset): void;
@@ -16,15 +18,19 @@ export interface SignalPresetSelectProps {
 export default function SignalPresetSelect(props: SignalPresetSelectProps) {
   const PREFIX = "signal-preset-";
 
-  const [currPresetKey, setCurrPresetKey] = createSignal<string | null>(null);
-  const [currPresetRaw, setCurrPresetRaw] = createSignal<Uint8Array | null>(null);
-  const [currPreset, { mutate: setCurrPreset }] = createResource(currPresetKey, async (k) => {
+  const presetKeysVersion = createValue(0);
+  const currPresetKey = createValue<string | null>(null);
+  const currPresetData = createMemo(async () => {
+    const k = currPresetKey();
     if (!k) return null;
-    const { preset, raw } = await getSignalPreset(k);
-    setCurrPresetRaw(raw);
-    return preset;
+    return getSignalPreset(k);
   });
-  const [signalPresetKeys, { refetch: refetchSignalPresetKeys }] = createResource(getSignalPresetNames);
+
+  const currPreset = createMemo(() => currPresetData()?.preset ?? null);
+  const signalPresetKeys = createMemo(() => {
+    presetKeysVersion();
+    return getSignalPresetNames();
+  });
   const getAllSignalPresetKeys = createMemo(() => [...(signalPresetKeys() ?? []), ...DEFAULT_SIGNAL_PRESET_KEYS]);
 
   const refs = {
@@ -32,22 +38,28 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
     formExtraction: null! as SignalFormExtractionApi,
   };
 
-  onMount(() => setCurrPresetKey(localStorage.getItem(CURR_SIGNAL_PRESET_KEY) ?? DEFAULT_SIGNAL_PRESET_KEYS[0]));
+  onSettled(() => {
+    currPresetKey.set(localStorage.getItem(CURR_SIGNAL_PRESET_KEY) ?? DEFAULT_SIGNAL_PRESET_KEYS[0]);
+  });
 
-  createEffect(() => currPresetKey() && localStorage.setItem(CURR_SIGNAL_PRESET_KEY, currPresetKey()!));
-  createEffect(() => props.setSignalPreset(currPreset()!));
-  createEffect(() => props.setSignalPresetRaw(currPresetRaw()!));
+  createEffect(currPresetKey, (key) => {
+    key && localStorage.setItem(CURR_SIGNAL_PRESET_KEY, key);
+  });
+  createEffect(currPresetData, (preset) => {
+    if (preset) {
+      props.setSignalPreset(preset.preset);
+      props.setSignalPresetRaw(preset.raw);
+    }
+  });
 
   return (
     <div class="mt-5 mb-1 flex flex-col items-start gap-1 justify-between w-full">
       <FactorioDialogDelete
-        ref={(api) => (refs.dialogDelete = api)}
+        ref={refs.dialogDelete}
         onConfirm={() => {
           removeSignalPreset(currPresetKey()!).then(async () => {
             const deletedKey = currPresetKey()!;
-
-            setCurrPresetKey(DEFAULT_SIGNAL_PRESET_KEYS[0]);
-            await refetchSignalPresetKeys();
+            currPresetKey.set(DEFAULT_SIGNAL_PRESET_KEYS[0]);
             props.showToast(`Preset "${deletedKey}" removed!`);
           });
         }}
@@ -102,17 +114,13 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
         >
           <Portal>
             <SignalFormExtraction
-              ref={(api) => (refs.formExtraction = api)}
+              ref={refs.formExtraction}
               onSubmit={(key, preset) => {
-                addSignalPreset(key, preset)
-                  .then(refetchSignalPresetKeys)
-                  .then(() => {
-                    setCurrPreset(preset);
-                    setCurrPresetRaw(new TextEncoder().encode(JSON.stringify(preset)));
-                    setCurrPresetKey(key);
-                    props.showToast(`Preset "${key}" created!`);
-                    refs.formExtraction.hide();
-                  });
+                addSignalPreset(key, preset).then(() => {
+                  currPresetKey.set(key);
+                  props.showToast(`Preset "${key}" created!`);
+                  refs.formExtraction.hide();
+                });
               }}
               showToast={props.showToast}
               signalPresetKeys={getAllSignalPresetKeys()}
@@ -130,8 +138,10 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
                     refs.formExtraction.show();
                     e.currentTarget.value = PREFIX + currPresetKey()!;
                   } else {
-                    setCurrPresetKey(presetKey);
+                    currPresetKey.set(presetKey);
                   }
+
+                  presetKeysVersion.set((v) => v++);
                 }}
                 title={currPreset()?.description}
               >

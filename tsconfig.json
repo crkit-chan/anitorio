@@ -1,16 +1,18 @@
 {
   "compilerOptions": {
     "allowJs": true,
+    "allowImportingTsExtensions": true,
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
     "isolatedModules": true,
     "jsx": "preserve",
-    "jsxImportSource": "solid-js",
+    "jsxImportSource": "@solidjs/web",
     "lib": ["es2022", "DOM", "WebWorker"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "noEmit": true,
     "paths": {
+      "@anitorio_wasm": ["./pkg/anitorio_wasm.d.ts"],
       "@/*": ["./web/*"]
     },
     "resolveJsonModule": true,

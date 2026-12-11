@@ -1,25 +1,25 @@
-import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate, SetColorCountsArgs } from "@/../pkg/anitorio_wasm";
-import getAnimationInfo, { AnimationInfo, getRawImageData, UnsupportedAnimationError } from "@/animationInfo";
-import Background, { BackgroundApi } from "@/components/Background";
-import FactorioDialogDelete, { FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete";
-import FactorioSelect, { SelectOption } from "@/components/FactorioSelect";
-import FactorioSlider from "@/components/FactorioSlider";
-import FactorioToasts, { FactorioToastsApi } from "@/components/FactorioToasts";
-import FactorioTooltip from "@/components/FactorioTooltip";
-import KeyboardListener from "@/components/KeyboardListener";
-import ResetAllDataButton from "@/components/ResetAllDataButton";
-import SignalPresetSelect from "@/components/signal/SignalPresetSelect";
-import SignalSelectors, { TimingSignals } from "@/components/signal/SignalSelectors";
-import { FORM_ELEMENTS, getInitialValues, LAST_FILE_KEY, setInitialValues, SHOW_ADVANCED_KEY, SignalPreset } from "@/data";
-import { loadFileDB, saveFileDB } from "@/db";
-import { FormElementValue } from "@/types";
-import { formatDuration, formatFileSize, kebabCaseToSentenceCase, useErrM, useLocalStorageJSON } from "@/utils";
-import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { createStore } from "solid-js/store";
-import AnimationInfoDisplay from "./components/AnimationInfoDisplay";
-import DraggableContainer from "./components/DraggableContainer";
-import FactorioDialog, { FactorioDialogApi } from "./components/FactorioDialog";
-import { printImageData, resizeDimensions, resizeImage, showCrkit } from "./crkit";
+import getAnimationInfo, { AnimationInfo, getRawImageData, UnsupportedAnimationError } from "@/animationInfo.ts";
+import AnimationInfoDisplay from "@/components/AnimationInfoDisplay.tsx";
+import Background, { type BackgroundApi } from "@/components/Background.tsx";
+import DraggableContainer from "@/components/DraggableContainer.tsx";
+import FactorioDialog, { type FactorioDialogApi } from "@/components/FactorioDialog.tsx";
+import FactorioDialogDelete, { type FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete.tsx";
+import FactorioDraggableHeader from "@/components/FactorioDraggableHeader.tsx";
+import FactorioSelect, { type SelectOption } from "@/components/FactorioSelect.tsx";
+import FactorioSlider, { type FactorioSliderProps } from "@/components/FactorioSlider.tsx";
+import FactorioToasts, { type FactorioToastsApi } from "@/components/FactorioToasts.tsx";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
+import KeyboardListener from "@/components/KeyboardListener.tsx";
+import ResetAllDataButton from "@/components/ResetAllDataButton.tsx";
+import SignalPresetSelect from "@/components/signal/SignalPresetSelect.tsx";
+import SignalSelectors, { type TimingSignals } from "@/components/signal/SignalSelectors.tsx";
+import { printImageData, resizeDimensions, resizeImage, showCrkit } from "@/crkit.ts";
+import { FORM_ELEMENTS, getInitialValues, LAST_FILE_KEY, setInitialValues, SHOW_ADVANCED_KEY, type SignalPreset } from "@/data.ts";
+import { loadFileDB, saveFileDB } from "@/db.ts";
+import type { FormElementValue } from "@/types.ts";
+import { formatDuration, formatFileSize, kebabCaseToSentenceCase, onRefSettled, toAria, useErrM, useLocalStorageJSON } from "@/utils.ts";
+import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate, SetColorCountsArgs } from "@anitorio_wasm";
+import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show } from "solid-js";
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -27,15 +27,16 @@ export interface AppApi {
 }
 export interface AppProps {
   ref(api: AppApi): void;
-  streamingAvailable: boolean;
+  streamingAvailable(): Promise<boolean>;
   workerPort: MessagePort;
 }
-export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
+export default function App({ ref, workerPort, ...props }: AppProps) {
   const autoGenerate = new URLSearchParams(window.location.search).get("auto-generate");
 
   // State
   const [animationInfo, setAnimationInfo] = createSignal<Partial<AnimationInfo>>();
   const [blueprintDownloadStartTime, setBlueprintDownloadStartTime] = createSignal(performance.now());
+  const [blueprintMetadata, setBlueprintMetadata] = createSignal<object>();
   const [colorCounts, setColorCounts] = createSignal<SetColorCountsArgs>({
     colorCounts: [
       { color: "#ff0000", count: "90" },
@@ -45,31 +46,37 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     isFinal: true,
     totalCount: "100",
   });
-  const [currFile, setCurrFile] = createSignal<File | null>(null);
+  const [currFile, setCurrFile] = createSignal<File>();
+  const [dialogAdvanced, setDialogAdvanced] = createSignal<FactorioDialogApi | null>(null, { ownedWrite: true });
   const [dimensions, setDimensions] = createSignal([0, 0]);
-  const [downloadUrl, setDownloadUrl] = createSignal<string | null>(null);
+  const [downloadUrl, setDownloadUrl] = createSignal<string>();
   const [formData, setFormData] = createStore(getInitialValues());
   const [imageData, setImageData] = createSignal<ImageData>();
   const [initialThreadCount, setInitialThreadCount] = createSignal<number>();
-  const [isDragging, setIsDragging] = createSignal(false);
   const [isGenerating, setIsGenerating] = createSignal(false);
   const [isGifOrWebp, setIsGifOrWebp] = createSignal(false); // used to help track incorrect MIME types
   const [isMobile, setIsMobile] = createSignal(false);
   const [isPreviewPhase, setIsPreviewPhase] = createSignal(false);
   const [isStaticImage, setIsStaticImage] = createSignal(false);
   const [lampProgressPercentage, setLampProgressPercentage] = createSignal(0);
-  const [offset, setOffset] = createSignal({ x: 0, y: 0 });
-  const [showPreview, setShowPreview] = useLocalStorageJSON("anitorio-show-preview", true);
   const [showStreamingWindowWarning, setShowStreamingWindowWarning] = createSignal(false);
-  const [signalPreset, setSignalPreset] = createSignal<SignalPreset | null>(null);
-  const [signalPresetRaw, setSignalPresetRaw] = createSignal<Uint8Array | null>(null);
+  const [signalPreset, setSignalPreset] = createSignal<SignalPreset>();
+  const [signalPresetRaw, setSignalPresetRaw] = createSignal<Uint8Array>();
   const [supportsThreads, setSupportsThreads] = createSignal(false);
-  const [timingSignals, setTimingSignals] = createSignal<TimingSignals | null>(null);
+  const [timingSignals, setTimingSignals] = createSignal<TimingSignals>({
+    f: { type: "virtual", name: "signal-F", quality: "normal" },
+    p: { type: "virtual", name: "signal-P", quality: "normal" },
+    s: { type: "virtual", name: "signal-S", quality: "normal" },
+    t: { type: "virtual", name: "signal-T", quality: "normal" },
+  });
   const [useVideoPreview, setUseVideoPreview] = createSignal(false);
   const [wasmMemoryUsage, setWasmMemoryUsage] = createSignal({ bytes: 0, commited: 0 });
   const [wasPreviewPhase, setWasPreviewPhase] = createSignal(false);
   const [workerReady, setWorkerReady] = createSignal(false);
   const [workerShouldShowPreview, setWorkerShouldShowPreview] = createSignal(false);
+
+  const showPreview = useLocalStorageJSON("anitorio-show-preview", true);
+  const streamingAvailable = createMemo(props.streamingAvailable);
 
   workerPort.postMessage("app-reload");
 
@@ -79,15 +86,16 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     history.replaceState(null, "", url);
   }
 
-  createEffect(() => {
-    if (autoGenerate && currFile() && signalPresetRaw() && animationInfo() && workerReady() && timingSignals()) {
-      queueMicrotask(() => (document.querySelector("#submit") as HTMLButtonElement | null)?.click());
-    }
-  });
+  createEffect(
+    () => autoGenerate && currFile() && signalPresetRaw() && animationInfo() && workerReady() && timingSignals(),
+    (autoGenerate) => {
+      autoGenerate && queueMicrotask(() => (document.querySelector("#submit") as HTMLButtonElement | null)?.click());
+    },
+  );
 
   let refBackground!: BackgroundApi;
-  let refDialogAdvanced!: FactorioDialogApi;
   let refDialogLargeFile!: FactorioDialogDeleteApi;
+  let refToastContainer!: HTMLDivElement;
   let refToasts!: FactorioToastsApi;
   let refVideo!: HTMLVideoElement;
 
@@ -99,7 +107,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
   // Refs
   const formRefs: {
-    blueprintResult: HTMLDivElement;
     blueprintStatus: HTMLDivElement;
     fileInput: HTMLInputElement;
     progressBar: HTMLDivElement;
@@ -126,7 +133,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       setDimensions(dimensions);
     } else if (data.wasmMemoryUsage) {
       const { bytes, commited } = data.wasmMemoryUsage;
-      setWasmMemoryUsage({ bytes, commited });
+      setWasmMemoryUsage((prev) => (bytes === prev.bytes && commited === prev.commited ? prev : { bytes, commited }));
     } else if (data.shouldShowPreview) {
       const { showPreview } = data.shouldShowPreview;
       setWorkerShouldShowPreview(showPreview);
@@ -140,6 +147,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       const msg = formData.dryRun ? "Dry run complete!" : formData.streamingDownload ? "Blueprint downloaded!" : "Downloading blueprint...";
 
       console.log(blueprintMetadata);
+
+      setBlueprintMetadata(blueprintMetadata);
       showToast(msg);
 
       if (imageData()) {
@@ -149,7 +158,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       }
 
       formRefs.progressContainer.classList.add("hidden");
-      formRefs.blueprintResult.classList.remove("hidden");
       formRefs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())})`;
       formRefs.submitButton.disabled = false;
     } else if (data.lampProgress) {
@@ -178,19 +186,19 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     refToasts.showToast(...args);
   }
 
-  function FormElement({ key, value }: { key: string; value: FormElementValue }) {
-    const { disabled = false, name, tooltip, splash, type } = value;
+  function FormElement(props: { key: string; value: FormElementValue }) {
+    const { disabled = false, name, tooltip, splash, type } = props.value;
     const tooltipProps = { name, tooltip, splash };
 
     if (type === "checkbox") {
       return (
-        <div class="mb-1 flex factorio-form-element" aria-disabled={value.disabled}>
+        <div class="mb-1 flex factorio-form-element" aria-disabled={toAria(props.value.disabled)}>
           <label class="checkbox-label">
             <input
               type="checkbox"
               class="sr-only"
-              checked={!!formData[key as keyof typeof formData]}
-              onChange={(e) => setFormData(key as keyof typeof formData, e.currentTarget.checked as any)}
+              checked={!!formData[props.key as keyof typeof formData]}
+              onChange={(e) => setFormData((s) => Object.assign(s, { [props.key]: e.currentTarget.checked as any }))}
             />
             <div class="checkbox"></div>
             <div class="ml-3 text-white-500">
@@ -201,51 +209,41 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         </div>
       );
     } else if (type === "select") {
-      const k = key as keyof typeof FORM_ELEMENTS;
-      const { options: _opt } = value as unknown as { options: [string, SelectOption][] | Record<string, SelectOption> };
-      const options: [string, SelectOption][] = Array.isArray(_opt) ? _opt : Object.entries(_opt);
       return (
         <FactorioSelect
-          ref={(e) => ((formRefs as any)[k] = e)}
-          formArgs={value}
-          initialValue={formData[key as keyof typeof formData] as string}
-          key={k}
-          onChange={(v) => setFormData(k, v)}
-          options={options}
+          formArgs={props.value}
+          initialValue={formData[props.key as keyof typeof formData] as string}
+          key={props.key}
+          onChange={(v) => setFormData((s) => Object.assign(s, { [props.key]: v }))}
+          options={(props.value as unknown as { options: [string, SelectOption][] | Record<string, SelectOption> }).options}
           {...tooltipProps}
         />
       );
     } else if (type === "number") {
-      const v = value as unknown as { min?: number; max?: number; step?: number; values?: number[]; compact?: boolean };
-      const compact = v.compact ?? false;
-
-      function handleSubmit(rawValue: number) {
-        const ref = formRefs[key as keyof typeof formRefs] as HTMLInputElement;
-        if (v.values && !v.values.includes(rawValue)) {
-          ref.setCustomValidity(`Value must be one of: ${v.values.join(", ")}`);
-          ref.setAttribute("aria-invalid", "true");
-          return;
-        }
-        ref.setCustomValidity("");
-        ref.setAttribute("aria-invalid", "false");
-        setFormData(key as keyof typeof formData, rawValue);
-      }
+      let sliderProps = props as { key: string; value: Partial<FactorioSliderProps> };
 
       return (
-        <div class="mb-1 factorio-form-element" aria-disabled={value.disabled} classList={{ flex: compact }}>
+        <div
+          class={["mb-1 factorio-form-element", { flex: sliderProps.value.compact ?? false }]}
+          aria-disabled={toAria(sliderProps.value.disabled)}
+        >
           <label class="block text-white-500 mb-0 w-full">
             {name}
             <FactorioTooltip {...tooltipProps} />
           </label>
           <div class="items-center gap-3 w-full">
             <FactorioSlider
-              compact={compact}
-              id={key}
+              compact={sliderProps.value.compact}
+              ref={formRefs[props.key as keyof typeof formRefs] as any}
+              id={props.key}
               disabled={disabled}
-              ref={(e) => ((formRefs as any)[key] = e)}
-              value={+formData[key as keyof typeof formData]!}
-              onSubmit={handleSubmit}
-              {...(v as any)}
+              value={+formData[props.key as keyof typeof formData]!}
+              onSubmit={(rawValue) => setFormData((s) => Object.assign(s, { [props.key]: rawValue }))}
+              values={sliderProps.value.values}
+              step={sliderProps.value.step}
+              max={sliderProps.value.max}
+              min={sliderProps.value.min}
+              scale={sliderProps.value.scale}
             />
           </div>
         </div>
@@ -255,7 +253,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
   async function setInputFile(file: File | null) {
     if (!file) {
-      setCurrFile(null);
+      setCurrFile();
       saveFileDB(null, LAST_FILE_KEY);
       refBackground.setImageURL(null);
       return;
@@ -267,6 +265,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     if (file.type.startsWith("image/")) {
       try {
         const info = getAnimationInfo(new Uint8Array(await file.arrayBuffer()));
+        if (info.frames === 0) throw new UnsupportedAnimationError("No frames!");
+
         setAnimationInfo(info);
         isStaticImage = false;
         setIsGifOrWebp(true);
@@ -279,7 +279,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
         // Parse the image directly in JS for more compatibility (we decode using the browser and
         // send the image buffer directly to Rust instead of relying on support from Rust crates).
-        setAnimationInfo(new AnimationInfo(0, 0, data.width, data.height));
+        setAnimationInfo(new AnimationInfo(1, 0, data.width, data.height));
       }
 
       refVideo.pause();
@@ -368,6 +368,10 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       await requestPersistentStorage();
     }
 
+    if (import.meta.env.DEV) {
+      console.log({ ...formData });
+    }
+
     setIsGenerating(true);
     setBlueprintDownloadStartTime(performance.now());
     setLampProgressPercentage(100);
@@ -377,7 +381,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     // Reset UI state
     formRefs.blueprintStatus.classList.remove("hidden");
     formRefs.progressContainer.classList.remove("hidden");
-    formRefs.blueprintResult.classList.add("hidden");
 
     // Reset progress bar and status text explicitly
     formRefs.progressBar.style.setProperty("--progress", "0%");
@@ -429,6 +432,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       return inputArgs;
     })();
 
+    console.log(animationInfo());
+
     const args = {
       ...inputArgs,
       customDim: [+formData.customWidth, +formData.customHeight],
@@ -437,7 +442,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         dimensions: [animationInfo()!.width!, animationInfo()!.height!],
         duration: currFile()!.type.startsWith("video")
           ? refVideo.duration
-          : animationInfo()?.duration
+          : animationInfo()
             ? animationInfo()!.duration! / 1000
             : undefined,
         filters: [],
@@ -484,18 +489,11 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     // Check if device is mobile
     const IS_MOBILE_WIDTH_THRESHOLD = 768;
     setIsMobile(window.innerWidth <= IS_MOBILE_WIDTH_THRESHOLD);
     window.addEventListener("resize", () => setIsMobile(window.innerWidth <= IS_MOBILE_WIDTH_THRESHOLD));
-  });
-
-  onMount(() => {
-    // Show advanced after first render to preserver original centering
-    if (localStorage.getItem(SHOW_ADVANCED_KEY) === "true") {
-      refDialogAdvanced.show();
-    }
 
     loadFileDB(LAST_FILE_KEY)
       .then((file) => {
@@ -509,36 +507,68 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         console.error("Failed to load file:", err);
         showToast(`Failed to load file: ${err}`, { isError: true });
       });
+
+    return () => {};
   });
 
-  createEffect(() => {
-    if (formData.mode !== "full") {
-      formRefs.fileInput.setAttribute("aria-disabled", "true");
-    } else {
-      formRefs.fileInput.removeAttribute("aria-disabled");
-    }
+  createEffect(
+    () => deep(formData),
+    (formData) => {
+      if (formData.mode !== "full") {
+        formRefs.fileInput.setAttribute("aria-disabled", "true");
+      } else {
+        formRefs.fileInput.removeAttribute("aria-disabled");
+      }
 
+      setInitialValues(formData);
+    },
+  );
+
+  onSettled(() => {
     if (!initialThreadCount()) {
       const { nThreads } = formData;
       setInitialThreadCount(nThreads);
       workerPort.postMessage({ nThreads });
     }
-    setInitialValues(formData);
   });
 
-  createEffect(() => localStorage.setItem(SHOW_ADVANCED_KEY, refDialogAdvanced.isOpen().toString()));
-  createEffect(() => signalPresetRaw() && workerPort.postMessage({ signalPresetRaw: signalPresetRaw()! }, [signalPresetRaw()!.buffer]));
-  createEffect(() => workerPort.postMessage({ showPreview: { showPreview: showPreview() } }));
-  createEffect(() => formRefs.progressBar.style.setProperty("--progress-color", `var(--preview-${wasPreviewPhase()}-color)`));
-
-  createEffect(() => {
-    if (isGenerating()) {
-      if (currFile()!.size > 1024 * 1024 * 10) refDialogLargeFile.show();
-      if (currFile()!.type.startsWith("video/")) setWorkerShouldShowPreview(true);
-    } else {
-      refDialogLargeFile.hide();
+  createEffect(dialogAdvanced, (dialog) => {
+    // Show advanced after first render to preserver original centering
+    if (localStorage.getItem(SHOW_ADVANCED_KEY) === "true") {
+      dialogAdvanced()?.show();
     }
   });
+  createEffect(
+    () => dialogAdvanced()?.isOpen(),
+    (isOpen) => {
+      isOpen !== undefined && localStorage.setItem(SHOW_ADVANCED_KEY, isOpen.toString());
+    },
+  );
+  createEffect(signalPresetRaw, (signalPresetRaw) => {
+    signalPresetRaw && workerPort.postMessage({ signalPresetRaw }, [signalPresetRaw.buffer]);
+  });
+  createEffect(showPreview, (showPreview) => {
+    workerPort.postMessage({ showPreview: { showPreview } });
+  });
+  createEffect(wasPreviewPhase, (wasPreviewPhase) => {
+    formRefs.progressBar.style.setProperty("--progress-color", `var(--preview-${wasPreviewPhase}-color)`);
+  });
+
+  createEffect(isGenerating, (isGenerating) => {
+    if (!isGenerating) setBlueprintMetadata();
+  });
+
+  createEffect(
+    () => (isGenerating() ? currFile()! : null),
+    (currFile) => {
+      if (currFile) {
+        if (currFile.size > 1024 * 1024 * 10) refDialogLargeFile.show();
+        if (currFile.type.startsWith("video/")) setWorkerShouldShowPreview(true);
+      } else {
+        refDialogLargeFile.hide();
+      }
+    },
+  );
 
   function FormElementsDisplay(props: { isStaticImage: boolean }) {
     const disallowedKeys = ["includePowerPoles", "colorFormat", "outputFormat"];
@@ -601,40 +631,34 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     <div class="hidden">
       {/* This canvas is utility buffer canvas for generation */}
       <canvas
-        ref={(ref) => {
-          onMount(() => {
-            let canvas = ref.transferControlToOffscreen();
-            workerPort.postMessage({ sourceCanvas: { canvas } }, [canvas]);
-          });
-        }}
+        ref={onRefSettled((ref) => {
+          let canvas = ref().transferControlToOffscreen();
+          workerPort.postMessage({ sourceCanvas: { canvas } }, [canvas]);
+        })}
       />
       {/* This canvas is used for resizing by the video worker */}
       <canvas
-        ref={(ref) => {
-          onMount(() => {
-            let canvas = ref.transferControlToOffscreen();
-            workerPort.postMessage({ resizeCanvas: { canvas } }, [canvas]);
-          });
-        }}
+        ref={onRefSettled((ref) => {
+          let canvas = ref().transferControlToOffscreen();
+          workerPort.postMessage({ resizeCanvas: { canvas } }, [canvas]);
+        })}
       />
     </div>,
 
     <KeyboardListener keys={["Enter", "e", "E"]} onKeyDown={() => formRefs.submitButton.click()} />,
 
-    <Background ref={(api) => (refBackground = api)} />,
+    <Background ref={refBackground} />,
 
-    <div classList={{ hidden: !isGenerating() || !showPreview() }}>
+    <div class={{ hidden: !isGenerating() || !showPreview() }}>
       <div class="fixed inset-0 bg-black w-full h-full" />
 
       {/* This canvas renders the preview */}
       <div class="pixel-preview" style={`--columns: ${dimensions()[0]}; --rows: ${dimensions()[1]};`}>
         <canvas
-          ref={(ref) => {
-            onMount(() => {
-              let canvas = ref.transferControlToOffscreen();
-              workerPort.postMessage({ canvas: { canvas } }, [canvas]);
-            });
-          }}
+          ref={onRefSettled((ref) => {
+            let canvas = ref().transferControlToOffscreen();
+            workerPort.postMessage({ canvas: { canvas } }, [canvas]);
+          })}
           class="fixed inset-0 w-full h-full object-contain [image-rendering:pixelated]"
           style={{
             // Make the lamp generation preview update according to rotaton and flip
@@ -673,12 +697,11 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       <video
         ref={refVideo}
         aria-label="Video preview"
-        class="w-full h-full object-contain"
+        class={["w-full h-full object-contain", { "opacity-0": isGenerating() && showPreview() }]}
         autoplay
         muted
         loop
         playsinline
-        classList={{ "opacity-0": isGenerating() && showPreview() }}
       />
     </div>,
 
@@ -687,14 +710,15 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         <div class="mobile-warning">⚠️ Anitorio works best on desktop devices. Features may be limited on mobile.</div>
       </Show>
 
-      <Show when={!streamingAvailable}>
-        <div class="streaming-unavailable-warning">⚠️ Streaming unavailable in this browser. This may cause issues with larger files.</div>
-      </Show>
+      <Loading>
+        <Show when={!streamingAvailable()}>
+          <div class="streaming-unavailable-warning">
+            ⚠️ Streaming unavailable in this browser. This may cause issues with larger files.
+          </div>
+        </Show>
+      </Loading>
 
-      <div
-        class="pointer-events-none text-center shadow-2xl h-22 transition-opacity duration-300"
-        classList={{ "opacity-0": isGenerating() }}
-      >
+      <div class={["pointer-events-none text-center shadow-2xl h-22 transition-opacity duration-300", { "opacity-0": isGenerating() }]}>
         <div class="text-center mt-5 text-6xl font-black text-orange-500 [-webkit-text-stroke:2px_black]">Anitorio</div>
         {/* <div class="text-center mt-1 font-semibold text-gray-400 shadow-2xl text-shadow-black/50">
           An insanely optimised spin-off project from <a href="https://giftor.io">GIFtorio</a>
@@ -702,7 +726,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       </div>
 
       <FactorioDialogDelete
-        ref={(api) => (refDialogLargeFile = api)}
+        ref={refDialogLargeFile}
         cancelTitle="Cancel"
         deleteTitle="Continue Anyway"
         onCancel={() => window.location.reload()}
@@ -719,8 +743,10 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
       </FactorioDialogDelete>
 
       <div
-        class="streaming-unavailable-warning transition-opacity duration-300"
-        classList={{ "opacity-0": !showStreamingWindowWarning(), "opacity-100": showStreamingWindowWarning() }}
+        class={[
+          "streaming-unavailable-warning transition-opacity duration-300",
+          { "opacity-0": !showStreamingWindowWarning(), "opacity-100": showStreamingWindowWarning() },
+        ]}
       >
         ⚠️ Opened a new window to download the file as the download stream appeared to be stuck. If you're on Firefox, try soft refreshing
         the page (Ctrl + R).
@@ -728,7 +754,6 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
     </div>,
 
     <div class="flex flex-col items-center justify-start min-h-screen">
-      <FactorioToasts ref={(api) => (refToasts = api)} />
       <Show when={!isMobile() && colorCounts()}>
         <div class="left-0 top-1/2 -translate-y-1/2 fixed w-120 h-100 bg-gray-600/50 p-5 z-100" style={{ "backdrop-filter": "blur(7px)" }}>
           <Show when={colorCounts()!.isFinal} fallback={<h2>Color Counts</h2>}>
@@ -737,119 +762,113 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
           <div class="grid grid-cols-2 gap-x-8 gap-y-2">
             <For each={colorCounts()!.colorCounts}>
-              {({ color, count }, i) => {
-                return (
-                  <div class="flex gap-2 items-center">
-                    <div class="w-5 shrink-0 text-right text-white">
-                      #<span class="font-bold">{i() + 1}</span>
-                    </div>
-                    <div class="group relative">
-                      <div class="w-5 h-5 aspect-square rounded-full border border-black" style={{ background: color }}></div>
-                      <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
-                        rgb(
-                        {color
-                          .match(/[a-f\d]{2}/gi)!
-                          .map((x) => Number.parseInt(x, 16))
-                          .join(",")}
-                        ), appears <span class="font-bold text-tan-500">{BigInt(count).toLocaleString()}</span> times
-                      </div>
-                    </div>
-                    <div class="font-mono text-white text-sm">{color}</div>
-                    <div class="w-13 shrink-0 text-right font-bold text-tan-500">
-                      {(Number((BigInt(count) * BigInt(10000)) / BigInt(colorCounts()!.totalCount)) / 100).toFixed(2)}%
+              {({ color, count }, i) => (
+                <div class="flex gap-2 items-center">
+                  <div class="w-5 shrink-0 text-right text-white">
+                    #<span class="font-bold">{i() + 1}</span>
+                  </div>
+                  <div class="group relative">
+                    <div class="w-5 h-5 aspect-square rounded-full border border-black" style={{ background: color }}></div>
+                    <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
+                      rgb(
+                      {color
+                        .match(/[a-f\d]{2}/gi)!
+                        .map((x) => Number.parseInt(x, 16))
+                        .join(",")}
+                      ), appears <span class="font-bold text-tan-500">{BigInt(count).toLocaleString()}</span> times
                     </div>
                   </div>
-                );
-              }}
+                  <div class="font-mono text-white text-sm">{color}</div>
+                  <div class="w-13 shrink-0 text-right font-bold text-tan-500">
+                    {(Number((BigInt(count) * BigInt(10000)) / BigInt(colorCounts()!.totalCount)) / 100).toFixed(2)}%
+                  </div>
+                </div>
+              )}
             </For>
           </div>
         </div>
       </Show>
 
-      <FactorioDialog ref={refDialogAdvanced}>
-        <DraggableContainer class="panel-container flex pt-2!">
-          <div class="panel form flex-shrink-0">
-            <div class="flex items-center justify-between h-6 mb-4">
-              <div class="text-tan-500 font-semibold text-xl shrink-0">Advanced Options</div>
-              <DraggableContainer.DragHandle class="handle cursor-pointer ml-5 flex-1 min-w-0" />
-              <div class="mr-2" />
+      <FactorioDialog ref={setDialogAdvanced}>
+        <DraggableContainer class="panel-container flex w-100">
+          <div class="panel form flex-shrink-0 w-full">
+            <FactorioDraggableHeader title="Advanced Options">
               {/* <button class="button button-red icon-button w-8 h-8 self-start" type="button">
-                  ↻
-                </button> */}
-            </div>
+                ↻
+              </button> */}
+            </FactorioDraggableHeader>
 
             <div class="panel-inset-light px-3 pt-2 py-1 shadow-md w-full max-w-md overflow-y-auto" style={{ "max-height": "50vh" }}>
-              <FormElement key="includePowerPoles" value={FORM_ELEMENTS.includePowerPoles} />
+              <Loading>
+                <FormElement key="includePowerPoles" value={FORM_ELEMENTS.includePowerPoles} />
+              </Loading>
 
-              <Show when={signalPreset()}>
-                <FactorioSelect
-                  name="Pole Quality"
-                  key="includePowerPoles"
-                  title="The quality level of the power poles."
-                  disabled={!formData.includePowerPoles}
-                  options={
-                    (signalPreset()!.qualities.length && [
-                      ["<default>", { name: "(Default)", tooltip: `Alias for "${signalPreset()!.qualities[0]}"` }],
-                      ...signalPreset()!.qualities.map((q) => {
-                        const poleData = signalPreset()!.electric_poles;
-                        const targetName = formData.powerPoleName;
-                        const { supply_area_distance: dist } = (
-                          poleData.find((d) => d.name === targetName) ?? poleData[0]!
-                        ).supply_area_distances.find((v) => v.quality === q)!;
+              <Loading>
+                <Show when={signalPreset()}>
+                  <FactorioSelect
+                    name="Pole Quality"
+                    key="powerPoleQuality"
+                    title="The quality level of the power poles."
+                    disabled={!formData.includePowerPoles}
+                    options={
+                      (signalPreset()!.qualities.length && [
+                        ["<default>", { name: "(Default)", tooltip: `Alias for "${signalPreset()!.qualities[0]}"` }],
+                        ...signalPreset()!.qualities.map((q) => {
+                          const poleData = signalPreset()!.electric_poles;
+                          const targetName = formData.powerPoleName;
+                          const { supply_area_distance: dist } = (
+                            poleData.find((d) => d.name === targetName) ?? poleData[0]!
+                          ).supply_area_distances.find((v) => v.quality === q)!;
 
-                        const tooltip = `${dist * 2}x${dist * 2} Supply area`;
-                        return [q, { name: kebabCaseToSentenceCase(q), tooltip }] as const;
-                      }),
-                    ]) ||
-                    []
-                  }
-                  tooltip="The quality level of the power poles."
-                  splash={
-                    signalPreset()!.qualities.length === 0
-                      ? "Irrelevant for the current signal preset."
-                      : `Above values are for the ${kebabCaseToSentenceCase(formData.powerPoleName)}.`
-                  }
-                  initialValue={formData.powerPoleQuality ?? "<default>"}
-                  onChange={(v) => setFormData("powerPoleQuality", v as any)}
-                />
-                <FactorioSelect
-                  name="Pole Type"
-                  key="powerPoleName"
-                  disabled={!formData.includePowerPoles}
-                  options={signalPreset()!.electric_poles.map(({ name, supply_area_distances: dists, ...p }) => {
-                    const targetQual = formData.powerPoleQuality;
-                    const dist = (dists.find((d) => !targetQual || d.quality === targetQual) ?? dists[0])?.supply_area_distance;
-                    const tooltip = `${dist * 2}x${dist * 2} Supply area, ${p.tile_width}x${p.tile_height} Footprint`;
-                    return [name, { name: kebabCaseToSentenceCase(name), tooltip }] as const;
-                  })}
-                  tooltip="The name of the electric pole entity to use to power the blueprint."
-                  splash={
-                    signalPreset()!.electric_poles.length === 0
-                      ? "Irrelevant for current signal preset."
-                      : `Above values are for the "${kebabCaseToSentenceCase(formData.powerPoleQuality!)}" quality.`
-                  }
-                  initialValue={formData.powerPoleName}
-                  onChange={(v) => setFormData("powerPoleName", v as any)}
-                />
-              </Show>
+                          const tooltip = `${dist * 2}x${dist * 2} Supply area`;
+                          return [q, { name: kebabCaseToSentenceCase(q), tooltip }] as const;
+                        }),
+                      ]) ||
+                      []
+                    }
+                    tooltip="The quality level of the power poles."
+                    splash={
+                      signalPreset()!.qualities.length === 0
+                        ? "Irrelevant for the current signal preset."
+                        : `Above values are for the ${kebabCaseToSentenceCase(formData.powerPoleName)}.`
+                    }
+                    initialValue={formData.powerPoleQuality ?? "<default>"}
+                    onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleQuality: v }))}
+                  />
+                  <FactorioSelect
+                    name="Pole Type"
+                    key="powerPoleName"
+                    disabled={!formData.includePowerPoles}
+                    options={signalPreset()!.electric_poles.map(({ name, supply_area_distances: dists, ...p }) => {
+                      const targetQual = formData.powerPoleQuality;
+                      const dist = (dists.find((d) => !targetQual || d.quality === targetQual) ?? dists[0])?.supply_area_distance;
+                      const tooltip = `${dist * 2}x${dist * 2} Supply area, ${p.tile_width}x${p.tile_height} Footprint`;
+                      return [name, { name: kebabCaseToSentenceCase(name), tooltip }] as const;
+                    })}
+                    tooltip="The name of the electric pole entity to use to power the blueprint."
+                    splash={
+                      signalPreset()!.electric_poles.length === 0
+                        ? "Irrelevant for current signal preset."
+                        : `Above values are for the "${kebabCaseToSentenceCase(formData.powerPoleQuality!)}" quality.`
+                    }
+                    initialValue={formData.powerPoleName}
+                    onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleName: v }))}
+                  />
+                </Show>
+              </Loading>
 
-              <FormElementsDisplay isStaticImage={isStaticImage()} />
+              <Loading fallback="">
+                <FormElementsDisplay isStaticImage={isStaticImage()} />
+              </Loading>
 
               <hr class="my-2" />
               <h2>Advanced</h2>
 
-              <Show when={signalPreset()}>
-                <SignalSelectors
-                  values={{
-                    f: { type: "virtual", name: "signal-F", quality: "normal" },
-                    p: { type: "virtual", name: "signal-P", quality: "normal" },
-                    s: { type: "virtual", name: "signal-S", quality: "normal" },
-                    t: { type: "virtual", name: "signal-T", quality: "normal" },
-                  }}
-                  signalData={signalPreset()!}
-                  onChange={(v) => setTimingSignals(v)}
-                />
-              </Show>
+              <Loading>
+                <Show when={signalPreset()}>
+                  <SignalSelectors values={timingSignals()} signalData={signalPreset()!} setValues={setTimingSignals} />
+                </Show>
+              </Loading>
 
               <hr class="my-2" />
               <h2>Data</h2>
@@ -862,20 +881,20 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
       <hr class="h-[20vh]" />
 
-      <DraggableContainer class="panel-container flex" center={refDialogAdvanced.isOpen()}>
-        <div classList={{ hidden: refDialogAdvanced.isOpen() || isGenerating() }} class="panel form flex-shrink-0">
-          <div class="flex items-center justify-between h-6 mb-4">
-            <div class="text-tan-500 font-semibold text-xl m-0 leading-none h-6">GIF/WebP to blueprint</div>
-            <DraggableContainer.DragHandle class="handle cursor-pointer h-6! w-35!" />
+      <DraggableContainer class="panel-container flex" center={!!dialogAdvanced()?.isOpen()}>
+        <div class={["panel form flex-shrink-0", { hidden: dialogAdvanced()?.isOpen() || isGenerating() }]}>
+          <FactorioDraggableHeader title="GIF/WebP to blueprint">
             <div
-              class="w-6 h-6 flex items-center content-center justify-center"
-              classList={{
-                "panel-inset-orange": refDialogAdvanced.isOpen(),
-                "text-black": refDialogAdvanced.isOpen(),
-                "panel-inset-light": !refDialogAdvanced.isOpen(),
-                "text-white": !refDialogAdvanced.isOpen(),
-              }}
-              onClick={() => refDialogAdvanced.toggle()}
+              class={[
+                "w-6 h-6",
+                {
+                  "panel-inset-orange": dialogAdvanced()?.isOpen(),
+                  "text-black": dialogAdvanced()?.isOpen(),
+                  "panel-inset-light": !dialogAdvanced()?.isOpen(),
+                  "text-white": !dialogAdvanced()?.isOpen(),
+                },
+              ]}
+              onClick={() => dialogAdvanced()?.toggle()}
             >
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                 <path
@@ -886,14 +905,14 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
               </svg>
             </div>
-          </div>
+          </FactorioDraggableHeader>
 
           <form onSubmit={handleSubmit} id="main" class="panel-inset-light p-2 rounded shadow-md w-full min-w-100 max-w-md">
             <div class="mb-4 flex items-center justify-between w-full">
               {/* File Input */}
               <div class="factorio-form-element w-full">
                 <input
-                  ref={(el) => (formRefs.fileInput = el)}
+                  ref={formRefs.fileInput}
                   class="hidden"
                   type="file"
                   id="gifInput"
@@ -913,10 +932,10 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
 
                 <label
                   for="gifInput"
-                  class=" inline-flex items-center justify-center button w-full cursor-pointer h-12! px-2"
-                  classList={{
-                    "button-green": !currFile(),
-                  }}
+                  class={[
+                    "inline-flex items-center justify-center button w-full cursor-pointer h-12! px-2",
+                    { "button-green": !currFile() },
+                  ]}
                 >
                   {currFile() ? "Change File" : "Choose file"}
 
@@ -936,7 +955,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
             </Show>
 
             {/* Max Size Input */}
-            <div class="mt-5 flex items-center justify-between factorio-form-element" aria-disabled={formData.mode !== "full"}>
+            <div class="mt-5 flex items-center justify-between factorio-form-element" aria-disabled={toAria(formData.mode !== "full")}>
               <label class="text-white-500" for="maxsize">
                 Max Size
                 <FactorioTooltip
@@ -947,11 +966,11 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
               </label>
 
               <input
-                ref={(el) => (formRefs.maxsize = el)}
+                ref={formRefs.maxsize}
                 class="bg-gray-100 focus:bg-tan-500 w-24 px-3 py-2 border rounded focus:outline-none focus:ring"
                 type="number"
                 id="maxsize"
-                onInput={(e) => setFormData("maxSize", +e.target.value)}
+                onInput={(e) => setFormData((s) => Object.assign(s, { maxSize: +e.target.value }))}
                 value={formData.maxSize}
                 min="2"
                 max="7680"
@@ -963,7 +982,10 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
               <FormElement key="customWidth" value={FORM_ELEMENTS.customWidth} />
             </Show>
 
-            <SignalPresetSelect setSignalPreset={setSignalPreset} setSignalPresetRaw={setSignalPresetRaw} showToast={showToast} />
+            <Loading>
+              <SignalPresetSelect setSignalPreset={setSignalPreset} setSignalPresetRaw={setSignalPresetRaw} showToast={showToast} />
+            </Loading>
+
             <For each={["outputFormat"]}>{(k) => <FormElement key={k} value={FORM_ELEMENTS[k as keyof typeof FORM_ELEMENTS]} />}</For>
 
             <Show when={isStaticImage()} fallback={<FormElement key="colorFormat" value={FORM_ELEMENTS["colorFormat"]} />}>
@@ -979,7 +1001,7 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
             {/* Advanced Settings and Submit Buttons */}
             <div>
               <div class="flex items-center justify-between">
-                <button class="button bg-gray-100 px-4" type="button" onClick={() => refDialogAdvanced.toggle()}>
+                <button class="button bg-gray-100 px-4" type="button" onClick={() => dialogAdvanced()?.toggle()}>
                   Settings
                 </button>
               </div>
@@ -988,12 +1010,11 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
             <hr class="mb-4" />
 
             <button
-              class="button button-green w-full h-12!"
-              ref={(el) => (formRefs.submitButton = el)}
+              class={["button button-green w-full h-12!", { disabled: !currFile() }]}
+              ref={formRefs.submitButton}
               id="submit"
               title={currFile() ? "Start blueprint generation" : "Please select a file first."}
               type="submit"
-              classList={{ disabled: !currFile() }}
             >
               Generate
             </button>
@@ -1018,26 +1039,32 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
         </div>
 
         {/* Blueprint Status Section */}
-        <div ref={(el) => (formRefs.blueprintStatus = el)} classList={{ hidden: !isGenerating() }} class="panel w-full min-w-[384px] ">
-          <div class="progress-container" ref={(el) => (formRefs.progressContainer = el)} id="progressContainer">
-            <p ref={(el) => (formRefs.progressStatus = el)} id="progressStatus" class="progress-status text-tan-500">
+        <div ref={formRefs.blueprintStatus} class={["panel w-full min-w-[384px]", { hidden: !isGenerating() }]}>
+          <div class="progress-container" ref={formRefs.progressContainer} id="progressContainer">
+            <p ref={formRefs.progressStatus} id="progressStatus" class="progress-status text-tan-500">
               Starting...
             </p>
             <div class="progress-bar-container">
               <div class="progress-bar-wrapper">
-                <div ref={(el) => (formRefs.progressBar = el)} id="progressBar" class="progress-bar"></div>
+                <div ref={formRefs.progressBar} id="progressBar" class="progress-bar"></div>
               </div>
             </div>
 
             <div class="my-5" />
-            <button type="button" class="button w-full" onClick={() => setShowPreview((v) => !v)}>
+            <button type="button" class="button w-full" onClick={() => showPreview.set((v) => !v)}>
               Click to {showPreview() ? "hide" : "show"} preview
             </button>
           </div>
-          <div ref={(el) => (formRefs.blueprintResult = el)} id="blueprintResult" class="p-3 mb-3" classList={{ hidden: !isGenerating() }}>
-            <h2>Blueprint Download</h2>
+        </div>
+      </DraggableContainer>
+
+      <FactorioDialog open={!!blueprintMetadata()} onClose={() => setIsGenerating(false)}>
+        <DraggableContainer class="panel-container flex" center={!!blueprintMetadata()}>
+          <div id="blueprintResult" class="p-3 mb-3 panel">
+            <FactorioDraggableHeader title="Blueprint Download" />
+
             <div
-              ref={(el) => (formRefs.responseText = el)}
+              ref={formRefs.responseText}
               id="responseText"
               class="panel-inset-light text-gray-100 p-3 border rounded mb-6 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all h-32"
             ></div>
@@ -1062,8 +1089,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
               </p>
             </div>
           </div>
-        </div>
-      </DraggableContainer>
+        </DraggableContainer>
+      </FactorioDialog>
 
       <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300">
         <a href="https://github.com/crkit-chan/anitorio" class="pr-8" target="_blank" rel="noopener noreferrer">
@@ -1107,6 +1134,8 @@ export default function App({ ref, streamingAvailable, workerPort }: AppProps) {
           </div>
         </Show>
       </footer>
+
+      <FactorioToasts ref={refToasts} />
     </div>,
   ];
 }

@@ -1,5 +1,6 @@
-import { type JSX, createContext, createEffect, createSignal, onCleanup, onMount, useContext } from "solid-js";
-import { FactorioDialogContext } from "./FactorioDialog";
+import type { JSX } from "@solidjs/web/jsx-runtime";
+import { createContext, createEffect, createSignal, onSettled, useContext } from "solid-js";
+import { FactorioDialogContext } from "./FactorioDialog.tsx";
 
 interface DragContextValue {
   onPointerDown: JSX.EventHandler<HTMLElement, PointerEvent>;
@@ -13,19 +14,7 @@ const DragContext = createContext<DragContextValue>();
 function DragHandle(props: JSX.HTMLAttributes<HTMLDivElement>) {
   const context = useContext(DragContext);
   if (!context) throw new Error("DragHandle must be inside DraggableContainer");
-
-  return (
-    <div
-      {...context}
-      {...props}
-      classList={{
-        "cursor-grab": true,
-        "touch-none": true,
-        "active:cursor-grabbing": true,
-      }}
-      class={props.class}
-    />
-  );
+  return <div {...context} {...props} class={["cursor-grab touch-none active:cursor-grabbing", props.class]} />;
 }
 
 interface DraggableContainerProps {
@@ -80,18 +69,20 @@ export default function DraggableContainer(props: DraggableContainerProps) {
     return setPosition({ x: rect.left, y: rect.top });
   }
 
-  createEffect(() => (props.autoCenter ?? true) && dialog?.isOpen() && centerPosition());
-  // createEffect(() => props.center && setPosition(originalPos!));
+  createEffect(
+    () => ({ autoCenter: props.autoCenter, isOpen: dialog?.isOpen() }),
+    ({ autoCenter, isOpen }) => {
+      (autoCenter ?? true) && (isOpen ?? true) && centerPosition();
+    },
+  );
 
-  onMount(() => {
-    if (!position()) {
-      originalPos = resetPosition();
-    }
+  onSettled(() => {
+    originalPos = resetPosition();
+    return () => (drag = undefined);
   });
-  onCleanup(() => (drag = undefined));
 
   return (
-    <DragContext.Provider value={{ onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp }}>
+    <DragContext value={{ onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp }}>
       <div class="flex w-full h-full justify-center">
         <div
           ref={refContainer}
@@ -105,7 +96,7 @@ export default function DraggableContainer(props: DraggableContainerProps) {
           {props.children}
         </div>
       </div>
-    </DragContext.Provider>
+    </DragContext>
   );
 }
 DraggableContainer.DragHandle = DragHandle;

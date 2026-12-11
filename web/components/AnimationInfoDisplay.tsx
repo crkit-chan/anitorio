@@ -1,8 +1,8 @@
-import { AnimationInfo } from "@/animationInfo";
-import { formatDuration, formatFileSize } from "@/utils";
+import { AnimationInfo } from "@/animationInfo.ts";
+import { formatDuration, formatFileSize } from "@/utils.ts";
 import { Show } from "solid-js";
 
-export default function AnimationInfoDisplay(props: Partial<AnimationInfo> & { file: File | null }) {
+export default function AnimationInfoDisplay(props: Partial<AnimationInfo> & { file?: File }) {
   return (
     <div class="text-gray-300">
       <div class="flex items-center justify-between">

@@ -1,15 +1,26 @@
 import path from "node:path";
 import { defineConfig as viteDefineConfig, type UserConfig, type UserConfigFn } from "vite";
-import solidPlugin from "vite-plugin-solid";
-import { viteStaticCopy } from "vite-plugin-static-copy";
 
 /** Typescript utility that types the return value of defineConfig() */
 function defineConfig<T extends UserConfigFn>(config: T): T {
   return viteDefineConfig(config) as T;
 }
 
-export default defineConfig(async ({}) => {
-  const root = path.resolve();
+export default defineConfig(async ({ command }) => {
+  const [{ default: solid }, { viteStaticCopy }, { default: tailwindcss }] = await Promise.all([
+    import("@solidjs/vite-plugin"),
+    import("vite-plugin-static-copy"),
+    import("@tailwindcss/vite"),
+  ]);
+
+  const excludeList = [
+    `**/.rustfmt.toml`,
+    `**/Cargo.toml`,
+    `${import.meta.dirname}/.cargo/**`,
+    `${import.meta.dirname}/scripts/**`,
+    `${import.meta.dirname}/src/**`,
+    `${import.meta.dirname}/target*/**`,
+  ];
 
   return {
     appType: "mpa",
@@ -23,28 +34,56 @@ export default defineConfig(async ({}) => {
         timestamp: JSON.stringify(new Date().toISOString()),
       },
     } as const,
-    optimizeDeps: { include: ["mediabunny"] },
+    optimizeDeps: {
+      holdUntilCrawlEnd: false,
+      include: ["fflate"],
+    },
     plugins: [
-      solidPlugin(),
-      viteStaticCopy({ targets: [{ src: "robots.txt", dest: "." }] }),
+      tailwindcss(),
+
+      solid({
+        solid: {
+          sourceNames: {
+            bindings: command === "serve",
+            components: command === "serve",
+            locations: command === "serve",
+            primitives: command === "serve",
+          },
+        },
+      }),
+
       viteStaticCopy({
         targets: [
+          { src: "robots.txt", dest: "." },
           { src: "node_modules/@hevcjs/core/dist/transcode-worker.js", dest: "." },
           { src: "node_modules/@hevcjs/core/dist/wasm/hevc-decode.js", dest: "." },
           { src: "node_modules/@hevcjs/core/dist/wasm/hevc-decode.wasm", dest: "." },
         ],
       }),
     ],
-    preview: { headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" } },
-    resolve: { alias: { "@": path.resolve(import.meta.dirname, "web") } },
+    preview: {
+      headers: {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+      },
+    },
+    resolve: {
+      alias: {
+        "@anitorio_wasm": path.join(import.meta.dirname, "pkg", "anitorio_wasm.js"),
+        "@": path.join(import.meta.dirname, "web"),
+      },
+    },
     server: {
-      headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" },
+      headers: {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+      },
       host: "0.0.0.0",
       port: 3000,
-      watch: (() => {
-        const excludeList = [`${root}/scripts/**`, `${root}/src/**`, `${root}/target*/**`];
-        return { exclude: excludeList, ignored: excludeList };
-      })(),
+      warmup: {
+        clientFiles: ["./web/App.tsx"],
+      },
+      watch: { exclude: excludeList, ignored: excludeList },
     },
     worker: { format: "es" },
   } as const satisfies UserConfig;

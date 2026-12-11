@@ -1,26 +1,20 @@
-import type { SignalID } from "@/../pkg/anitorio_wasm";
-import FactorioSelect from "@/components/FactorioSelect";
-import FactorioTooltip from "@/components/FactorioTooltip";
-import { SignalData } from "@/data";
-import { useErrM } from "@/utils";
-import { createEffect, createSignal } from "solid-js";
+import FactorioSelect from "@/components/FactorioSelect.tsx";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
+import { SignalData } from "@/data.ts";
+import { useErrM } from "@/utils.ts";
+import type { SignalID } from "@anitorio_wasm";
 
 export interface SignalSelectorProps {
   allowedTypeMap: Map<string, string[]>;
-  onChange(v: SignalID): void;
-  otherValues: SignalID[];
+  hasSignal(s: SignalID): boolean;
+  setValue(v: SignalID): void;
   signalData: SignalData;
-  value: SignalID;
+  value(): SignalID;
 }
 export function SignalSelector(props: SignalSelectorProps) {
-  const [currValue, setCurrValue] = createSignal(props.value);
-
-  createEffect(() => props.onChange(currValue()));
-
-  function hasSignal(signal: SignalID) {
-    const { type, name, quality } = signal;
-    return props.otherValues.find((v) => v.type === type && v.name === name && v.quality === quality);
-  }
+  const setValue = (update: (prev: SignalID) => SignalID) => {
+    props.setValue(update(props.value()));
+  };
 
   return (
     <div class="flex flex-col w-full">
@@ -34,7 +28,7 @@ export function SignalSelector(props: SignalSelectorProps) {
           list="signals"
           type="text"
           placeholder="<type>.<name>"
-          value={`${currValue().type}.${currValue().name}`}
+          value={`${props.value().type}.${props.value().name}`}
           onInput={(evt) => {
             evt.preventDefault();
 
@@ -55,21 +49,21 @@ export function SignalSelector(props: SignalSelectorProps) {
               );
             } else if (!props.allowedTypeMap.get(type)!.includes(name)) {
               errM.report(`Signal "${type}.${name}" does not exist.`);
-            } else if (hasSignal({ ...currValue(), type, name })) {
-              errM.report(`Duplicate signal "${type}.${name} with quality ${currValue().quality}"`);
+            } else if (props.hasSignal({ ...props.value(), type, name })) {
+              errM.report(`Duplicate signal "${type}.${name} with quality ${props.value().quality}"`);
             }
             if (!errM.test()) return;
 
-            setCurrValue((prev) => ({ ...prev, name, type }));
+            setValue((prev) => ({ ...prev, name, type }));
           }}
         />
       </div>
 
       <FactorioSelect
-        initialValue={currValue().quality}
+        initialValue={props.value().quality}
         key="quality"
         name="Quality"
-        onChange={(quality) => setCurrValue((prev) => ({ ...prev, quality }))}
+        onChange={(quality) => setValue((prev) => ({ ...prev, quality }))}
         options={props.signalData.qualities.map((v) => [v, { name: v, tooltip: `Maps to the internal quality "${v}".` }])}
       />
     </div>
