@@ -60,6 +60,7 @@ dependencies = [
  "indexmap",
  "itoa",
  "js-sys",
+ "json-cursor",
  "kiddo",
  "ordered-float",
  "paste",
@@ -797,6 +798,10 @@ dependencies = [
  "futures-util",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "json-cursor"
+version = "0.1.0"
 
 [[package]]
 name = "kiddo"

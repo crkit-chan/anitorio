@@ -42,6 +42,7 @@ imagequant = { version = "4.4.1", default-features = false, features = ["std"] }
 image-webp = "0.2.4"
 indexmap = { version = "2", features = ["serde"] }
 js-sys = "0.3.77"
+json-cursor = { version = "0.1.0", features = ["unsafe"] }
 kiddo = { version = "6.3.1", optional = true, default-features = false, features = [
     "fixed",
     "simd",
@@ -132,3 +133,4 @@ __ = [] # Utility, this should never be enabled.
 gif-dispose = { path = "src/vendored/gif-dispose" }
 gzp = { path = "src/vendored/gzp" }
 imagequant = { path = "src/vendored/libimagequant" }
+json-cursor = { path = "src/vendored/json-cursor" }

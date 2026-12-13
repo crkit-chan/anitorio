@@ -4,12 +4,15 @@ import { ChunkWriter, DefaultFileDBChunkStore } from "@/db.ts";
 import "@/index.css";
 import { nullify } from "@/utils.ts";
 import { render } from "@solidjs/web";
+import { inject } from "@vercel/analytics";
 import { Errored, Show } from "solid-js";
 
 if (import.meta.env.DEV && false) {
   const { attribution } = await import("solid-js/attribution");
   attribution.enable();
 }
+
+inject();
 
 const STREAMSAVER_MITM_SRC = `${import.meta.env.BASE_URL}streamsaver/mitm.html`;
 
@@ -227,3 +230,31 @@ console.log(
     return `color: hsl(${(i * 360) / 19}, 100%, 60%); font-size: 32px; font-weight: 900; ${glow ? "text-shadow: 0 0 8px currentColor;" : ""}`;
   }),
 );
+{
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="g">
+      <stop offset="0%" stop-color="#00d4ff"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <circle cx="80" cy="80" r="55" fill="none" stroke="#333" stroke-width="10"/>
+  <circle cx="80" cy="80" r="55" fill="none" stroke="url(#g)" stroke-width="10"
+    stroke-dasharray="100 250" stroke-linecap="round">
+    <animateTransform attributeName="transform" type="rotate"
+      from="0 80 80" to="360 80 80" dur="2s" repeatCount="indefinite"/>
+  </circle>
+  <text x="80" y="85" fill="white" text-anchor="middle" font-size="14">ANIMATED</text>
+</svg>`;
+
+  const dataUri = `data:image/svg+xml;base64,${btoa(svg)}`;
+
+  console.log(
+    "%c ",
+    `
+  font-size: 160px;
+  padding: 80px;
+  background: url("${dataUri}") center / contain no-repeat;
+`,
+  );
+}
