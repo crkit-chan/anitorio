@@ -1,9 +1,7 @@
-import { BlueprintArgs, ImageArgs } from "@/../pkg/anitorio_wasm";
 import FORM_ELEMENTS from "@/formElements.json";
 import _INITIAL_VALUES from "@/initialValues.json";
-import { Ajv, JSONSchemaType } from "ajv";
-
-export { FORM_ELEMENTS };
+import type { BlueprintArgs, ImageArgs } from "@anitorio_wasm";
+import type { JSONSchemaType, ValidateFunction } from "ajv";
 
 // Constants
 export const DEFAULT_SIGNAL_PRESET = "base-2.0.77";
@@ -69,10 +67,12 @@ const SIGNAL_DATA_SCHEMA = {
   },
   required: ["signals", "qualities", "electric_poles"],
 } satisfies JSONSchemaType<SignalData>;
-const ajv = new Ajv();
 
 export function setInitialValues(values: object) {
-  localStorage.setItem(FORM_DATA_KEY, JSON.stringify(values));
+  setInitialValuesJSON(JSON.stringify(values));
+}
+export function setInitialValuesJSON(json: string) {
+  localStorage.setItem(FORM_DATA_KEY, json);
 }
 export function getInitialValues(): typeof _INITIAL_VALUES &
   Pick<BlueprintArgs, "outputFormat"> &
@@ -107,4 +107,24 @@ export function getInitialValues(): typeof _INITIAL_VALUES &
   return { ...(_INITIAL_VALUES as any) };
 }
 
-export const validateSignalData = ajv.compile(SIGNAL_DATA_SCHEMA);
+let validateSignalDataPromise: Promise<ValidateFunction<SignalData>> | undefined;
+
+export class CustomAjvError<T> extends Error {
+  constructor(public validate: ValidateFunction<T>) {
+    super(validate.errors?.map((e) => `${e.instancePath || "/"}: ${e.message}`).join("\n"));
+    this.name = "CustomAjvError";
+  }
+}
+
+export async function validateSignalData(data: unknown): Promise<SignalData> {
+  const validate = await (validateSignalDataPromise ??= (async () => {
+    const { default: Ajv } = await import("ajv");
+    const ajv = new Ajv();
+    return ajv.compile(SIGNAL_DATA_SCHEMA);
+  })());
+
+  if (!validate(data)) throw new CustomAjvError(validate);
+  return data;
+}
+
+export { FORM_ELEMENTS };

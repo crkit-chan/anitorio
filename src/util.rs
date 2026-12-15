@@ -1,5 +1,18 @@
-use glam::{DVec2, IVec2, dvec2};
 use wasm_bindgen::prelude::*;
+
+use crate::prelude::*;
+
+#[wasm_bindgen(inline_js = "export function new_data_view() { return new DataView(...arguments) }")]
+extern "C" {
+    fn new_data_view(buffer: &JsValue, offset: usize, length: usize) -> js_sys::DataView;
+}
+
+#[must_use]
+pub fn wasm_data_view<T>(data: &[T]) -> js_sys::DataView {
+    let mem: js_sys::WebAssembly::Memory = wasm_bindgen::memory().unchecked_into();
+    let len = core::mem::size_of_val(data);
+    new_data_view(&mem.buffer(), data.as_ptr() as usize, len)
+}
 
 pub fn bounding_box_midpoints(min: DVec2, max: DVec2) -> impl Iterator<Item = DVec2> {
     (min.y as i32..max.y as i32).flat_map(move |y| {
@@ -47,17 +60,6 @@ where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
 #[must_use]
 pub fn now_ms() -> f64 {
     js_sys::Date::now()
-}
-
-pub type WasmSharedMemory = js_sys::Object;
-pub fn wasm_shared_memory(data: &[u8]) -> Result<WasmSharedMemory, JsError> {
-    let obj = js_sys::Object::new();
-
-    obj.reflect_set("memory", wasm_bindgen::memory())?;
-    obj.reflect_set("ptr", js_sys::Number::from(data.as_ptr() as u32))?;
-    obj.reflect_set("len", js_sys::Number::from(data.len() as u32))?;
-
-    Ok(obj)
 }
 
 #[derive(serde::Deserialize)]
@@ -113,6 +115,8 @@ pub trait JsCall<T: js_sys::JsFunction>: Into<js_sys::Function<T>> + Clone {
 impl<T: js_sys::JsFunction, S: Into<js_sys::Function<T>> + Clone> JsCall<T> for S {}
 
 pub trait OptionJsExt<T> {
+    /// Unwraps the [`Option<T>`], returning a [`Result<T, JsError>`] with the
+    /// specified error message,
     fn ok_or_js_err(self, prefix: &str) -> Result<T, JsError>;
 }
 impl<T> OptionJsExt<T> for Option<T> {
@@ -163,6 +167,47 @@ pub const unsafe fn raw_value_from_buf(buf: &[u8]) -> &serde_json::value::RawVal
 
     // SAFETY: RawValue is #[repr(transparent)] over str.
     unsafe { &*(std::ptr::from_ref::<str>(json) as *const serde_json::value::RawValue) }
+}
+
+pub const U8_HEX_STR_LOOKUP: [u8; 512] = {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
+    let mut lookup = [0; 512];
+    let mut i = 0;
+
+    while i < 256 {
+        lookup[i * 2] = HEX[i >> 4];
+        lookup[i * 2 + 1] = HEX[i & 0xf];
+        i += 1;
+    }
+
+    lookup
+};
+
+#[inline]
+#[must_use]
+pub const fn rgba_to_hex_bytes(rgba: [u8; 4]) -> [u8; 9] {
+    let mut output = [0_u8; 9];
+    output[0] = b'#';
+
+    let mut i = 0;
+    while i < 4 {
+        let offset = rgba[i] as usize * 2; // Doubled because the lookup returns two characters
+        output[i * 2 + 1] = U8_HEX_STR_LOOKUP[offset];
+        output[i * 2 + 2] = U8_HEX_STR_LOOKUP[offset + 1];
+        i += 1;
+    }
+
+    output
+}
+
+#[inline]
+#[must_use]
+pub fn rgba_to_hex_owned(rgba: [u8; 4]) -> String {
+    let bytes = rgba_to_hex_bytes(rgba);
+
+    // SAFETY: Contains only ASCII characters.
+    unsafe { core::str::from_utf8_unchecked(&bytes).to_owned() }
 }
 
 #[inline]

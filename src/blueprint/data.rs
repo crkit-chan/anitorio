@@ -2,25 +2,31 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use indexmap::IndexSet;
-use serde::{Deserialize, Serialize};
+use json_cursor::{Cursor, opts};
 
 use super::prelude::*;
 use crate::prelude::*;
 
+const OPTS: u128 = opts::NO_CHECK | opts::NO_WHITESPACE;
+
+type FixedState = foldhash::fast::FixedState;
+type InternedStrings = HashSet<RC<str>, FixedState>;
+type SignalRepr = (RC<str>, RC<str>);
+
 #[thread_local]
 static PROTOTYPE_DATA: RefCell<PrototypeData> = RefCell::new(PrototypeData {
-    blacklist_signals: HashSet::with_hasher(foldhash::fast::FixedState::with_seed(42)),
+    blacklist_signals: HashSet::with_hasher(FixedState::with_seed(0)),
     electric_poles:    Vec::new(),
-    signals:           IndexSet::with_hasher(foldhash::fast::FixedState::with_seed(42)),
+    signals:           IndexSet::with_hasher(FixedState::with_seed(0)),
 });
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct ElectricPoleSupplyAreaDistancePrototypeData {
     pub quality:              RC<str>,
     pub supply_area_distance: f64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct ElectricPolePrototypeData {
     pub name:                  RC<str>,
     pub supply_area_distances: Box<[ElectricPoleSupplyAreaDistancePrototypeData]>,
@@ -30,9 +36,9 @@ pub struct ElectricPolePrototypeData {
 
 #[derive(Clone)]
 pub struct PrototypeData {
-    pub blacklist_signals: HashSet<RC<SignalID>, foldhash::fast::FixedState>,
+    pub blacklist_signals: HashSet<RC<SignalID>, FixedState>,
     pub electric_poles:    Vec<ElectricPolePrototypeData>,
-    pub signals:           IndexSet<RC<SignalID>, foldhash::fast::FixedState>,
+    pub signals:           IndexSet<RC<SignalID>, FixedState>,
 }
 
 const DEFAULT_SIGNALS: &[(&str, &[&str])] = &[
@@ -40,95 +46,242 @@ const DEFAULT_SIGNALS: &[(&str, &[&str])] = &[
     ("virtual", &[EACH]),
 ];
 
-/// Loads the signals from JSON.
-///
-/// # Arguments
-///
-/// * `data_json_reader` - The raw JSON string of signals, as a ``Uint8Array``.
-///
-/// # Returns
-///
-/// A new vector of signal JSON objects with added quality attributes.
+/// Interns a string, returning the existing allocation when possible.
+#[inline]
+fn intern(value: &str, strings: &mut InternedStrings) -> RC<str> {
+    #[allow(clippy::option_if_let_else, reason = "Clippy bug")]
+    if let Some(value) = strings.get(value) {
+        RC::clone(value)
+    } else {
+        let value = RC::from(value);
+        strings.insert(RC::clone(&value));
+        value
+    }
+}
+
+#[inline]
+unsafe fn parse_string(cursor: &mut Cursor<'_>, strings: &mut InternedStrings) -> RC<str> {
+    // SAFETY: assumes input is valid JSON
+    intern(unsafe { cursor.string_ascii_unchecked::<OPTS>() }, strings)
+}
+
+#[inline]
+unsafe fn parse_i32(cursor: &mut Cursor<'_>) -> i32 {
+    // SAFETY: assumes valid JSON
+    let num = unsafe { cursor.number_unchecked::<OPTS>() };
+    // SAFETY: assumes valid JSON
+    (unsafe { num.as_i64_unchecked() }) as i32
+}
+
+#[inline]
+unsafe fn parse_f64(cursor: &mut Cursor<'_>) -> f64 {
+    // SAFETY: assumes valid JSON
+    unsafe { cursor.number_unchecked::<OPTS>() }.as_f64()
+}
+
+#[inline]
+unsafe fn parse_signal(
+    cursor: &mut Cursor<'_>, strings: &mut InternedStrings, prev_types: &mut Vec<RC<str>>,
+) -> SignalRepr {
+    // SAFETY: assumes schema-correct + ordered JSON
+    unsafe { cursor.expect_first_key_length_unchecked::<OPTS>(const { "type".len() }) };
+
+    // SAFETY: assumes valid JSON
+    let type_ = unsafe { cursor.string_ascii_unchecked::<OPTS>() };
+
+    #[allow(clippy::option_if_let_else, reason = "Borrow")]
+    let type_ = if let Some(value) = prev_types.iter().rfind(|t| t.as_ref() == type_) {
+        RC::clone(value)
+    } else {
+        let value = RC::from(type_);
+        prev_types.push(RC::clone(&value));
+        value
+    };
+
+    // SAFETY: assumes schema-correct + ordered JSON
+    unsafe { cursor.expect_next_key_length_unchecked::<OPTS>(const { "name".len() }) };
+    // SAFETY: assumes valid JSON
+    let name = unsafe { parse_string(cursor, strings) };
+
+    // SAFETY: assumes schema-correct JSON
+    unsafe { cursor.expect_end_key_unchecked::<OPTS>() };
+
+    (type_, name)
+}
+
+unsafe fn parse_supply_area_distance(
+    cursor: &mut Cursor<'_>, buf: &mut String, strings: &mut InternedStrings,
+) -> Result<ElectricPoleSupplyAreaDistancePrototypeData, JsError> {
+    let mut quality = None;
+    let mut distance = None;
+
+    // SAFETY: assumes valid JSON
+    let mut key = unsafe { cursor.first_key_unchecked::<OPTS>(buf) };
+
+    while let Some(key_value) = key {
+        match key_value {
+            // SAFETY: assumes valid JSON
+            "quality" => quality = Some(unsafe { parse_string(cursor, strings) }),
+            // SAFETY: assumes valid JSON
+            "supply_area_distance" => distance = Some(unsafe { parse_f64(cursor) }),
+            // SAFETY: assumes valid JSON
+            _ => unsafe { cursor.skip_unchecked::<OPTS>() },
+        }
+
+        // SAFETY: assumes valid JSON
+        key = unsafe { cursor.next_key_unchecked::<OPTS>(buf) };
+    }
+
+    Ok(ElectricPoleSupplyAreaDistancePrototypeData {
+        quality:              quality.ok_or_js_err("Missing distance quality")?,
+        supply_area_distance: distance.ok_or_js_err("Missing supply_area_distance")?,
+    })
+}
+
+unsafe fn parse_electric_pole(
+    cursor: &mut Cursor<'_>, buf: &mut String, strings: &mut InternedStrings,
+) -> Result<ElectricPolePrototypeData, JsError> {
+    let mut name = None;
+    let mut distances = Vec::new();
+    let mut tile_width = None;
+    let mut tile_height = None;
+
+    // safety: assumes valid JSON
+    let mut key = unsafe { cursor.first_key_unchecked::<OPTS>(buf) };
+
+    while let Some(key_value) = key {
+        match key_value {
+            // safety: assumes valid JSON
+            "name" => name = Some(unsafe { parse_string(cursor, strings) }),
+            "supply_area_distances" => {
+                // safety: assumes valid JSON
+                let mut more = unsafe { cursor.first_item_unchecked::<OPTS>() };
+
+                while more {
+                    // safety: assumes valid JSON
+                    distances.push(unsafe { parse_supply_area_distance(cursor, buf, strings)? });
+                    // safety: assumes valid JSON
+                    more = unsafe { cursor.next_item_unchecked::<OPTS>() };
+                }
+            },
+            // safety: assumes valid JSON
+            "tile_width" => tile_width = Some(unsafe { parse_i32(cursor) }),
+            // safety: assumes valid JSON
+            "tile_height" => tile_height = Some(unsafe { parse_i32(cursor) }),
+            // safety: assumes valid JSON
+            _ => unsafe { cursor.skip_unchecked::<OPTS>() },
+        }
+
+        // safety: assumes valid JSON
+        key = unsafe { cursor.next_key_unchecked::<OPTS>(buf) };
+    }
+
+    Ok(ElectricPolePrototypeData {
+        name:                  name.ok_or_js_err("Missing pole name")?,
+        supply_area_distances: distances.into_boxed_slice(),
+        tile_width:            tile_width.ok_or_js_err("Missing tile_width")?,
+        tile_height:           tile_height.ok_or_js_err("Missing tile_height")?,
+    })
+}
+
 #[crate::perf("Populate prototype data")]
-pub fn load_data<R: std::io::Read>(data_json_reader: R) -> Result<(), JsError> {
-    #[derive(Deserialize)]
-    struct PrototypeDataRepr {
-        electric_poles: Vec<ElectricPolePrototypeData>,
-        #[serde(default)]
-        qualities:      Vec<String>,
-        signals:        IndexSet<SignalIDRepr>,
-    }
-
-    #[derive(Deserialize, Clone, Hash, PartialEq, Eq)]
-    struct SignalIDRepr {
-        #[serde(rename = "type")]
-        type_: String,
-        name:  String,
-    }
-
-    #[crate::perf("Make data repr")]
-    let mut data_repr: PrototypeDataRepr = serde_json::from_reader(data_json_reader)?;
+pub fn load_data(data_json: &[u8]) -> Result<(), JsError> {
     let mut data = PROTOTYPE_DATA.borrow_mut();
 
     data.blacklist_signals.clear();
+    data.electric_poles.clear();
     data.signals.clear();
 
-    let signal_qualities: IndexSet<_, foldhash::fast::FixedState> =
-        data_repr.qualities.into_iter().map(RC::from).collect();
-    let mut blacklist_signals = Vec::<SignalIDRepr>::new();
-    let mut uniq_strings: HashSet<_, foldhash::fast::FixedState> =
-        signal_qualities.iter().cloned().collect();
+    // safety: assumes valid JSON
+    let mut cursor = unsafe { Cursor::from_bytes_unchecked(data_json) };
 
-    // Add required signals to signal list + all power poles.
-    // Non-user signals are tracked using ``blacklist-_signals``.
+    let mut buf = String::new();
+
+    let mut types = Vec::<RC<str>>::with_capacity(8);
+    let mut strings = InternedStrings::with_hasher(<_>::default());
+    let mut qualities = IndexSet::<RC<str>, _>::with_hasher(FixedState::default());
+    let mut signals = IndexSet::<SignalRepr, _>::with_hasher(FixedState::default());
+
+    // SAFETY: assumes valid JSON
+    let mut key = unsafe { cursor.first_key_unchecked::<OPTS>(&mut buf) };
+
+    while let Some(key_value) = key {
+        match key_value {
+            "qualities" => {
+                // safety: assumes valid JSON
+                let mut more = unsafe { cursor.first_item_unchecked::<OPTS>() };
+                while more {
+                    // SAFETY: assumes valid JSON
+                    qualities.insert(unsafe { parse_string(&mut cursor, &mut strings) });
+                    // SAFETY: assumes valid JSON
+                    more = unsafe { cursor.next_item_unchecked::<OPTS>() };
+                }
+            },
+            "signals" => {
+                // safety: assumes valid JSON
+                let mut more = unsafe { cursor.first_item_unchecked::<OPTS>() };
+                while more {
+                    // SAFETY: assumes valid JSON
+                    signals.insert(unsafe { parse_signal(&mut cursor, &mut strings, &mut types) });
+                    // SAFETY: assumes valid JSON
+                    more = unsafe { cursor.next_item_unchecked::<OPTS>() };
+                }
+            },
+            "electric_poles" => {
+                // safety: assumes valid JSON
+                let mut more = unsafe { cursor.first_item_unchecked::<OPTS>() };
+                while more {
+                    // SAFETY: assumes valid JSON
+                    let pole = unsafe { parse_electric_pole(&mut cursor, &mut buf, &mut strings) }?;
+                    data.electric_poles.push(pole);
+                    // SAFETY: assumes valid JSON
+                    more = unsafe { cursor.next_item_unchecked::<OPTS>() };
+                }
+            },
+            // safety: assumes valid JSON
+            _ => unsafe { cursor.skip_unchecked::<OPTS>() },
+        }
+
+        // safety: assumes valid JSON
+        key = unsafe { cursor.next_key_unchecked::<OPTS>(&mut buf) };
+    }
+
+    cursor.finish()?;
+
+    // Add required signals and power pole signals.
+    let mut blacklist_signals = Vec::new();
+
     for (type_, name) in (DEFAULT_SIGNALS.iter())
         .flat_map(|&(type_, names)| names.iter().map(move |&name| (type_, name)))
-        .chain(data_repr.electric_poles.iter().map(|pole| ("entity", pole.name.as_ref())))
+        .chain(data.electric_poles.iter().map(|pole| ("entity", pole.name.as_ref())))
     {
-        let sig_repr = SignalIDRepr { type_: type_.to_owned(), name: name.to_owned() };
-
-        // If data_repr.signals did not contain this sig_repr, we add
-        // blacklist_signals to indicate it should be ommitted.
-        if data_repr.signals.insert(sig_repr.clone()) {
-            blacklist_signals.push(sig_repr);
+        let signal = (intern(type_, &mut strings), intern(name, &mut strings));
+        if signals.insert(signal.clone()) {
+            blacklist_signals.push(signal);
         }
     }
 
     #[crate::perf("Iterate signals")]
-    for sig in data_repr.signals {
-        let type_ = &RC::clone(uniq_strings.get_or_insert(sig.type_.into()));
-        let name = &RC::clone(uniq_strings.get_or_insert(sig.name.into()));
-
-        for quality in &signal_qualities {
-            data.signals.insert(RC::from(SignalID {
-                type_:   RC::clone(type_),
-                name:    RC::clone(name),
-                quality: RC::clone(quality),
-            }));
+    {
+        let mut out_signals = Vec::with_capacity(signals.len() * qualities.len());
+        for (type_, name) in signals {
+            for quality in &qualities {
+                out_signals.push(RC::from(SignalID {
+                    type_:   RC::clone(&type_),
+                    name:    RC::clone(&name),
+                    quality: RC::clone(quality),
+                }));
+            }
         }
+        data.signals = out_signals.into_iter().collect();
     }
 
-    data.blacklist_signals = (blacklist_signals.into_iter().map(|sig| {
-        let ref_sig = SignalID::new(sig.type_.into(), sig.name.into(), DEFAULT_QUALITY.into());
-        let sig = (data.signals.get(&RC::from(ref_sig.clone())))
+    data.blacklist_signals = (blacklist_signals.into_iter().map(|(type_, name)| {
+        let ref_sig = SignalID::new(type_, name, DEFAULT_QUALITY.into());
+        let signal = (data.signals.get(&RC::from(ref_sig.clone())))
             .ok_or_else(|| js_err!("Could not find blacklisted signal '{ref_sig:?}'"))?;
-        Ok(RC::clone(sig))
-    }))
-    .collect::<Result<_, JsError>>()?;
 
-    data.electric_poles = (data_repr.electric_poles.into_iter().map(|mut pole| {
-        pole.name = RC::clone(
-            #[expect(clippy::unwrap_used, reason = "Garunteed to be populated")]
-            uniq_strings.get(&pole.name).unwrap(),
-        );
-
-        for d in &mut pole.supply_area_distances {
-            d.quality = RC::clone(
-                (signal_qualities.get(&d.quality))
-                    .ok_or_else(|| js_err!("Could not find the quality '{}'", d.quality))?,
-            );
-        }
-        Ok(pole)
+        Ok(RC::clone(signal))
     }))
     .collect::<Result<_, JsError>>()?;
 

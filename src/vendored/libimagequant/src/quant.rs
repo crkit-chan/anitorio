@@ -57,9 +57,6 @@ impl QuantizationResult {
             }
         }
 
-        if attr.swap_darkest_with_black {
-            Self::swap_darkest_with_black(&mut palette);
-        }
         sort_palette(attr, &mut palette);
 
         Ok(Self {
@@ -158,15 +155,6 @@ impl QuantizationResult {
         Ok(())
     }
 
-    pub(crate) fn swap_darkest_with_black(palette: &mut PalF) {
-        if let Some(darkest) = (0..palette.len()).min_by_key(|&i| {
-            let c = palette.as_slice()[i];
-            (65536.0 * c.a * (c.r + c.g + c.b)) as i128
-        }) {
-            palette.swap(0, darkest);
-        }
-    }
-
     /// Approximate gamma correction value used for the output
     ///
     /// Colors are converted from input gamma to this gamma
@@ -236,7 +224,7 @@ impl QuantizationResult {
 
     // true == abort
     pub(crate) fn remap_progress(&self, percent: f32) -> bool {
-        self.progress_callback.as_ref().map_or(false, |cb| cb(percent) == ControlFlow::Break)
+        self.progress_callback.as_ref().is_some_and(|cb| cb(percent) == ControlFlow::Break)
     }
 
     /// Remap image into a palette + indices.

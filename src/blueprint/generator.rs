@@ -1,8 +1,5 @@
 use std::io;
 
-use glam::{DVec2, UVec2, dvec2, uvec2};
-use image::GenericImageView as _;
-
 use super::combinator::{GenerateCombinatorsOutput, LazyCombinators, generate_combinators};
 use super::lamp::generate_lamps;
 use super::power_pole::PowerPoleOccupied;
@@ -804,11 +801,11 @@ impl<'a> BlueprintGenerator<'a> {
 
                 if use_delta_comp {
                     let prev_outputs = &state.sig_buf[0];
-                    let target_outputs = frame_sigs.iter().enumerate().filter_map(|(i, &v)| {
+                    let target_outputs = (frame_sigs.iter().enumerate().filter_map(|(i, &v)| {
                         let v = v.wrapping_sub(prev_outputs[i]);
                         (v != 0).then_some((i, v))
-                    });
-                    let target_outputs = target_outputs.collect::<Box<_>>();
+                    }))
+                    .collect::<Box<_>>();
                     if !target_outputs.is_empty() {
                         let (next_ent_n, mut en) =
                             data_combs.next(self.entity_data.next_ent_n, &self.occupied);
@@ -821,23 +818,23 @@ impl<'a> BlueprintGenerator<'a> {
                     }
                 } else {
                     // Temporal compression branch
-                    let mut changed_mask: Vec<bool>; // to find what changed
                     let outputs_0 = &state.sig_buf[0];
                     let base_chunk_i = state.chunk_i * n_buf_frames;
 
                     // If we cached more than 1 frame, we can apply temporal compression
-                    if state.sig_buf.len() > 1 {
-                        changed_mask = vec![false; target_outputs_len];
+                    let changed_mask = if state.sig_buf.len() > 1 {
+                        let mut mask = boxed_slice![false; target_outputs_len];
                         for comb_outputs in state.sig_buf.iter().skip(1) {
                             for i in 0..target_outputs_len {
-                                if !changed_mask[i] && (comb_outputs[i] != outputs_0[i]) {
-                                    changed_mask[i] = true;
+                                if !mask[i] && (comb_outputs[i] != outputs_0[i]) {
+                                    mask[i] = true;
                                 }
                             }
                         }
+                        mask
                     } else {
-                        changed_mask = vec![true; target_outputs_len];
-                    }
+                        boxed_slice![true; target_outputs_len]
+                    };
 
                     // Handle changed pixels
                     for (cb_i, cb_outputs) in state.sig_buf.iter().enumerate() {

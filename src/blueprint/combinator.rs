@@ -1,8 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
-use glam::{DVec2, IVec2, dvec2};
-
 use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use crate::palette::ColorPalettePixelSlice;
@@ -227,21 +225,15 @@ pub fn generate_combinators(
             }));
 
             if args.detailed_descriptions {
-                en = en.with_player_description(
-                    &[
-                        // Note: not i + 1 because we already skip the first colour (black)
-                        format!(
-                            "[font=var]Index combinator {} / {}.",
-                            i,
-                            palette_colors.len() - 1
-                        ),
-                        format!(
-                            "\nMaps the index '{i}' to the colour [color=#{color:06X}]●[/color] \
-                             #{color:06X}.[/font]"
-                        ),
-                    ]
-                    .join("\n"),
-                );
+                let description_parts = [
+                    // Note: not i + 1 because we already skip the first colour (black)
+                    format!(
+                        "[font=var]Index combinator {i} / {}.",
+                        palette_colors.len() - 1
+                    ),
+                    format!("\n'{i}' -> [color=#{color:06X}]●[/color] #{color:06X}.[/font]"),
+                ];
+                en = en.with_player_description(description_parts.join("\n"));
             }
             other_ents.push(en);
 
@@ -371,9 +363,8 @@ pub fn generate_combinators(
                     placed.insert((p.x as i32, p.y as i32));
                 }
 
-                (pos_dict.get_mut(tag))
-                    .ok_or_else(|| js_err!("No entry for tag '{tag}'"))?
-                    .position = new_pos;
+                (pos_dict.get_mut(tag)).ok_or_js_err("No entry for tag '{tag}'")?.position =
+                    new_pos;
             } else {
                 // No valid position found for this combinator.
                 // Handle this case rather than silently accepting an overlap.

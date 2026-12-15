@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { type ComputeFunction, createEffect, createSignal, type MemoOptions, onSettled, type Signal, type SignalOptions } from "solid-js";
 
 export function formatDuration(totalMs: number): string {
   const totalSeconds = Math.floor(totalMs / 1000);
@@ -21,6 +21,28 @@ export function formatFileSize(bytes: number) {
   const value = bytes / UNIT ** i;
 
   return `${sign}${+value.toFixed(2)} ${units[i]}`;
+}
+
+export function onRef<T extends Element>(callback: (element: () => T) => void) {
+  let element!: T;
+
+  callback(() => element);
+
+  return (el: T) => (element = el);
+}
+
+export function onRefSettled<T extends Element>(callback: (element: () => T) => void) {
+  let element!: T;
+
+  onSettled(() => {
+    callback(() => element);
+  });
+
+  return (el: T) => (element = el);
+}
+
+export function toAria<T>(input: T) {
+  return input ? "true" : undefined;
 }
 
 export function useErrM(el: HTMLElement) {
@@ -125,14 +147,31 @@ export function maybeToEntries<T>(
   return Object.entries(v) as any;
 }
 
-export function useLocalStorageJSON<T>(key: string, initialValue: T) {
-  const [value, setValue] = createSignal(initialValue);
+export function useLocalStorageJSON<T>(key: string, initialValue: Exclude<T, Function>) {
+  const value = createValue(initialValue);
 
-  createEffect(() => {
+  onSettled(() => {
     const item = localStorage.getItem(key);
-    item && setValue(JSON.parse(item));
+    item && value.set(JSON.parse(item));
   });
-  createEffect(() => localStorage.setItem(key, JSON.stringify(value())));
+  createEffect(
+    () => JSON.stringify(value()),
+    (json) => {
+      localStorage.setItem(key, json);
+    },
+  );
 
-  return [value, setValue] as const;
+  return value;
 }
+
+type CreateValueResult<T> = Signal<T>[0] & { set: Signal<T>[1] };
+
+export const createValue = ((...args: unknown[]) => {
+  const [get, set] = (createSignal as (...args: any[]) => Signal<any>)(...args);
+  return Object.assign(get, { set });
+}) as {
+  <T>(): CreateValueResult<T | undefined>;
+  <T>(value: Exclude<T, Function>, options?: SignalOptions<T>): CreateValueResult<T>;
+  <T>(fn: ComputeFunction<NoInfer<T>, T>, options: SignalOptions<T> & MemoOptions<T> & { loadingValue: T }): CreateValueResult<T>;
+  <T>(fn: ComputeFunction<undefined | NoInfer<T>, T>, options?: SignalOptions<T> & MemoOptions<T>): CreateValueResult<T>;
+};

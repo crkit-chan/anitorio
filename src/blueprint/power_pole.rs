@@ -1,7 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use glam::{DVec2, IVec2, dvec2, ivec2};
-
 use super::prelude::*;
 use crate::prelude::*;
 

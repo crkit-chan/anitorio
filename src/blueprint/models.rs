@@ -1,7 +1,6 @@
 #![allow(dead_code, reason = "Satisfy Factorio Lua API")]
 #![allow(clippy::struct_field_names, reason = "Factorio Lua API")]
 
-use glam::DVec2;
 use ordered_float::NotNan;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -131,20 +130,20 @@ macro_rules! blueprint_entity_property {
                 }
                 None
             }
-            pub fn [<set_ $name:snake>](&mut self, v: &str) {
+            pub fn [<set_ $name:snake>]<S: Into<String>>(&mut self, v: S) {
                 for p in &mut self.properties {
                     if let BlueprintEntityProperty::$name(ref mut t) = *p {
-                        v.clone_into(t);
+                        *t = v.into();
                         return;
                     }
                 }
                 let mut properties = std::mem::take(&mut self.properties).into_vec();
-                properties.push(BlueprintEntityProperty::$name(v.to_owned()));
+                properties.push(BlueprintEntityProperty::$name(v.into()));
                 self.properties = properties.into();
             }
             #[inline]
             #[must_use = concat!("Use set_", stringify!([<$name:snake>]), "() instead if you don't use for chaining")]
-            pub fn [<with_ $name:snake>](mut self, v: &str) -> Self {
+            pub fn [<with_ $name:snake>]<S: Into<String>>(mut self, v: S) -> Self {
                 self.[<set_ $name:snake>](v);
                 self
             }
@@ -272,10 +271,7 @@ impl BlueprintEntity {
     /// Create a new entity with default None values for optional fields
     #[inline]
     #[must_use]
-    #[expect(
-        clippy::unwrap_used,
-        reason = "Convenience function that should panic!"
-    )]
+    #[expect(clippy::unwrap_used, reason = "Convenience function that should panic!")]
     pub fn new(entity_number: u32, name: &str, position: DVec2) -> Self {
         let properties = boxed_slice![];
         let signal_ref = SignalID::intern("entity", name).unwrap();
@@ -592,10 +588,21 @@ impl Serialize for BlueprintLogisticFilter {
     }
 }
 
+const fn bool_true() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde")]
+const fn is_true(v: &bool) -> bool {
+    *v
+}
+
 #[derive(Tsify, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[tsify(type = "CircuitNetworkSelection")]
 struct CircuitNetworkSelectionRepr {
+    #[serde(default = "bool_true", skip_serializing_if = "is_true")]
     pub red:   bool,
+    #[serde(default = "bool_true", skip_serializing_if = "is_true")]
     pub green: bool,
 }
 
@@ -653,9 +660,9 @@ impl CircuitNetworkSelection {
     pub const fn serialize_to_json_bytes(self) -> &'static [u8] {
         // Each network selection defaults to being on
         const REPRS: [&[u8]; 4] = [
-            crate::json_literal!(br#"{"red":false,"green":false}"#),
-            crate::json_literal!(br#"{"red":false}"#),
+            crate::json_literal!(br#"{"green":false,"red":false}"#),
             crate::json_literal!(br#"{"green":false}"#),
+            crate::json_literal!(br#"{"red":false}"#),
             crate::json_literal!(b"{}"),
         ];
 
@@ -702,10 +709,7 @@ pub struct Color {
     pub g: NotNan<f32>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub b: NotNan<f32>,
-    #[serde(
-        default = "Color::default_a",
-        skip_serializing_if = "Color::is_default_a"
-    )]
+    #[serde(default = "Color::default_a", skip_serializing_if = "Color::is_default_a")]
     pub a: NotNan<f32>,
 }
 impl Color {
@@ -1076,14 +1080,14 @@ impl DeciderCombinatorCondition {
     }
 
     #[must_use]
-    pub fn with_compare_type(mut self, compare_type: impl Into<CompareTypeString>) -> Self {
+    pub fn with_compare_type<C: Into<CompareTypeString>>(mut self, compare_type: C) -> Self {
         self.compare_type = compare_type.into();
         self
     }
 
     #[must_use]
-    pub fn with_first_signal_networks(
-        mut self, networks: impl Into<CircuitNetworkSelection>,
+    pub fn with_first_signal_networks<N: Into<CircuitNetworkSelection>>(
+        mut self, networks: N,
     ) -> Self {
         self.first_signal_networks = networks.into();
         self

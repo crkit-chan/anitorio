@@ -1,12 +1,8 @@
 use std::time::Duration;
 
-use image::GenericImageView as _;
-use weezl::decode::Decoder as LzwDecoder;
-use weezl::{BitOrder, LzwStatus};
-
 use crate::image_processing::frame_data::{ColorCountMap, GetJsFrameCallback};
 use crate::prelude::*;
-use crate::util::wasm_shared_memory;
+use crate::util::wasm_data_view;
 use crate::{GetNextFrameArgs, constants, ts};
 
 /// Copied from image crate
@@ -42,9 +38,9 @@ pub fn color_counts_to_histogram(
 
     Ok({
         let mut hist = imagequant::Histogram::new(&attr);
-        let color_counts_iter = super::frame_data::normalize_color_count_map_iter(color_counts)
-            .map(|(c, count)| imagequant::HistogramEntry { color: bytemuck::cast(c), count });
-        hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
+        let color_counts =
+            bytemuck::cast_vec(super::frame_data::normalize_color_count_map(color_counts));
+        hist.add_colors(&color_counts, 0.0)?;
         hist.quantize(&attr)?
     })
 }
@@ -146,42 +142,6 @@ pub fn color_frame_to_outputs(
     }
 }
 
-pub struct LzwHistogramGenerator {
-    counts: [u32; 256],
-    output: [u8; 8192],
-}
-impl LzwHistogramGenerator {
-    #[inline]
-    #[must_use]
-    pub const fn new() -> Self {
-        Self { counts: [0_u32; 256], output: [0_u8; 8192] }
-    }
-
-    pub fn decode_bytes(&mut self, data: &[u8]) -> Result<[u32; 256], weezl::LzwError> {
-        // gif crate prefixes the compressed data with the minimum code size.
-        let (&min_code_size, mut input) = data.split_first().ok_or(weezl::LzwError::InvalidCode)?;
-        let mut decoder = LzwDecoder::new(BitOrder::Lsb, min_code_size);
-
-        self.counts.fill(0);
-        self.output.fill(0);
-
-        loop {
-            let result = decoder.decode_bytes(input, &mut self.output);
-            input = &input[result.consumed_in..];
-
-            for &index in &self.output[..result.consumed_out] {
-                self.counts[index as usize] += 1;
-            }
-
-            if matches!(result.status?, LzwStatus::Done | LzwStatus::NoProgress) {
-                break;
-            }
-        }
-
-        Ok(self.counts)
-    }
-}
-
 pub async fn encode_gif(
     get_next_frame: GetJsFrameCallback,
     on_chunk: js_sys::Function<fn(js_sys::Uint8Array) -> ts::TsFut>, args: &EncodeGifArgs,
@@ -218,8 +178,11 @@ pub async fn encode_gif(
     loop {
         let info: JsVideoFrameData = serde_wasm_bindgen::from_value({
             let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
-                in_buffer: wasm_shared_memory(&in_buf)?,
-                ..Default::default()
+                in_buffer:               wasm_data_view(&in_buf),
+                dimensions:              None,
+                high_quality_resampling: None,
+                target_fps:              None,
+                use_sparse_decoding:     None,
             })?;
             get_next_frame.call_n((&js_args,))?.await?
         })?;

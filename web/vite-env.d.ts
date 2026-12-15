@@ -1,1 +1,3 @@
-declare const __BUILD_INFO__: (typeof import("@/../vite.config"))["config"]["define"]["__BUILD_INFO__"];
+declare const __BUILD_INFO__: ReturnType<(typeof import("@/../vite.config"))["default"]> extends Promise<infer T>
+  ? T["define"]["__BUILD_INFO__"]
+  : never;

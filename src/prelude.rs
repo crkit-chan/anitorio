@@ -1,3 +1,5 @@
+pub use glam::prelude::*;
+pub use image::GenericImageView as _;
 pub use wasm_bindgen::JsError;
 
 pub use super::callbacks::{report_progress, set_progress};

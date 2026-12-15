@@ -27,8 +27,10 @@
 //! }
 //! # Ok::<_, Box<dyn std::error::Error>>(())
 //! ```
+#![feature(const_default, const_trait_impl)]
 
 mod disposal;
+mod hash;
 mod screen;
 
 use std::error::Error as StdError;
@@ -37,7 +39,7 @@ use std::fmt;
 pub use imgref::ImgRef;
 pub use rgb::{RGB8, RGBA8};
 
-pub use crate::screen::{Screen, TempDisposedStateScreen};
+pub use crate::screen::{IndexedDisposal, IndexedScreen, Screen, TempDisposedStateScreen};
 
 #[derive(Eq, PartialEq, Copy, Clone, Debug)]
 #[non_exhaustive]
@@ -45,10 +47,16 @@ pub enum Error {
     /// GIF must have either a global palette set, or per-frame palette set. If
     /// there is none, it's not possible to render.
     NoPalette,
+    TimestampOverflow,
 }
-
 impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("No palette") }
+    #[cold]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NoPalette => "No palette",
+            Self::TimestampOverflow => "Timestamp overflow",
+        })
+    }
 }
 
 impl StdError for Error {}

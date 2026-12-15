@@ -105,13 +105,8 @@ impl<'pixels> Image<'pixels> {
         Ok(img)
     }
 
-    fn check_image_size(width: u32, height: u32) -> bool {
-        if width == 0 || height == 0 {
-            return false;
-        } else if width.max(height) as usize > i32::MAX as usize || width as usize > isize::MAX as usize / mem::size_of::<f_pixel>() / height as usize {
-            return false;
-        }
-        true
+    const fn check_image_size(width: u32, height: u32) -> bool {
+        width != 0 && height != 0 && width.max(height) as usize <= i32::MAX as usize && width as usize <= isize::MAX as usize / mem::size_of::<f_pixel>() / height as usize
     }
 
     pub(crate) fn update_dither_map(&mut self, remapped_image: &RowBitmap<'_, PalIndexRemap>, palette: &PalF, uses_background: bool) -> Result<(), Error> {

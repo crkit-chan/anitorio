@@ -60,13 +60,6 @@ macro_rules! impl_auto_partial_ord {
     };
 }
 
-#[macro_export]
-macro_rules! into {
-    [$ty:ty; $value:expr] => {{
-        let value: $ty = $value.into();
-        value
-    }};
-}
 /// Creates a new [`JsError`][`::wasm_bindgen::JsError`].
 ///
 /// Supports variable interpolation using `{}` syntax.
@@ -97,7 +90,6 @@ pub use debug_ensure;
 pub use ensure;
 pub use err_js;
 pub use impl_auto_partial_ord;
-pub use into;
 pub use js_err;
 #[allow(unused_imports, reason = "Might not necessarily be used")]
 pub use log;

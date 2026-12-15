@@ -1,4 +1,3 @@
-use core::iter;
 use core::ops::{Deref, DerefMut};
 
 use arrayvec::ArrayVec;
@@ -295,7 +294,7 @@ impl PalF {
         if self.len() < max_fixed_colors {
             let needs_extra = max_fixed_colors - self.len();
             self.colors.extend(fixed_colors.iter().copied().take(needs_extra));
-            self.pops.extend(iter::repeat(PalPop::new(0.0)).take(needs_extra));
+            self.pops.extend(core::iter::repeat_n(PalPop::new(0.0), needs_extra));
             debug_assert_eq!(self.len(), max_fixed_colors);
         }
 
@@ -445,7 +444,7 @@ fn diff_test() {
 }
 
 #[test]
-const fn alpha_test() {
+fn alpha_test() {
     let gamma = gamma_lut(0.45455);
     for (start, end) in [(RGBA::new(0, 0, 0, 0), RGBA::new(0, 0, 0, 2)), (RGBA::new(0, 0, 0, 253), RGBA::new(0, 0, 0, 255))] {
         let start = f_pixel::from_rgba(&gamma, start).a as f64;
@@ -464,7 +463,7 @@ const fn alpha_test() {
 }
 
 #[test]
-const fn pal_test() {
+fn pal_test() {
     let mut p = PalF::new();
     let gamma = gamma_lut(0.45455);
     for i in 0..=255u8 {

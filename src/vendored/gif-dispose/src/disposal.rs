@@ -2,7 +2,7 @@ use gif::DisposalMethod;
 use imgref::{ImgRef, ImgRefMut};
 use rgb::RGBA8;
 
-enum SavedState {
+pub(crate) enum SavedState {
     Previous(Vec<RGBA8>),
     Background,
     Keep,

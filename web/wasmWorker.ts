@@ -1,19 +1,39 @@
-import type { BlueprintArgs, InitOutput } from "@/../pkg/anitorio_wasm";
-import { WASM_BUILD_ARGS } from "@/../pkg/build-info";
-import { BASE_URL, nullify } from "@/utils";
+import { BASE_URL, nullify } from "@/utils.ts";
+import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
 
+const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
+
 let wasm: InitOutput | null = null;
-let WasmTracingAllocator: (typeof import("@/wasm-tracing-allocator/hooks"))["WasmTracingAllocator"] | null = null;
 
 let appPort: MessagePort;
 let videoPort: MessagePort;
 let writerPort: MessagePort;
 
+export interface ColorCounts extends Omit<SetColorCountsArgs, "colors" | "counts"> {
+  colorCounts: { color: number; count: bigint }[];
+}
+function restoreColorCounts({ colors, counts, ...rest }: SetColorCountsArgs): ColorCounts {
+  if (colors.byteLength / 4 !== counts.byteLength / 16) throw new RangeError("Mismatched color and count lengths");
+
+  const colorCounts: ColorCounts["colorCounts"] = [];
+
+  for (let i = 0; i < colors.byteLength / 4; i++) {
+    const colorOffset = i * 4;
+    const countOffset = i * 16;
+
+    colorCounts.push({
+      color: colors.getUint32(colorOffset),
+      count: (counts.getBigUint64(countOffset + 8, true) << 64n) | counts.getBigUint64(countOffset, true),
+    });
+  }
+
+  return { colorCounts, ...rest };
+}
+
 type VideoWorkerResponse<T = unknown> = { id: number; result?: T; error?: string };
 
 let nextRequestId = 0;
-
 const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
 
 function videoRequest<T>(type: string, data?: unknown): Promise<T> {
@@ -24,10 +44,12 @@ function videoRequest<T>(type: string, data?: unknown): Promise<T> {
   });
 }
 
-self.onmessage = (evt) => {
+scope.onmessage = (evt) => {
   if (evt.data.ports) ({ appPort, videoPort, writerPort } = evt.data.ports);
   else if (evt.data === "start") main();
 };
+
+let __ABORT__: any = null;
 
 async function main() {
   let prevMemoryUsage = 0;
@@ -39,77 +61,18 @@ async function main() {
   };
 
   wasmReadyPromises.init = (async () => {
-    if (WASM_BUILD_ARGS.includes("--profiling")) {
-      ({ WasmTracingAllocator } = await import("@/wasm-tracing-allocator/hooks"));
-
-      if (false) {
-        const u = new URL(import.meta.url);
-        const BASE_PATH = [u.origin, u.pathname.split("/").filter((v) => !!v)[0], "pkg"].join("/");
-
-        function cleanWasmStack(stack?: string): string {
-          if (!stack) return "";
-          return (
-            stack
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean)
-              // Remove generated runtime frames
-              .filter((line) => !/wasm_bindgen|js_sys::futures|externref shim/.test(line))
-              // Remove WASM module paths and function indexes
-              .map((line) => line.replace(/^.*?\.wasm\./, "").replace(/@.*$/, ""))
-              // Remove Rust crate disambiguator hashes
-              .map((line) => line.replace(/\[[0-9a-f]{16}\]/g, ""))
-              .filter((line) => !/wasm_tracing_allocator::hooks::on_(?:alloc|dealloc|realloc)/.test(line))
-              .filter((line) => !/<js_sys::futures::queue::QueueState>::run_all/.test(line))
-              .filter((line) => !/<js_sys::futures::queue::Queue>::new()/.test(line))
-              .join("\n")
-              .replaceAll("::{closure#0}", "()")
-          );
-        }
-
-        WasmTracingAllocator?.addListener("alloc", ({ size, getStack }) => {
-          // if (size > 100000) {
-          //   const stack = getStack()
-          //     ?.replaceAll(BASE_PATH, "")
-          //     .split("\n")
-          //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
-          //     .join("\n");
-          //   console.log(formatFileSize(+size), cleanWasmStack(stack));
-          // }
-          const wasmMemoryUsage = {
-            bytes: wasm?.memory.buffer.byteLength ?? 0,
-            commited: WasmTracingAllocator?.getTotalAllocated(),
-          };
-          appPort.postMessage({ wasmMemoryUsage });
-        });
-        WasmTracingAllocator?.addListener("dealloc", ({ size, getStack }) => {
-          // if (size > 100000) {
-          //   const stack = getStack()
-          //     ?.replaceAll(BASE_PATH, "")
-          //     .split("\n")
-          //     .filter((v) => /anitorio_wasm/.test(v) && !/anitorio_wasm.js/.test(v))
-          //     .join("\n");
-          //   console.log(formatFileSize(-size), cleanWasmStack(stack));
-          // }
-          const wasmMemoryUsage = {
-            bytes: wasm?.memory.buffer.byteLength ?? 0,
-            commited: WasmTracingAllocator?.getTotalAllocated(),
-          };
-          appPort.postMessage({ wasmMemoryUsage });
-        });
-      }
-    }
+    if (wasm) return;
 
     setInterval(() => {
       const bytes = wasm?.memory.buffer.byteLength ?? 0;
-      const wasmMemoryUsage = { bytes, commited: WasmTracingAllocator?.getTotalAllocated() };
-      if (!WasmTracingAllocator && bytes === prevMemoryUsage) return;
+      const wasmMemoryUsage = { bytes };
 
       prevMemoryUsage = bytes;
       appPort.postMessage({ wasmMemoryUsage });
     }, 50);
 
-    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@/../pkg/anitorio_wasm.js");
+    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@anitorio_wasm");
+
     wasm = await init();
 
     prepare_wasm();
@@ -118,26 +81,18 @@ async function main() {
       onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
       setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
       setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
+      setColorCounts: (colorCounts) => {
+        appPort.postMessage({ colorCounts: restoreColorCounts(colorCounts) });
+      },
     });
 
     wasmReadyPromises.setCombPosData = (async () => {
       const data = await fetch(`${BASE_URL}assets/data/combinator-positions.json`).then((v) => v.arrayBuffer());
       set_comb_pos_data(new Uint8Array(data));
     })();
-  })();
 
-  function logWasmAllocationInfo() {
-    WasmTracingAllocator?.dumpLiveAllocations({
-      keyLabel: "Allocation function",
-      valueLabel: "Memory (MiB)",
-      // getKey(allocation: { stack: string }) {
-      //   const frame = allocation.stack.split("\n").find((line) => line.includes("anitorio_wasm.wasm."));
-      //   const first = frame?.split("@")[0];
-      //   return first?.replace("anitorio_wasm.wasm.", "").replace(/\[[a-f0-9]{16}\]/g, "") ?? "Unknown";
-      // },
-      getValue: (allocation: { size: number }) => allocation.size / 1024 / 1024,
-    });
-  }
+    appPort.postMessage("worker-init");
+  })();
 
   // For preview of the rendered GIF
   let writerReadyResolve: (() => void) | null = null;
@@ -199,12 +154,11 @@ async function main() {
   appPort.onmessage = async (evt) => {
     await wasmReadyPromises.init;
 
-    const { run_blueprint, set_comb_pos_data, set_signal_data } = await import("@/../pkg/anitorio_wasm");
+    const { init_rayon, run_blueprint, set_signal_data } = await import("@anitorio_wasm");
 
     if (evt.data.nThreads) {
-      wasmReadyPromises.initThreads = (async () => {
+      wasmReadyPromises.initThreads ??= (async () => {
         const { nThreads } = evt.data;
-        const { init_rayon } = await import("@/../pkg/anitorio_wasm");
 
         try {
           const supportsThreads = await init_rayon(nThreads);
@@ -288,16 +242,22 @@ async function main() {
 
         console.log("HERE", performance.now());
 
+        __ABORT__ = null;
+
         const reader = new FileReaderSync();
         const blueprintMetadata = await run_blueprint(blueprintArgs, {
           getDataLen: () => inputData?.byteLength ?? 0,
           getData(from, to) {
+            if (__ABORT__) throw "Aborted";
+
             if (useJsDecodedVideo) throw new Error("No data to pass through when using JS decoding");
             if (imageData instanceof File) return new Uint8Array(reader.readAsArrayBuffer(imageData.slice(from, to)));
             if (!(inputData instanceof Uint8Array)) throw new Error("Expected inputData to be instanceof Uint8Array");
             return inputData.slice(from, to);
           },
           onChunk(data) {
+            if (__ABORT__) throw "Aborted";
+
             return new Promise((resolve, reject) => {
               try {
                 const id = nextWriteId++;
@@ -311,9 +271,9 @@ async function main() {
             });
           },
           async onFrame({ frame, dimensions }) {
-            try {
-              const t1 = performance.now();
+            if (__ABORT__) throw "Aborted";
 
+            try {
               const { canvas, ctx, sourceCanvas, sourceCtx } = state;
               if (!canvas || !ctx || !sourceCanvas || !sourceCtx) return;
 
@@ -321,7 +281,9 @@ async function main() {
               if (sourceCanvas.width !== width || sourceCanvas.height !== height) {
                 Object.assign(sourceCanvas, { width, height });
               }
-              sourceCtx.putImageData(new ImageData(new Uint8ClampedArray(frame), width, height), 0, 0);
+
+              const imageData = new ImageData(new Uint8ClampedArray(frame), width, height);
+              sourceCtx.putImageData(imageData, 0, 0);
 
               const rotation = imageArgs.rotate === "none" ? 0 : 360 - parseInt(imageArgs.rotate.match(/\d+/)![0]);
               const swap = rotation === 90 || rotation === 270;
@@ -348,14 +310,14 @@ async function main() {
               }
 
               ctx.drawImage(sourceCanvas, -width / 2, -height / 2);
-
-              // console.log("PREVIEW", performance.now() - t1);
             } catch (e) {
               console.error(e);
               throw e;
             }
           },
           async getNextFrame({ inBuffer, dimensions, highQualityResampling, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
+            if (__ABORT__) throw "Aborted";
+
             await videoInit;
 
             if (targetFps !== currFps) {
@@ -367,9 +329,9 @@ async function main() {
               index: currFrameIdx,
               consumedIndex: currFrameIdx > 0 ? currFrameIdx - 1 : undefined,
               highQualityResampling,
-              memory: inBuffer.memory.buffer as SharedArrayBuffer,
-              ptr: inBuffer.ptr,
-              len: inBuffer.len,
+              memory: inBuffer.buffer,
+              ptr: inBuffer.byteOffset,
+              len: inBuffer.byteLength,
               dimensions,
             });
 
@@ -380,6 +342,8 @@ async function main() {
             return { isFinished: false, timestamp: result.timestamp!, duration: result.duration! };
           },
           shouldPreview() {
+            if (__ABORT__) throw "Aborted";
+
             try {
               appPort.postMessage({ shouldShowPreview: { showPreview: state.shouldShowPreview } });
               return state.shouldShowPreview;
@@ -409,6 +373,8 @@ async function main() {
       }
     } else if (evt.data.signalPresetRaw) {
       set_signal_data(evt.data.signalPresetRaw);
+    } else if (evt.data === "app-reload") {
+      __ABORT__ = true;
     } else {
       console.error("Worker: Unhandled message", evt.data);
     }

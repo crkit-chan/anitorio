@@ -5,18 +5,35 @@ use wasm_bindgen::prelude::*;
 
 use crate::prelude::*;
 use crate::ts;
+use crate::util::wasm_data_view;
+
+/// Color count: packed RGBA8 + count as String
+#[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetColorCountsArgs {
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    /// Packed Vec<[u8; 4]>
+    colors:      js_sys::DataView,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    /// Packed Vec<u128>
+    counts:      js_sys::DataView,
+    is_final:    bool,
+    total_count: String,
+}
 
 #[derive(tsify::Tsify, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Callbacks {
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub on_lamp_group:     ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
+    on_lamp_group:     ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub on_progress:       ts::TsFn<fn(ts::TsNum, ts::TsStr) -> ts::TsVoid>,
+    on_progress:       ts::TsFn<fn(ts::TsNum, ts::TsStr) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub set_download_size: ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
+    set_download_size: ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub set_is_preview:    ts::TsFn<fn(ts::TsBool) -> ts::TsVoid>,
+    set_is_preview:    ts::TsFn<fn(ts::TsBool) -> ts::TsVoid>,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    set_color_counts:  ts::TsFn<fn(ts::TsIntoRust<SetColorCountsArgs>) -> ts::TsVoid>,
 }
 
 #[thread_local]
@@ -94,6 +111,26 @@ pub fn set_download_size(size: u32) {
 #[inline]
 pub fn set_progress(start: f64, end: f64, progress: f64, msg: &str) {
     report_progress(progress.mul_add(end - start, start), msg);
+}
+
+#[inline]
+pub fn set_color_counts(
+    mut counts: Vec<(u32, u128)>, total: u128, is_final: bool,
+) -> Result<(), JsError> {
+    counts.sort_unstable_by_key(|c| u128::MAX - c.1);
+    counts.truncate(100); // Keep only first 100 elements
+
+    let (colors, counts): (Vec<_>, Vec<_>) = counts.into_iter().unzip();
+    let js_args = ts::TsIntoRust::new(&SetColorCountsArgs {
+        //
+        colors: wasm_data_view(&colors), // Little endian
+        counts: wasm_data_view(&counts), // Little endian
+        is_final,
+        total_count: itoa::Buffer::new().format(total).to_owned(),
+    })?;
+    CALLBACKS.set_color_counts.call_n((&js_args,))?;
+
+    Ok(())
 }
 
 #[inline]

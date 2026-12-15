@@ -1,5 +1,5 @@
-import FactorioDialogDelete, { FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete";
-import { Portal } from "solid-js/web";
+import FactorioDialogDelete, { type FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete.tsx";
+import { Portal } from "@solidjs/web";
 
 export default function ResetAllDataButton() {
   let refDialogReset!: FactorioDialogDeleteApi;
@@ -12,7 +12,7 @@ export default function ResetAllDataButton() {
 
       <Portal>
         <FactorioDialogDelete
-          ref={(api) => (refDialogReset = api)}
+          ref={refDialogReset}
           onConfirm={() => {
             Promise.all([
               (async () => {

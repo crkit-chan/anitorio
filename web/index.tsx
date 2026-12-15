@@ -1,20 +1,61 @@
-import App, { AppApi } from "@/App";
-import ResetAllDataButton from "@/components/ResetAllDataButton";
-import { ChunkWriter, DefaultFileDBChunkStore } from "@/db";
+import App, { type AppApi } from "@/App.tsx";
+import ResetAllDataButton from "@/components/ResetAllDataButton.tsx";
+import { ChunkWriter, DefaultFileDBChunkStore } from "@/db.ts";
 import "@/index.css";
-import { nullify } from "@/utils";
-import { ErrorBoundary, Show } from "solid-js";
-import { render } from "solid-js/web";
-import streamSaver from "streamsaver"; // If unsupported, this will fall back to a polyfill that buffers in RAM
+import { nullify } from "@/utils.ts";
+import { render } from "@solidjs/web";
+import { inject } from "@vercel/analytics";
+import { Errored, Show } from "solid-js";
 
-streamSaver.mitm = `${import.meta.env.BASE_URL}streamsaver/mitm.html`;
+if (import.meta.env.DEV && false) {
+  const { attribution } = await import("solid-js/attribution");
+  attribution.enable();
+}
+
+inject();
+
+const STREAMSAVER_MITM_SRC = `${import.meta.env.BASE_URL}streamsaver/mitm.html`;
+
+let _streamSaver: (typeof import("@/streamsaver"))["default"] | null = null;
+
+async function streamSaver() {
+  if (!_streamSaver) {
+    _streamSaver = await import("@/streamsaver").then((v) => v.default);
+    _streamSaver!.mitm = STREAMSAVER_MITM_SRC;
+  }
+  return _streamSaver!;
+}
+
+// {
+//   const observer = new MutationObserver((records) => {
+//     for (const record of records) {
+//       const el = record.target instanceof Element ? record.target : record.target.parentElement;
+
+//       if (!el) continue;
+
+//       const media = el.matches("video, audio, source") ? el : el.closest("video, audio, source");
+
+//       if (!media) continue;
+
+//       const src = media.getAttribute("src");
+
+//       if (src === "" || (media.tagName === "SOURCE" && src === null)) {
+//         console.group("EMPTY MEDIA URI DETECTED");
+//         console.log("Element:", media);
+//         console.log("Tag:", media.tagName);
+//         console.log("src:", src);
+//         console.trace();
+//         console.groupEnd();
+//       }
+//     }
+//   });
+
+//   observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+// }
 
 let refApp: AppApi;
 
-const STREAMSAVER_MITM = new URL(streamSaver.mitm, location.href);
-const SCOPE = new URL("./", STREAMSAVER_MITM.href);
 const ORIGIN = location.origin.replace(/(^\w+:|^)\/\//, "");
-
 const INITIAL_STATE = Object.freeze({
   chunkWriter: nullify<ChunkWriter>(),
   dbStore: nullify<DefaultFileDBChunkStore>(),
@@ -24,6 +65,7 @@ const INITIAL_STATE = Object.freeze({
   streamWriter: nullify<WritableStreamDefaultWriter<Uint8Array<ArrayBufferLike>>>(),
 });
 
+let canvas!: HTMLCanvasElement;
 let state = { ...INITIAL_STATE };
 let downloadFrame!: HTMLIFrameElement;
 let downloadUrl: string | null = null;
@@ -59,6 +101,7 @@ writerWorkerChannel.port2.onmessage = async (evt) => {
   if (!writerArgs) return;
 
   if (writerArgs.type === "start") {
+    const SCOPE = new URL("./", new URL(STREAMSAVER_MITM_SRC, location.href).href);
     const { dryRun, filename, streamingDownload } = writerArgs;
     const pathname = `${Math.random().toString(36).slice(2)}-${Date.now().toString(36).slice(2)}/${filename}`;
 
@@ -68,7 +111,7 @@ writerWorkerChannel.port2.onmessage = async (evt) => {
     refApp.setDownloadUrl(downloadUrl);
 
     if (!state.dryRun) {
-      state.streamWriter = streamSaver.createWriteStream(filename, { pathname }).getWriter();
+      state.streamWriter = (await streamSaver()).createWriteStream(filename, { pathname }).getWriter();
 
       if (!streamingDownload) {
         state.dbStore = new DefaultFileDBChunkStore("default");
@@ -134,19 +177,19 @@ const root = document.getElementById("root");
 
 render(() => {
   return (
-    <ErrorBoundary
+    <Errored
       fallback={(err) => {
-        console.error(err);
+        console.error(err());
         return (
           <div class="min-w-screen min-h-screen bg-gray-800">
             <pre class="whitespace-pre-wrap text-red-300 p-4 rounded">
               <h2>Error:</h2>
-              <div>{String(err)}</div>
+              <div>{String(err())}</div>
 
               <Show when={err instanceof Error}>
                 <hr class="my-5" />
                 <h2>Stack Trace:</h2>
-                <div>{(err as Error).stack}</div>
+                <div>{(err() as Error).stack}</div>
               </Show>
             </pre>
 
@@ -155,11 +198,18 @@ render(() => {
         );
       }}
     >
+      <canvas class="hidden" ref={canvas} />
       <iframe ref={downloadFrame} class="hidden" name="anitorio-download" />
-      <App ref={(api) => (refApp = api)} workerPort={appWorkerChannel.port1} streamingAvailable={streamSaver.supported} />
-    </ErrorBoundary>
+      <App
+        ref={(api) => (refApp = api)}
+        workerPort={appWorkerChannel.port1}
+        streamingAvailable={() => streamSaver().then((s) => s.supported)}
+      />
+    </Errored>
   );
 }, root!);
+
+addEventListener("message", console.warn);
 
 // Cleanup on page exit
 window.addEventListener("beforeunload", () => {
@@ -173,45 +223,6 @@ window.addEventListener("beforeunload", () => {
   void activeWriter?.abort().catch((error) => console.warn("Failed to abort download during page exit:", error));
 });
 
-function showCrkit() {
-  const cached = localStorage.getItem("crkit-console");
-
-  if (cached) {
-    const { parts, styles } = JSON.parse(cached);
-    console.log(parts, ...styles);
-  } else {
-    fetch(`${import.meta.env.BASE_URL}assets/crkit.txt`)
-      .then((v) => v.text())
-      .then((html) => {
-        const doc = new DOMParser().parseFromString(html, "text/html");
-
-        const parts: string[] = [];
-        const styles: string[] = [];
-
-        function walk(node: Node, inherited = "") {
-          if (node.nodeType === Node.TEXT_NODE) {
-            if (node.textContent) {
-              parts.push(`%c${node.textContent}`);
-              styles.push(`${inherited}font-weight:bold;font-family:monospace;`);
-            }
-            return;
-          } else if (node instanceof HTMLElement) {
-            const style = node.style.color ? `color:${node.style.color};` : inherited;
-
-            node.childNodes.forEach((child) => walk(child, style));
-          }
-        }
-
-        doc.body.childNodes.forEach((node) => walk(node));
-
-        localStorage.setItem("crkit-console", JSON.stringify({ parts: parts.join(""), styles }));
-
-        console.log(parts.join(""), ...styles);
-      });
-  }
-}
-showCrkit();
-
 console.log(
   [..."Welcome to Anitorio!\n"].map((c) => "%c" + c).join(""),
   ...[..."Welcome to Anitorio!\n"].map((_, i) => {
@@ -219,3 +230,31 @@ console.log(
     return `color: hsl(${(i * 360) / 19}, 100%, 60%); font-size: 32px; font-weight: 900; ${glow ? "text-shadow: 0 0 8px currentColor;" : ""}`;
   }),
 );
+{
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="g">
+      <stop offset="0%" stop-color="#00d4ff"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <circle cx="80" cy="80" r="55" fill="none" stroke="#333" stroke-width="10"/>
+  <circle cx="80" cy="80" r="55" fill="none" stroke="url(#g)" stroke-width="10"
+    stroke-dasharray="100 250" stroke-linecap="round">
+    <animateTransform attributeName="transform" type="rotate"
+      from="0 80 80" to="360 80 80" dur="2s" repeatCount="indefinite"/>
+  </circle>
+  <text x="80" y="85" fill="white" text-anchor="middle" font-size="14">ANIMATED</text>
+</svg>`;
+
+  const dataUri = `data:image/svg+xml;base64,${btoa(svg)}`;
+
+  console.log(
+    "%c ",
+    `
+  font-size: 160px;
+  padding: 80px;
+  background: url("${dataUri}") center / contain no-repeat;
+`,
+  );
+}

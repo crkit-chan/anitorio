@@ -19,7 +19,7 @@ use crate::rows::{DynamicRows, temp_buf};
 ///
 /// Used for building a histogram manually. Otherwise see [`Histogram::add_image()`]
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct HistogramEntry {
     /// The color
     pub color: RGBA,
@@ -137,9 +137,7 @@ impl Histogram {
     /// The gamma may be 0 to mean sRGB. All calls to `add_colors` and `add_fixed_color` should use the same gamma value.
     #[inline(never)]
     pub fn add_colors(&mut self, entries: &[HistogramEntry], gamma: f64) -> Result<(), Error> {
-        if entries.is_empty() || entries.len() > 1 << 24 {
-            return Err(ValueOutOfRange);
-        } else if !(0.0..1.0).contains(&gamma) {
+        if entries.is_empty() || entries.len() > 1 << 24 || !(0.0..1.0).contains(&gamma) {
             return Err(ValueOutOfRange);
         }
 
@@ -187,9 +185,7 @@ impl Histogram {
     pub(crate) fn quantize_internal(&mut self, attr: &Attributes, freeze_result_colors: bool) -> Result<QuantizationResult, Error> {
         if self.hashmap.is_empty() && self.fixed_colors.is_empty() {
             return Err(Unsupported);
-        } else if attr.progress(0.0) {
-            return Err(Aborted);
-        } else if attr.progress(f32::from(attr.progress_stage1) * 0.89) {
+        } else if attr.progress(0.0) || attr.progress(f32::from(attr.progress_stage1) * 0.89) {
             return Err(Aborted);
         }
 
@@ -275,7 +271,7 @@ impl Histogram {
         let width = image.width as usize;
         let height = image.height as usize;
 
-        debug_assert!(importance_map.map_or(true, |m| m.len() == image.width() * image.height()));
+        debug_assert!(importance_map.is_none_or(|m| m.len() == image.width() * image.height()));
 
         let image_iter = image.rgba_rows_iter()?;
         let posterize_mask = self.posterize_mask();

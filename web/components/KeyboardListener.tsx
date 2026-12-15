@@ -1,4 +1,4 @@
-import { onCleanup, onMount } from "solid-js";
+import { onSettled } from "solid-js";
 
 export interface KeyboardListenerProps {
   onKeyDown?(e: KeyboardEvent): void;
@@ -28,16 +28,16 @@ export default function KeyboardListener(props: KeyboardListenerProps) {
   const handleKeyUp = (e: KeyboardEvent) => shouldFireFor(e) && props.onKeyUp?.(e);
   const handleKeyPress = (e: KeyboardEvent) => shouldFireFor(e) && props.onKeyPress?.(e);
 
-  onMount(() => {
+  onSettled(() => {
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("keyup", handleKeyUp);
     document.addEventListener("keypress", handleKeyPress);
 
-    onCleanup(() => {
+    return () => {
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("keyup", handleKeyUp);
       document.removeEventListener("keypress", handleKeyPress);
-    });
+    };
   });
 
   return null;

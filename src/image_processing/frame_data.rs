@@ -4,17 +4,15 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
-use glam::{DVec2, UVec2, uvec2};
 use image::imageops;
 use wasm_bindgen::JsValue;
 
 use super::image_util;
 use crate::constants::DEFAULT_FRAME_DELAY;
 use crate::hash::IdentityHasherBuilder;
-use crate::image_processing::image_util::LzwHistogramGenerator;
 use crate::palette::ColorPalettePixelSlice;
 use crate::prelude::*;
-use crate::util::{format_duration, wasm_shared_memory};
+use crate::util::{format_duration, wasm_data_view};
 use crate::{GetNextFrameArgs, constants, ts};
 
 const MAX_PREVIEW_FPS: f64 = 65.536; // idk
@@ -28,24 +26,23 @@ pub type GetJsFrameCallback =
 
 #[derive(Default)]
 pub struct FrameData<'a> {
-    args:                ImageArgs,
-    curr_n_us:           u64,
-    decoder:             FrameDecoder<'a>,
-    for_palette:         bool,
-    fps_timer:           f64,
-    histogram_generator: Option<Box<LzwHistogramGenerator>>,
-    in_dim:              UVec2,
-    in_frame_i:          usize,
-    is_first:            bool,
-    last_preview_time:   f64,
-    latest_indices:      Option<Box<[u8]>>,
-    on_frame:            Option<Rc<FrameCallback>>,
-    out_dim_raw:         DVec2,
-    out_frame_i:         usize,
-    out_n_frames:        usize,
-    palette:             Option<ColorPalette>,
-    prev_img:            Option<(RC<image::DynamicImage>, u64)>,
-    progress_msg:        String,
+    args:              ImageArgs,
+    curr_n_us:         u64,
+    decoder:           FrameDecoder<'a>,
+    for_palette:       bool,
+    fps_timer:         f64,
+    in_dim:            UVec2,
+    in_frame_i:        usize,
+    is_first:          bool,
+    last_preview_time: f64,
+    latest_indices:    Option<Box<[u8]>>,
+    on_frame:          Option<Rc<FrameCallback>>,
+    out_dim_raw:       DVec2,
+    out_frame_i:       usize,
+    out_n_frames:      usize,
+    palette:           Option<ColorPalette>,
+    prev_img:          Option<(RC<image::DynamicImage>, u64)>,
+    progress_msg:      String,
 }
 impl<'a> FrameData<'a> {
     /// Decodes the provided image data into a vector of frames based on the
@@ -76,12 +73,13 @@ impl<'a> FrameData<'a> {
             "image/gif" => {
                 let mut options = gif::DecodeOptions::new();
                 options.set_color_output(gif::ColorOutput::Indexed);
-                options.skip_frame_decoding(for_palette && !args.spatial_palette);
+                // options.skip_frame_decoding(for_palette);
 
-                let decoder = options.read_info(Box::new(reader) as Box<dyn BufReadSeek>)?;
+                let decoder = options.read_info(Box::new(reader) as Box<_>)?;
                 let screen = gif_dispose::Screen::new_decoder(&decoder);
+                let gif_data = GifData { decoder: Some(decoder), screen };
 
-                FrameDecoderState::Gif(Box::new(GifData { decoder, screen }))
+                FrameDecoderState::Gif(Box::new(gif_data))
             },
             "image/webp" => {
                 struct FramesInner<R: BufReadSeek> {
@@ -170,10 +168,9 @@ impl<'a> FrameData<'a> {
                 ),
             },
             args,
-            for_palette,
             fps_timer: now_ms(),
+            for_palette,
             decoder,
-            histogram_generator: for_palette.then(|| Box::new(LzwHistogramGenerator::new())),
             in_dim,
             is_first: true,
             on_frame,
@@ -346,17 +343,19 @@ impl<'a> FrameData<'a> {
     /// settings.
     #[crate::perf("", false)]
     pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
+        use image::imageops::colorops as ops;
+
         let out_dim = self.out_dim_raw.round().as_uvec2();
 
         // 1. Apply custom filters.
         for f in &self.args.filters {
-            *img = match *f {
-                ImageFilter::Blur(sigma) => img.blur(sigma),
-                ImageFilter::Brightness(value) => img.brighten(value),
-                ImageFilter::Contrast(c) => img.adjust_contrast(c),
-                ImageFilter::HueRotate(value) => img.huerotate(value),
-                ImageFilter::Unsharpen(sigma, threshold) => img.unsharpen(sigma, threshold),
-            };
+            match *f {
+                ImageFilter::Blur(sigma) => *img = img.blur(sigma),
+                ImageFilter::Brightness(value) => ops::brighten_in_place(img, value),
+                ImageFilter::Contrast(c) => ops::contrast_in_place(img, c),
+                ImageFilter::HueRotate(value) => ops::huerotate_in_place(img, value),
+                ImageFilter::Unsharpen(sigma, threshold) => *img = img.unsharpen(sigma, threshold),
+            }
         }
 
         // 2. Resample after filters, but before grayscale to preserve detail.
@@ -378,7 +377,7 @@ impl<'a> FrameData<'a> {
             match self.args.grayscale_bits {
                 1 => {
                     for p in luma.iter_mut() {
-                        *p = 255 * u8::from(*p >= constants::GRAYSCALE_THRESH);
+                        *p = 0xFF * u8::from(*p >= constants::GRAYSCALE_THRESH);
                     }
                 },
                 4 => {
@@ -403,7 +402,7 @@ impl<'a> FrameData<'a> {
             90 => *img = img.rotate90(),
             180 => imageops::rotate180_in_place(img),
             270 => *img = img.rotate270(),
-            _ => (),
+            _ => {},
         }
 
         // 5. Palette at the very end
@@ -458,9 +457,8 @@ impl<'a> FrameData<'a> {
     pub fn palette_frames_to_outputs(
         &self, frames: &[Box<[u8]>], width: usize, height: usize,
     ) -> Result<Box<[i32]>, JsError> {
-        let Some(ref palette) = self.palette else {
-            err_js!("palette_frames_to_outputs() called without a palette!");
-        };
+        let palette = (self.palette.as_ref())
+            .ok_or_js_err("palette_frames_to_outputs() called without a palette!")?;
         image_util::palette_frames_to_outputs(palette, frames, width, height)
     }
 
@@ -483,12 +481,12 @@ impl<'a> FrameData<'a> {
     ///
     /// The palette colors as RGB triples.
     pub async fn into_palette(mut self, size: u32, speed: i32) -> Result<ColorPalette, JsError> {
+        let use_spatial = self.args.spatial_palette;
         let mut attr = imagequant::Attributes::new();
         attr.set_max_colors(size)?;
         attr.set_speed(speed)?;
-        attr.set_swap_darkest_with_black(true); // function from our custom vendored
 
-        if self.args.spatial_palette {
+        let mut result = if use_spatial {
             let mut hist = imagequant::Histogram::new(&attr);
 
             while let Some(frame) = self.next().await? {
@@ -506,67 +504,84 @@ impl<'a> FrameData<'a> {
                 #[crate::perf("add_image")]
                 hist.add_image(&attr, &mut image)?;
             }
-
             let mut quant = hist.quantize(&attr)?;
             quant.set_dithering_level(1.0)?;
-
-            return ColorPalette::new_spatial(quant, attr);
-        }
-
-        let mut result = if let Ok(p) = (self.to_gif_color_count_map())
-            .and_then(|c| image_util::color_counts_to_histogram(c, size, speed))
-        {
-            p
+            quant
+        } else if matches!(self.decoder.state, FrameDecoderState::Gif(..)) {
+            let counts = self.into_gif_color_count_map().await?;
+            image_util::color_counts_to_histogram(counts, size, speed)?
         } else {
+            let mut i = 0_u128;
+            let mut out_dim: Option<u128> = None;
             let mut colors: ColorCountMap = HashMap::with_hasher(IdentityHasherBuilder::default());
 
             while let Some(frame) = self.next().await? {
+                let out_dim = *out_dim
+                    .get_or_insert_with(|| u128::from(frame.width()) * u128::from(frame.height()));
+
                 match RC::unwrap_or_clone(frame) {
                     image::DynamicImage::ImageRgba8(rgba) => {
                         for &pixel in rgba.into_raw().as_chunks::<4>().0 {
-                            (colors.entry(pixel))
-                                .and_modify(|c| *c = c.saturating_add(1))
-                                .or_insert(1);
+                            colors.entry(pixel).and_modify(|c| *c += 1).or_insert(1);
                         }
                     },
                     image::DynamicImage::ImageLuma8(luma) => {
                         for l in luma.into_raw() {
-                            (colors.entry([l, l, l, 255]))
-                                .and_modify(|c| *c = c.saturating_add(1))
-                                .or_insert(1);
+                            colors.entry([l, l, l, 255]).and_modify(|c| *c += 1).or_insert(1);
                         }
                     },
                     _ => unreachable!("Expected RGBA8 or LumaA8"),
                 }
+
+                if i.is_multiple_of(16) {
+                    let counts = colors.iter().map(|(&c, &n)| (bytemuck::cast(c), n)).collect();
+                    crate::callbacks::set_color_counts(counts, (i + 1) * out_dim, false)?;
+                }
+
+                i += 1;
             }
 
             let mut hist = imagequant::Histogram::new(&attr);
-            let color_counts_iter = normalize_color_count_map_iter(colors).map(|(color, count)| {
-                imagequant::HistogramEntry { color: bytemuck::cast(color), count }
-            });
-            hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
+            let color_counts = bytemuck::cast_vec(normalize_color_count_map(colors));
+            hist.add_colors(&color_counts, 0.0)?;
             hist.quantize(&attr)?
         };
 
-        ColorPalette::new_linear(result.palette().iter().map(|c| [c.r, c.g, c.b]).collect())
+        let counts = result.palette().iter().map(|&c| (bytemuck::cast(c), 1)).collect();
+        crate::callbacks::set_color_counts(counts, u128::from(size), true)?;
+
+        if use_spatial {
+            ColorPalette::new_spatial(result, attr)
+        } else {
+            ColorPalette::new_linear(result.palette().iter().map(|c| [c.r, c.g, c.b]).collect())
+        }
     }
 
     #[crate::perf("")]
-    pub fn to_gif_color_count_map(&mut self) -> Result<ColorCountMap, JsError> {
+    async fn into_gif_color_count_map(mut self) -> Result<ColorCountMap, JsError> {
+        assert!(
+            self.for_palette,
+            "into_gif_color_count_map() requires self.for_palette"
+        );
+
+        let total_duration = self.args.duration;
         let FrameDecoderState::Gif(ref mut decoder) = self.decoder.state else {
             err_js!("Expected self.decoder to be a GIF decoder!");
         };
-        let total_duration = self.args.duration;
 
-        let mut colors: ColorCountMap = HashMap::with_hasher(IdentityHasherBuilder::default());
-        let mut curr_total_duration = 0_u64;
-        let mut frame_i = 0_usize;
+        let decoder = decoder.decoder.take().ok_or_js_err("No GIF decoder!")?;
+        let mut curr_total_duration = 0_u128;
+        let mut screen = gif_dispose::IndexedScreen::new_decoder(&decoder);
+        let count_per_frame = u128::from(decoder.width()) * u128::from(decoder.height());
 
-        while let Some(frame) = decoder.decoder.read_next_frame()? {
-            let duration_ms = u64::from(frame.delay) * 10; // `frame.delay` is in units of 10ms
-            let transparent = frame.transparent;
+        for (frame_i, frame) in decoder.into_iter().enumerate() {
+            let frame = frame?;
+            let delay = u128::from(frame.delay);
+            let duration_ms = delay * 10; // `frame.delay` is in units of 10ms
 
-            if frame_i.is_multiple_of(10)
+            screen.blit_frame(&frame)?;
+
+            if frame_i.is_multiple_of(16)
                 && let Some(total_duration) = total_duration
             {
                 set_progress(
@@ -575,35 +590,17 @@ impl<'a> FrameData<'a> {
                     curr_total_duration as f64 / (1000.0 * total_duration),
                     "Finding GIF color palette...",
                 );
-            }
+                let counts = screen.indices().iter().map(|(&a, &b)| (a, b)).collect();
+                let total = curr_total_duration.div_euclid(10) * count_per_frame;
 
-            // Efficiently compute the number of occurences of each colour index
-            let counts = if self.for_palette
-                && let Some(ref mut histogram) = self.histogram_generator
-            {
-                // Decode the rest of the chunks
-                (histogram.decode_bytes(&frame.buffer))
-                    .map_err(|e| js_err!("GIF LZW decoding failed: {e:?}"))?
-            } else {
-                crate::util::u8_histogram_8chunks(&frame.buffer)
-            };
-            let palette = decoder.decoder.palette()?;
-
-            for (i, count) in counts.into_iter().enumerate() {
-                if count == 0 || transparent == Some(i as u8) {
-                    continue;
-                }
-                let i = i * 3;
-                let rgba = [palette[i], palette[i + 1], palette[i + 2], 255];
-
-                *colors.entry(rgba).or_default() += u128::from(count);
+                crate::callbacks::set_color_counts(counts, total, false)?;
             }
 
             curr_total_duration += duration_ms;
-            frame_i += 1;
         }
 
-        Ok(colors)
+        let colour_durations = screen.finish();
+        Ok(colour_durations.into_iter().map(|(c, n)| (bytemuck::cast(c), n)).collect())
     }
 }
 
@@ -637,7 +634,7 @@ impl DynamicFrame {
 
     #[inline]
     #[must_use]
-    pub fn into_buffer(self) -> image::DynamicImage {
+    pub const fn into_buffer(self) -> image::DynamicImage {
         self.buffer
     }
 
@@ -671,18 +668,27 @@ impl std::iter::Iterator for DynamicFrames<'_> {
 }
 
 struct GifData<'a> {
-    decoder: gif::Decoder<Box<dyn BufReadSeek + 'a>>,
+    decoder: Option<gif::Decoder<Box<dyn BufReadSeek + 'a>>>,
     screen:  gif_dispose::Screen,
 }
 
 pub type ColorCountMap = HashMap<[u8; 4], u128, IdentityHasherBuilder>;
 
-pub fn normalize_color_count_map_iter(
-    counts: ColorCountMap,
-) -> impl Iterator<Item = ([u8; 4], u32)> {
+pub fn normalize_color_count_map(counts: ColorCountMap) -> Vec<ColorCountEntry> {
     let max = counts.values().copied().max().unwrap_or(0);
-    let scale_factor = f64::from(u32::MAX) / max.min(u128::from(u32::MAX)) as f64;
-    counts.into_iter().map(move |(col, n)| (col, (scale_factor * n as f64) as u32))
+    let scale = f64::from(u32::MAX) / max.min(u128::from(u32::MAX)) as f64;
+    (counts.into_iter().map(move |(color, count)| ColorCountEntry {
+        color: bytemuck::cast(color),
+        count: (scale * count as f64) as u32,
+    }))
+    .collect()
+}
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ColorCountEntry {
+    pub color: [u8; 4],
+    pub count: u32,
 }
 
 #[derive(Clone)]
@@ -707,7 +713,7 @@ impl<'a> FrameDecoder<'a> {
     #[inline]
     #[must_use]
     const fn new(state: FrameDecoderState<'a>, dim: UVec2) -> Self {
-        FrameDecoder {
+        Self {
             curr_n_us: 0,
             dim,
             finished: false,
@@ -743,7 +749,10 @@ impl<'a> FrameDecoder<'a> {
                 frame
             },
             FrameDecoderState::Gif(ref mut data) => {
-                let Some(frame) = data.decoder.read_next_frame()? else {
+                let Some(frame) = (data.decoder.as_mut())
+                    .ok_or_js_err("Decoder already consumed")?
+                    .read_next_frame()?
+                else {
                     self.finished = true;
                     return Ok(None);
                 };
@@ -766,11 +775,11 @@ impl<'a> FrameDecoder<'a> {
                 Some(output)
             },
             FrameDecoderState::JsFrames(ref mut get_next_frame) => {
-                let in_buf = vec![0_u8; self.dim.element_product() as usize * 4];
+                let in_buf = boxed_slice![0_u8; self.dim.element_product() as usize * 4];
                 let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
                     dimensions:              Some(self.dim),
                     high_quality_resampling: self.high_quality_resampling,
-                    in_buffer:               wasm_shared_memory(&in_buf)?,
+                    in_buffer:               wasm_data_view(&in_buf),
                     use_sparse_decoding:     self.use_sparse_decoding,
                     target_fps:              self.target_fps,
                 })?;
@@ -785,7 +794,7 @@ impl<'a> FrameDecoder<'a> {
                 let duration =
                     Duration::from_secs_f64(info.duration.ok_or_js_err("Missing duration")?);
                 let delay = image::Delay::from_saturating_duration(duration);
-                let img = image::RgbaImage::from_raw(self.dim.x, self.dim.y, in_buf)
+                let img = image::RgbaImage::from_raw(self.dim.x, self.dim.y, in_buf.into_vec())
                     .ok_or_js_err("Invalid RGBA frame dimensions")?;
 
                 Some(FrameWithTime(

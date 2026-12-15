@@ -1,4 +1,5 @@
-import { JSX } from "solid-js/jsx-runtime";
+import type { JSX } from "@solidjs/web/jsx-runtime";
+import type { Ref } from "solid-js";
 
 export interface FactorioDialogDeleteApi {
   show(): void;
@@ -8,7 +9,7 @@ export interface FactorioDialogDeleteApi {
 export interface FactorioDialogDeleteProps {
   onCancel?(): void;
   onConfirm?(): void;
-  ref(api: FactorioDialogDeleteApi): void;
+  ref: Ref<FactorioDialogDeleteApi>;
 
   autoclose?: boolean;
   cancelTitle?: string;
@@ -27,7 +28,7 @@ export default function FactorioDialogDelete(props: FactorioDialogDeleteProps) {
     refDialog.close();
   }
 
-  props.ref?.({ show, hide });
+  (props.ref as Function)?.({ show, hide });
 
   return (
     <dialog class="panel fixed max-w-100 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 backdrop:bg-black/60" ref={refDialog}>

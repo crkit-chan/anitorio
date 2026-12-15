@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, reason = "Utility")]
 
-use glam::{DVec2, dvec2};
-
 use crate::blueprint::models::SignalID;
 use crate::prelude::*;
 
