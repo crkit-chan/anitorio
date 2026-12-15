@@ -162,7 +162,7 @@ pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
         {
             let expr = &init.expr;
 
-            init.expr = Box::new(syn::parse_quote!({
+            init.expr = syn::parse_quote!({
                 #[cfg(feature = "perf_timing")]
                 {
                     let #start = crate::perf_now();
@@ -174,7 +174,7 @@ pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
 
                 #[cfg(not(feature = "perf_timing"))]
                 { #expr }
-            }));
+            });
         }
 
         return quote!(#stmt).into();
