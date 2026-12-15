@@ -5,9 +5,6 @@ use wasm_bindgen::convert::{FromWasmAbi, IntoWasmAbi, UpcastFrom};
 use wasm_bindgen::describe::WasmDescribe;
 use wasm_bindgen::prelude::*;
 
-/// Typed as `readonly T[]` in TypeScript
-pub type TsArray<T> = js_sys::Array<T>;
-
 /// Typed as `boolean` in TypeScript
 pub type TsBool = js_sys::Boolean;
 
@@ -117,7 +114,6 @@ impl<T: DeserializeOwned> JsCast for TsIntoRust<T> {
 
 #[wasm_bindgen(typescript_custom_section)]
 const TS_TYPES: &str = r#"
-export type TsArray<T> = readonly T[];
 export type TsBool = boolean;
 export type TsFn<T extends (...args: readonly any[]) => any> = T;
 export type TsFut<Ret = void, Err = any> = Promise<Ret>;

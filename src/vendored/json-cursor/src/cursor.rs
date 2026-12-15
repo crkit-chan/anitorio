@@ -42,7 +42,7 @@ pub enum Value<'s> {
 }
 
 /// How deep [`Cursor::skip`] goes into arrays and objects, unless set with
-/// [`Cursor::with_depth_limit`]: serde_json's limit.
+/// [`Cursor::with_depth_limit`]: [`serde_json`]'s limit.
 pub const DEFAULT_DEPTH_LIMIT: usize = 128;
 
 pub mod opts {
@@ -142,7 +142,11 @@ impl<'a> Cursor<'a> {
 
     /// A cursor at the start of `bytes`, once they are checked as UTF-8, in one pass. `Err` with
     /// [`ErrorKind::Utf8`] at the first byte that is not.
+    ///
+    /// # Safety
+    /// Assumes all input to be valid utf8. Uses [`str::from_utf8_unchecked()`].
     #[inline]
+    #[must_use]
     #[cfg(feature = "unsafe")]
     pub const unsafe fn from_bytes_unchecked(bytes: &'a [u8]) -> Self {
         // SAFETY: Unsafe, unchecked UTF-8
@@ -153,6 +157,7 @@ impl<'a> Cursor<'a> {
     /// [`ErrorKind::TooDeep`]. The skip keeps its own stack, so no limit can overflow the call
     /// stack. [`DEFAULT_DEPTH_LIMIT`] when not set.
     #[inline]
+    #[must_use]
     pub const fn with_depth_limit(mut self, limit: usize) -> Self {
         self.depth_limit = limit;
         self
@@ -160,6 +165,7 @@ impl<'a> Cursor<'a> {
 
     /// The offset of the next byte to read.
     #[inline]
+    #[must_use]
     pub const fn position(&self) -> usize {
         self.scan.at
     }
@@ -224,6 +230,7 @@ impl<'a> Cursor<'a> {
                 self.scan.at += const { "null".len() };
                 Value::Null
             },
+            _ if !opts::checked!() => core::hint::unreachable_unchecked(),
             _ => panic!("{}", self.scan.err(ErrorKind::Expected("a value"))),
         }
     }
@@ -254,7 +261,7 @@ impl<'a> Cursor<'a> {
         &mut self, buf: &'s mut String,
     ) -> Option<&'s str>
     where 'a: 's {
-        self.scan.expect_unchecked::<OPTS>(b'{');
+        self.scan.expect_unchecked::<OPTS>(b'{', "`{`");
 
         match self.scan.next_byte_unchecked::<OPTS>() {
             b'}' => {
@@ -269,7 +276,7 @@ impl<'a> Cursor<'a> {
 
     #[inline]
     #[cfg(feature = "unsafe")]
-    pub unsafe fn expect_first_key_raw_unchecked<const OPTS: u128>(&mut self, key: &[u8]) {
+    pub unsafe fn expect_first_key_raw_unchecked<const OPTS: u128>(&mut self, key: &'static str) {
         if opts::checked!() {
             self.scan.expect(b'{', "{").unwrap();
             self.scan.expect(b'"', "\"").unwrap();
@@ -277,49 +284,47 @@ impl<'a> Cursor<'a> {
             let start = self.scan.at;
             self.scan.at += key.len();
 
-            &self.scan.bytes[start..self.scan.at] == key;
+            assert!(
+                &self.scan.bytes[start..self.scan.at] == key.as_bytes(),
+                "{}",
+                self.scan.err(ErrorKind::Expected(key))
+            );
 
             self.scan.at += 1;
 
             self.scan.expect(b':', ":").unwrap();
         } else {
-            self.scan.expect_unchecked::<OPTS>(b'{');
-            self.scan.expect_unchecked::<OPTS>(b'"');
+            self.scan.expect_unchecked::<OPTS>(b'{', "`{`");
+            self.scan.expect_unchecked::<OPTS>(b'"', "`\"`");
             self.scan.at += key.len() + 1; // expect `${key}"`, but unchecked
-            self.scan.expect_unchecked::<OPTS>(b':');
+            self.scan.expect_unchecked::<OPTS>(b':', "`:`");
         }
-    }
-
-    #[inline(always)]
-    #[cfg(feature = "unsafe")]
-    pub unsafe fn expect_first_key_length_unchecked(&mut self, length: usize) {
-        self.expect_first_key_length_unchecked_with::<0>(length);
     }
 
     #[inline]
     #[cfg(feature = "unsafe")]
-    pub unsafe fn expect_first_key_length_unchecked_with<const OPTS: u128>(
-        &mut self, length: usize,
-    ) {
+    pub unsafe fn expect_first_key_length_unchecked<const OPTS: u128>(&mut self, length: usize) {
         if opts::checked!() {
             self.scan.expect(b'{', "{").unwrap();
             self.scan.expect(b'"', "\"").unwrap();
             self.scan.at += length + 1;
             self.scan.expect(b':', ":").unwrap();
+        } else if const { OPTS & opts::NO_WHITESPACE != 0 } {
+            self.scan.at += length + 4; // `{"${name}":`
         } else {
-            self.scan.expect_unchecked::<OPTS>(b'{');
+            self.scan.expect_unchecked::<OPTS>(b'{', "`{`");
 
             if const { OPTS & opts::ONE_SPACE_BEFORE_FIRST_KEY != 0 } {
                 self.scan.at += 2;
             } else {
-                self.scan.expect_unchecked::<OPTS>(b'"');
+                self.scan.expect_unchecked::<OPTS>(b'"', "`\"`");
             }
             self.scan.at += length + 1; // expect `${key}"`, but unchecked
 
             if const { OPTS & opts::NO_WHITESPACE_BEFORE_COLON != 0 } {
                 self.scan.at += 1;
             } else {
-                self.scan.expect_unchecked::<OPTS>(b':');
+                self.scan.expect_unchecked::<OPTS>(b':', "`:`");
             }
         }
     }
@@ -359,7 +364,7 @@ impl<'a> Cursor<'a> {
                 if opts::checked!() {
                     match self.scan.next_byte_unchecked::<OPTS>() {
                         b'"' => Some(self.key_unchecked::<OPTS>(buf)),
-                        _ => Err(self.scan.err(ErrorKind::Expected("a key"))).unwrap(),
+                        _ => panic!("{}", self.scan.err(ErrorKind::Expected("a key"))),
                     }
                 } else {
                     self.scan.whitespace();
@@ -375,67 +380,68 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    #[inline(always)]
-    #[cfg(feature = "unsafe")]
-    /// Expects a key of length
-    pub unsafe fn expect_next_key_length_unchecked(&mut self, length: usize) {
-        self.expect_first_key_length_unchecked_with::<0>(length);
-    }
-
     #[inline]
     #[cfg(feature = "unsafe")]
     /// Expects a key of length
-    pub unsafe fn expect_next_key_length_unchecked_with<const OPTS: u128>(
-        &mut self, length: usize,
-    ) {
+    pub unsafe fn expect_next_key_length_unchecked<const OPTS: u128>(&mut self, length: usize) {
         if opts::checked!() {
             self.scan.expect(b',', ",").unwrap();
             self.scan.expect(b'"', "\"").unwrap();
             self.scan.at += length + 1;
             self.scan.expect(b':', ":").unwrap();
+        } else if const { OPTS & opts::NO_WHITESPACE != 0 } {
+            self.scan.at += length + 4; // `,"${key}":`
         } else {
             if const { OPTS & opts::NO_WHITESPACE_BEFORE_COMMA != 0 } {
                 self.scan.at += 1;
             } else {
-                self.scan.expect_unchecked::<OPTS>(b',');
+                self.scan.expect_unchecked::<OPTS>(b',', "`,`");
             }
-            self.scan.expect_unchecked::<OPTS>(b'"');
+            self.scan.expect_unchecked::<OPTS>(b'"', "`\"`");
             self.scan.at += length + 1; // expect `${key}"`, but unchecked
 
             if const { OPTS & opts::NO_WHITESPACE_BEFORE_COLON != 0 } {
                 self.scan.at += 1; // expect `:`, but unchecked
             } else {
-                self.scan.expect_unchecked::<OPTS>(b':');
+                self.scan.expect_unchecked::<OPTS>(b':', "`:`");
             }
         }
     }
 
     #[inline]
     #[cfg(feature = "unsafe")]
-    pub unsafe fn expect_next_key_raw_unchecked<const OPTS: u128>(&mut self, key: &[u8]) {
+    pub unsafe fn expect_next_key_raw_unchecked<const OPTS: u128>(&mut self, key: &'static str) {
         if opts::checked!() {
             self.scan.expect(b',', ",").unwrap();
             self.scan.expect(b'"', "\"").unwrap();
-            todo!(); // check if the key matches exactly + with a `"` at the end
+            let start = self.scan.at;
+            self.scan.at += key.len();
+
+            assert!(
+                &self.scan.bytes[start..self.scan.at] == key.as_bytes(),
+                "{}",
+                self.scan.err(ErrorKind::Expected(key))
+            );
+
             self.scan.expect(b':', ":").unwrap();
         } else {
             if const { OPTS & opts::NO_WHITESPACE_BEFORE_COMMA != 0 } {
                 self.scan.at += 2;
             } else {
-                self.scan.expect_unchecked::<OPTS>(b',');
+                self.scan.expect_unchecked::<OPTS>(b',', "`,`");
             }
 
             if const { OPTS & opts::ONE_SPACE_BEFORE_FIRST_KEY != 0 } {
                 self.scan.at += 2;
             } else {
-                self.scan.expect_unchecked::<OPTS>(b'"');
+                self.scan.expect_unchecked::<OPTS>(b'"', "`\"`");
             }
             self.scan.at += key.len() + 1; // expect `${key}"`, but unchecked
 
             if const { OPTS & opts::NO_WHITESPACE_BEFORE_COLON != 0 } {
                 self.scan.at += 1;
             } else {
-                self.scan.expect_unchecked::<OPTS>(b':');
+                self.scan.expect_unchecked::<OPTS>(b':', "`:`");
             }
         }
     }
@@ -444,9 +450,11 @@ impl<'a> Cursor<'a> {
     #[cfg(feature = "unsafe")]
     pub unsafe fn expect_end_key_unchecked<const OPTS: u128>(&mut self) {
         if opts::checked!() {
-            self.scan.expect(b'}', "}").unwrap()
+            self.scan.expect(b'}', "}").unwrap();
+        } else if const { OPTS & opts::NO_WHITESPACE != 0 } {
+            self.scan.at += 1;
         } else {
-            self.scan.expect_unchecked::<OPTS>(b'}')
+            self.scan.expect_unchecked::<OPTS>(b'}', "`}`");
         }
     }
 
@@ -457,10 +465,9 @@ impl<'a> Cursor<'a> {
         self.scan.expect(b'[', "`[`")?;
         if self.scan.next_byte()? == b']' {
             self.scan.at += 1;
-            Ok(false)
-        } else {
-            Ok(true)
+            return Ok(false);
         }
+        Ok(true)
     }
 
     /// Enters the array at the cursor: `true` when it has a first item, which is read next, and
@@ -468,13 +475,12 @@ impl<'a> Cursor<'a> {
     #[inline]
     #[cfg(feature = "unsafe")]
     pub unsafe fn first_item_unchecked<const OPTS: u128>(&mut self) -> bool {
-        self.scan.expect_unchecked::<OPTS>(b'[');
+        self.scan.expect_unchecked::<OPTS>(b'[', "`[`");
         if self.scan.next_byte_unchecked::<OPTS>() == b']' {
             self.scan.at += 1;
-            false
-        } else {
-            true
+            return false;
         }
+        true
     }
 
     /// After an item in an array: `true` when another follows, which is read next, and `false` at
@@ -599,12 +605,12 @@ impl<'a> Cursor<'a> {
     #[inline]
     #[cfg(feature = "unsafe")]
     pub unsafe fn skip_unchecked<const OPTS: u128>(&mut self) {
-        skip::skip_unchecked::<OPTS, false>(&mut self.scan, self.depth_limit)
+        skip::skip_unchecked::<OPTS, false>(&mut self.scan, self.depth_limit);
     }
 
     /// Checks that only whitespace follows.
     #[inline]
-    pub fn finish(&mut self) -> Result<(), Error> {
+    pub const fn finish(&mut self) -> Result<(), Error> {
         self.scan.finish()
     }
 
@@ -633,10 +639,8 @@ impl<'a> Cursor<'a> {
     where 'a: 's {
         let (end, borrowed) = text::read(self.text, self.scan.at, buf)?;
         self.scan.at = end;
-        Ok(match borrowed {
-            Some(text) => text,
-            None => buf.as_str(),
-        })
+
+        Ok(borrowed.unwrap_or(buf.as_str()))
     }
 
     /// At a string's opening quote: the string, borrowed or decoded into `buf`.
@@ -646,10 +650,8 @@ impl<'a> Cursor<'a> {
     where 'a: 's {
         let (end, borrowed) = text::read_unchecked::<OPTS>(self.text, self.scan.at, buf);
         self.scan.at = end;
-        match borrowed {
-            Some(text) => text,
-            None => buf.as_str(),
-        }
+
+        borrowed.unwrap_or(buf.as_str())
     }
 
     /// Decodes an unescaped, fully-ASCII string sequence.
@@ -680,7 +682,7 @@ impl<'a> Cursor<'a> {
     unsafe fn key_unchecked<'s, const OPTS: u128>(&mut self, buf: &'s mut String) -> &'s str
     where 'a: 's {
         let key = self.string_at_unchecked::<OPTS>(buf);
-        self.scan.expect_unchecked::<OPTS>(b':');
+        self.scan.expect_unchecked::<OPTS>(b':', "`:`");
         key
     }
 }

@@ -224,7 +224,7 @@ impl QuantizationResult {
 
     // true == abort
     pub(crate) fn remap_progress(&self, percent: f32) -> bool {
-        self.progress_callback.as_ref().map_or(false, |cb| cb(percent) == ControlFlow::Break)
+        self.progress_callback.as_ref().is_some_and(|cb| cb(percent) == ControlFlow::Break)
     }
 
     /// Remap image into a palette + indices.

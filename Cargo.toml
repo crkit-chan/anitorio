@@ -1,12 +1,13 @@
 [package]
-name = "anitorio_wasm"
-description = "A Factorio blueprint generator for GIF (or WebP) images."
-version = "0.3.0"
-edition = "2024"
-repository = "https://github.com/crkit-chan/anitorio"
-license = "Apache-2.0"
-keywords = ["factorio", "blueprint", "gif", "webp", "image"]
 categories = ["multimedia::images", "multimedia::encoding"]
+description = "A Factorio blueprint generator for GIF (or WebP) images."
+edition = "2024"
+homepage = "https://anitorio.vercel.app/"
+keywords = ["factorio", "blueprint", "gif", "webp", "image"]
+license = "Apache-2.0"
+name = "anitorio_wasm"
+repository = "https://github.com/crkit-chan/anitorio"
+version = "0.3.0"
 
 
 [lib]
@@ -18,7 +19,7 @@ anitorio_macros = { path = "src/macros" }
 async-channel = { version = "2", optional = true }
 base64 = "0.23"
 blake3 = { version = "1.8.9", features = ["wasm32_simd"] }
-bytemuck = { version = "1.25.2", features = ["extern_crate_alloc"] }
+bytemuck = { version = "1.25", features = ["extern_crate_alloc"] }
 bytes = "1"
 console_error_panic_hook = { version = "0.1" }
 flate2 = { version = "1.1.10", default-features = false, features = [
@@ -43,6 +44,7 @@ image-webp = "0.2.4"
 indexmap = { version = "2", features = ["serde"] }
 js-sys = "0.3.77"
 json-cursor = { version = "0.1.0", features = ["unsafe"] }
+jsonxf = "1.1"
 kiddo = { version = "6.3.1", optional = true, default-features = false, features = [
     "fixed",
     "simd",
@@ -127,6 +129,14 @@ threads = [
     "kiddo/multi-threaded",
 ]
 __ = [] # Utility, this should never be enabled.
+
+[workspace]
+members = [
+    "src/vendored/gif-dispose",
+    # "src/vendored/gzp",
+    "src/vendored/libimagequant",
+    "src/vendored/json-cursor",
+]
 
 
 [patch.crates-io]

@@ -18,8 +18,9 @@ import { FORM_ELEMENTS, getInitialValues, LAST_FILE_KEY, setInitialValues, SHOW_
 import { loadFileDB, saveFileDB } from "@/db.ts";
 import type { FormElementValue } from "@/types.ts";
 import { formatDuration, formatFileSize, kebabCaseToSentenceCase, onRefSettled, toAria, useErrM, useLocalStorageJSON } from "@/utils.ts";
-import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate, SetColorCountsArgs } from "@anitorio_wasm";
+import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show } from "solid-js";
+import type { ColorCounts } from "./wasmWorker.ts";
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -37,15 +38,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [animationInfo, setAnimationInfo] = createSignal<Partial<AnimationInfo>>();
   const [blueprintDownloadStartTime, setBlueprintDownloadStartTime] = createSignal(performance.now());
   const [blueprintMetadata, setBlueprintMetadata] = createSignal<object>();
-  const [colorCounts, setColorCounts] = createSignal<SetColorCountsArgs>({
-    colorCounts: [
-      { color: "#ff0000", count: "90" },
-      { color: "#00ff00", count: "8" },
-      { color: "#0000ff", count: "2" },
-    ],
-    isFinal: true,
-    totalCount: "100",
-  });
+  const [colorCounts, setColorCounts] = createSignal<ColorCounts>();
   const [currFile, setCurrFile] = createSignal<File>();
   const [dialogAdvanced, setDialogAdvanced] = createSignal<FactorioDialogApi | null>(null, { ownedWrite: true });
   const [dimensions, setDimensions] = createSignal([0, 0]);
@@ -95,7 +88,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
   let refBackground!: BackgroundApi;
   let refDialogLargeFile!: FactorioDialogDeleteApi;
-  let refToastContainer!: HTMLDivElement;
   let refToasts!: FactorioToastsApi;
   let refVideo!: HTMLVideoElement;
 
@@ -139,7 +131,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       setWorkerShouldShowPreview(showPreview);
     } else if (data.colorCounts) {
       const { colorCounts } = data;
-      console.log(colorCounts);
       setColorCounts(colorCounts);
     } else if (data.blueprintMetadata) {
       const stopTime = performance.now();
@@ -431,8 +422,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       } = { ...formData };
       return inputArgs;
     })();
-
-    console.log(animationInfo());
 
     const args = {
       ...inputArgs,
@@ -760,31 +749,40 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             <h2>Final Palette</h2>
           </Show>
 
-          <div class="grid grid-cols-2 gap-x-8 gap-y-2">
-            <For each={colorCounts()!.colorCounts}>
-              {({ color, count }, i) => (
-                <div class="flex gap-2 items-center">
-                  <div class="w-5 shrink-0 text-right text-white">
-                    #<span class="font-bold">{i() + 1}</span>
-                  </div>
-                  <div class="group relative">
-                    <div class="w-5 h-5 aspect-square rounded-full border border-black" style={{ background: color }}></div>
-                    <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
-                      rgb(
-                      {color
-                        .match(/[a-f\d]{2}/gi)!
-                        .map((x) => Number.parseInt(x, 16))
-                        .join(",")}
-                      ), appears <span class="font-bold text-tan-500">{BigInt(count).toLocaleString()}</span> times
-                    </div>
-                  </div>
-                  <div class="font-mono text-white text-sm">{color}</div>
-                  <div class="w-13 shrink-0 text-right font-bold text-tan-500">
-                    {(Number((BigInt(count) * BigInt(10000)) / BigInt(colorCounts()!.totalCount)) / 100).toFixed(2)}%
-                  </div>
-                </div>
-              )}
-            </For>
+          <div class="grid grid-cols-2 gap-x-2">
+            {(() => {
+              const totalCount = BigInt(colorCounts()!.totalCount);
+
+              return (
+                <For each={colorCounts()?.colorCounts}>
+                  {({ color, count }, i) => {
+                    const isFullOpacity = (color & 255) === 255;
+                    const rgba = [(color >>> 24) & 0xff, (color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff];
+                    const hexStr = "#" + (isFullOpacity ? color >>> 8 : color).toString(16).padStart(isFullOpacity ? 6 : 8, "0");
+
+                    const pct = Number((count * BigInt(10000)) / totalCount) / 100;
+
+                    if (pct < 0.01) return;
+
+                    return (
+                      <div class="flex gap-2 items-center">
+                        <div class="w-5 h-full shrink-0 text-center text-white">
+                          <span class="font-bold">{i() + 1}.</span>
+                        </div>
+                        <div class="group relative">
+                          <div class="w-5 h-5 aspect-square border border-black" style={{ background: hexStr }}></div>
+                          <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
+                            rgb({rgba.join(", ")}); appears <span class="font-bold text-tan-500">{count.toLocaleString()}</span> times
+                          </div>
+                        </div>
+                        <div class="font-mono text-white text-sm">{hexStr}</div>
+                        <div class="w-13 shrink-0 text-right font-semibold text-sm font-mono text-tan-500">{pct.toFixed(2)}%</div>
+                      </div>
+                    );
+                  }}
+                </For>
+              );
+            })()}
           </div>
         </div>
       </Show>
@@ -883,7 +881,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
       <DraggableContainer class="panel-container flex" center={!!dialogAdvanced()?.isOpen()}>
         <div class={["panel form flex-shrink-0", { hidden: dialogAdvanced()?.isOpen() || isGenerating() }]}>
-          <FactorioDraggableHeader title="GIF/WebP to blueprint">
+          <FactorioDraggableHeader title="GIF / video to blueprint">
             <div
               class={[
                 "w-6 h-6",
@@ -932,6 +930,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
                 <label
                   for="gifInput"
+                  tabindex={0}
                   class={[
                     "inline-flex items-center justify-center button w-full cursor-pointer h-12! px-2",
                     { "button-green": !currFile() },
@@ -1001,13 +1000,13 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             {/* Advanced Settings and Submit Buttons */}
             <div>
               <div class="flex items-center justify-between">
-                <button class="button bg-gray-100 px-4" type="button" onClick={() => dialogAdvanced()?.toggle()}>
+                <button class="button bg-gray-100 px-4 w-full h-12!" type="button" onClick={() => dialogAdvanced()?.toggle()}>
                   Settings
                 </button>
               </div>
             </div>
 
-            <hr class="mb-4" />
+            <hr class="mb-1" />
 
             <button
               class={["button button-green w-full h-12!", { disabled: !currFile() }]}
@@ -1039,21 +1038,25 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         </div>
 
         {/* Blueprint Status Section */}
-        <div ref={formRefs.blueprintStatus} class={["panel w-full min-w-[384px]", { hidden: !isGenerating() }]}>
-          <div class="progress-container" ref={formRefs.progressContainer} id="progressContainer">
-            <p ref={formRefs.progressStatus} id="progressStatus" class="progress-status text-tan-500">
-              Starting...
-            </p>
-            <div class="progress-bar-container">
-              <div class="progress-bar-wrapper">
-                <div ref={formRefs.progressBar} id="progressBar" class="progress-bar"></div>
+        <div ref={formRefs.blueprintStatus} class={["panel-container", { hidden: !isGenerating() }]}>
+          <div class="panel">
+            <div class="panel-inset-light min-w-[384px] bg-gray-500/50!">
+              <div class="progress-container" ref={formRefs.progressContainer} id="progressContainer">
+                <p ref={formRefs.progressStatus} id="progressStatus" class="progress-status text-tan-500">
+                  Starting...
+                </p>
+                <div class="progress-bar-container">
+                  <div class="progress-bar-wrapper">
+                    <div ref={formRefs.progressBar} id="progressBar" class="progress-bar"></div>
+                  </div>
+                </div>
+
+                <div class="my-5" />
+                <button type="button" class="button w-full mb-3" onClick={() => showPreview.set((v) => !v)}>
+                  Click to {showPreview() ? "hide" : "show"} preview
+                </button>
               </div>
             </div>
-
-            <div class="my-5" />
-            <button type="button" class="button w-full" onClick={() => showPreview.set((v) => !v)}>
-              Click to {showPreview() ? "hide" : "show"} preview
-            </button>
           </div>
         </div>
       </DraggableContainer>

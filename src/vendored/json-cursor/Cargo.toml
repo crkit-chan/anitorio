@@ -3,8 +3,8 @@
 [package]
 name = "json-cursor"
 version = "0.1.0"
-edition = "2021"
-rust-version = "1.85"
+edition = "2024"
+rust-version = "1.87"
 license = "Apache-2.0"
 description = "A strict JSON pull cursor over bytes: each key and value in order, strings borrowed when they have no escapes, and every number's exact text, with every byte checked against RFC 8259. No dependencies, no unsafe code, no_std."
 repository = "https://github.com/FusionVault/json-cursor"
@@ -16,6 +16,7 @@ exclude = [".github/", ".gitignore", "rustfmt.toml"]
 
 [dependencies]
 
+
 [dev-dependencies]
 # the oracle the differential test holds the cursor to
 serde_json = "1"
@@ -25,9 +26,6 @@ serde_json = "1"
 default = []
 unsafe = []
 
-
-[lints.clippy]
-all = { level = "warn", priority = -1 }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -2,6 +2,18 @@ use wasm_bindgen::prelude::*;
 
 use crate::prelude::*;
 
+#[wasm_bindgen(inline_js = "export function new_data_view() { return new DataView(...arguments) }")]
+extern "C" {
+    fn new_data_view(buffer: &JsValue, offset: usize, length: usize) -> js_sys::DataView;
+}
+
+#[must_use]
+pub fn wasm_data_view<T>(data: &[T]) -> js_sys::DataView {
+    let mem: js_sys::WebAssembly::Memory = wasm_bindgen::memory().unchecked_into();
+    let len = core::mem::size_of_val(data);
+    new_data_view(&mem.buffer(), data.as_ptr() as usize, len)
+}
+
 pub fn bounding_box_midpoints(min: DVec2, max: DVec2) -> impl Iterator<Item = DVec2> {
     (min.y as i32..max.y as i32).flat_map(move |y| {
         (min.x as i32..max.x as i32).map(move |x| dvec2(x.into(), y.into()) + DVec2::splat(0.5))
@@ -48,17 +60,6 @@ where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
 #[must_use]
 pub fn now_ms() -> f64 {
     js_sys::Date::now()
-}
-
-pub type WasmSharedMemory = js_sys::Object;
-pub fn wasm_shared_memory(data: &[u8]) -> Result<WasmSharedMemory, JsError> {
-    let obj = js_sys::Object::new();
-
-    obj.reflect_set("memory", wasm_bindgen::memory())?;
-    obj.reflect_set("ptr", js_sys::Number::from(data.as_ptr() as u32))?;
-    obj.reflect_set("len", js_sys::Number::from(data.len() as u32))?;
-
-    Ok(obj)
 }
 
 #[derive(serde::Deserialize)]
@@ -114,6 +115,8 @@ pub trait JsCall<T: js_sys::JsFunction>: Into<js_sys::Function<T>> + Clone {
 impl<T: js_sys::JsFunction, S: Into<js_sys::Function<T>> + Clone> JsCall<T> for S {}
 
 pub trait OptionJsExt<T> {
+    /// Unwraps the [`Option<T>`], returning a [`Result<T, JsError>`] with the
+    /// specified error message,
     fn ok_or_js_err(self, prefix: &str) -> Result<T, JsError>;
 }
 impl<T> OptionJsExt<T> for Option<T> {

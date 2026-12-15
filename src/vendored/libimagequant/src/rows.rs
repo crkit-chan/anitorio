@@ -198,8 +198,8 @@ impl<'pixels, 'rows> DynamicRows<'pixels, 'rows> {
 
     #[inline]
     pub fn all_rows_f(&mut self) -> Result<&[f_pixel], Error> {
-        if self.f_pixels.is_some() {
-            return Ok(self.f_pixels.as_ref().unwrap()); // borrow-checker :(
+        if let Some(p) = self.f_pixels.as_ref() {
+            return Ok(p); // borrow-checker :(
         }
         self.prepare_iter(&mut temp_buf(self.width())?, false)?;
         self.f_pixels.as_deref().ok_or(Error::Unsupported)
@@ -268,10 +268,10 @@ fn send() {
 
 #[inline(always)]
 unsafe fn box_assume_init<T>(s: Box<[MaybeUninit<T>]>) -> Box<[T]> {
-    core::mem::transmute(s)
+    unsafe { core::mem::transmute(s) }
 }
 
 #[inline(always)]
 unsafe fn slice_assume_init_mut<T>(s: &mut [MaybeUninit<T>]) -> &mut [T] {
-    &mut *(s as *mut [MaybeUninit<T>] as *mut [T])
+    unsafe { &mut *(s as *mut [MaybeUninit<T>] as *mut [T]) }
 }

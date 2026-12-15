@@ -1,10 +1,9 @@
 //! What the unit tests share.
 
 /// xorshift64: a random source that gives the same values on every run.
-pub(crate) struct Rng(pub(crate) u64);
-
+pub struct Rng(pub(crate) u64);
 impl Rng {
-    pub(crate) fn next(&mut self) -> u64 {
+    pub(crate) const fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;

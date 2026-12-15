@@ -201,7 +201,7 @@ pub(crate) fn remap_to_palette_floyd(
     } else {
         (width * height / 524_288).min(height / 128).max(if height > 128 { 2 } else { 1 }).min(num_cpus())
     };
-    let chunks = output_pixels.chunks((height + num_chunks - 1) / num_chunks).map(CacheLineAlign);
+    let chunks = output_pixels.chunks(height.div_ceil(num_chunks)).map(CacheLineAlign);
     scope(move |s| {
         let mut chunk_start_row = 0;
         for mut chunk in chunks {
@@ -275,6 +275,7 @@ pub(crate) fn remap_to_palette_floyd(
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn dither_row(
     row_pixels: &[f_pixel], output_pixels_row: &mut [MaybeUninit<PalIndexRemap>], width: u32, dither_map: &[u8], base_dithering_level: f32, max_dither_error: f32, n: &Nearest, palette: &[f_pixel],
     transparent_index: PalIndexRemap, bg_pixels: &[f_pixel], guess_from_remapped_pixels: bool, diffusion: &mut [f_pixel], even_row: bool,

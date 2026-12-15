@@ -136,7 +136,7 @@ fn replace_unused_colors(palette: &mut PalF, hist: &HistogramInternal) -> Result
             // because the palette already optimizes for the max weight, so it'd likely find another redundant entry.
             for item in hist.items.iter() {
                 // the early reject avoids running full palette search for every entry
-                let may_be_worst = colors.get(item.likely_palette_index() as usize).map_or(true, |pal| pal.diff(&item.color) > worst_diff);
+                let may_be_worst = colors.get(item.likely_palette_index() as usize).is_none_or(|pal| pal.diff(&item.color) > worst_diff);
                 if may_be_worst {
                     let diff = n.search(&item.color, item.likely_palette_index()).1;
                     if diff > worst_diff {

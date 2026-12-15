@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::image_processing::frame_data::{ColorCountMap, GetJsFrameCallback};
 use crate::prelude::*;
-use crate::util::wasm_shared_memory;
+use crate::util::wasm_data_view;
 use crate::{GetNextFrameArgs, constants, ts};
 
 /// Copied from image crate
@@ -38,9 +38,9 @@ pub fn color_counts_to_histogram(
 
     Ok({
         let mut hist = imagequant::Histogram::new(&attr);
-        let color_counts_iter = super::frame_data::normalize_color_count_map_iter(color_counts)
-            .map(|(c, count)| imagequant::HistogramEntry { color: bytemuck::cast(c), count });
-        hist.add_colors(&color_counts_iter.collect::<Box<_>>(), 0.0)?;
+        let color_counts =
+            bytemuck::cast_vec(super::frame_data::normalize_color_count_map(color_counts));
+        hist.add_colors(&color_counts, 0.0)?;
         hist.quantize(&attr)?
     })
 }
@@ -178,8 +178,11 @@ pub async fn encode_gif(
     loop {
         let info: JsVideoFrameData = serde_wasm_bindgen::from_value({
             let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
-                in_buffer: wasm_shared_memory(&in_buf)?,
-                ..Default::default()
+                in_buffer:               wasm_data_view(&in_buf),
+                dimensions:              None,
+                high_quality_resampling: None,
+                target_fps:              None,
+                use_sparse_decoding:     None,
             })?;
             get_next_frame.call_n((&js_args,))?.await?
         })?;

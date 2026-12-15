@@ -4,7 +4,7 @@ use crate::{Error, ErrorKind, opts};
 
 /// The input's bytes, and the offset of the next one to read.
 #[derive(Clone, Debug)]
-pub(crate) struct Scan<'a> {
+pub struct Scan<'a> {
     pub(crate) bytes: &'a [u8],
     pub(crate) at:    usize,
 }
@@ -21,13 +21,13 @@ impl<'a> Scan<'a> {
     }
 
     #[inline]
-    pub(crate) fn whitespace(&mut self) {
+    pub(crate) const fn whitespace(&mut self) {
         self.at = whitespace(self.bytes, self.at);
     }
 
     #[inline]
     #[cfg(feature = "unsafe")]
-    pub(crate) fn whitespace_unchecked<const OPTS: u128>(&mut self) {
+    pub(crate) const fn whitespace_unchecked<const OPTS: u128>(&mut self) {
         if const { OPTS & opts::NO_WHITESPACE == 0 } {
             self.at = whitespace(self.bytes, self.at);
         }
@@ -35,9 +35,14 @@ impl<'a> Scan<'a> {
 
     /// The next byte after any whitespace, not consumed.
     #[inline]
-    pub(crate) fn next_byte(&mut self) -> Result<u8, Error> {
+    pub(crate) const fn next_byte(&mut self) -> Result<u8, Error> {
         self.whitespace();
-        self.bytes.get(self.at).copied().ok_or_else(|| self.err(ErrorKind::End))
+
+        if self.at < self.bytes.len() {
+            Ok(self.bytes[self.at])
+        } else {
+            Err(self.err(ErrorKind::End))
+        }
     }
 
     /// The next byte after any whitespace, not consumed.
@@ -49,8 +54,12 @@ impl<'a> Scan<'a> {
     }
 
     #[inline]
-    pub(crate) fn expect(&mut self, byte: u8, what: &'static str) -> Result<(), Error> {
-        if self.next_byte()? == byte {
+    pub(crate) const fn expect(&mut self, byte: u8, what: &'static str) -> Result<(), Error> {
+        if match self.next_byte() {
+            Ok(byte) => byte,
+            Err(err) => return Err(err),
+        } == byte
+        {
             self.at += 1;
             Ok(())
         } else {
@@ -61,8 +70,19 @@ impl<'a> Scan<'a> {
     #[inline]
     #[cfg(feature = "unsafe")]
     /// Skips whitespace and advances the next character by 1.
-    pub(crate) unsafe fn expect_unchecked<const OPTS: u128>(&mut self, _byte: u8) {
+    pub(crate) unsafe fn expect_unchecked<const OPTS: u128>(
+        &mut self, byte: u8, what: &'static str,
+    ) {
         self.whitespace_unchecked::<OPTS>();
+
+        if opts::checked!() {
+            assert!(
+                *self.bytes.get_unchecked(self.at) == byte,
+                "{}",
+                self.err(ErrorKind::Expected(what))
+            );
+        }
+
         self.at += 1;
     }
 
@@ -75,7 +95,7 @@ impl<'a> Scan<'a> {
 
     /// Checks that only whitespace follows.
     #[inline]
-    pub(crate) fn finish(&mut self) -> Result<(), Error> {
+    pub(crate) const fn finish(&mut self) -> Result<(), Error> {
         self.whitespace();
         if self.at == self.bytes.len() {
             Ok(())
@@ -87,18 +107,18 @@ impl<'a> Scan<'a> {
 
 /// From `at`, the offset of the first byte that is not whitespace.
 #[inline]
-pub(crate) fn whitespace(bytes: &[u8], mut at: usize) -> usize {
-    while let Some(b' ' | b'\t' | b'\n' | b'\r') = bytes.get(at) {
-        at += 1;
+pub const fn whitespace(bytes: &[u8], mut at: usize) -> usize {
+    while at < bytes.len() {
+        match bytes[at] {
+            b' ' | b'\t' | b'\n' | b'\r' => at += 1,
+            _ => break,
+        }
     }
     at
 }
-
 /// The literal `word` at `at`, named `what` in an error: the offset after it.
 #[inline]
-pub(crate) fn literal(
-    bytes: &[u8], at: usize, word: &[u8], what: &'static str,
-) -> Result<usize, Error> {
+pub fn literal(bytes: &[u8], at: usize, word: &[u8], what: &'static str) -> Result<usize, Error> {
     let rest = bytes.get(at..).unwrap_or_default();
     if rest.starts_with(word) {
         Ok(at + word.len())
@@ -111,14 +131,14 @@ pub(crate) fn literal(
 
 /// The byte at `at`, or the error for the input's end there.
 #[inline(always)]
-pub(crate) fn byte(bytes: &[u8], at: usize) -> Result<u8, Error> {
-    bytes.get(at).copied().ok_or(Error::new(ErrorKind::End, at))
+pub fn byte(bytes: &[u8], at: usize) -> Result<u8, Error> {
+    bytes.get(at).copied().ok_or_else(|| Error::new(ErrorKind::End, at))
 }
 
 /// Eight bytes from the start of `bytes`, the first in the lowest: the word that the bit tricks for
 /// strings and for digits work on.
 #[inline(always)]
-pub(crate) fn word(bytes: &[u8]) -> u64 {
+pub const fn word(bytes: &[u8]) -> u64 {
     u64::from_le_bytes([
         bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
     ])

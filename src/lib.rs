@@ -5,7 +5,6 @@
     const_destruct,
     const_index,
     const_trait_impl,
-    hash_set_entry,
     likely_unlikely,
     proc_macro_hygiene,
     stmt_expr_attributes,
@@ -14,21 +13,23 @@
 #![warn(clippy::all)]
 #![warn(clippy::pedantic)]
 #![warn(clippy::nursery)]
+// Specific overrides
+#![allow(clippy::cast_possible_truncation, reason = "util")]
+#![allow(clippy::cast_precision_loss, reason = "util")]
+#![allow(clippy::cast_sign_loss, reason = "util")]
+#![allow(clippy::future_not_send, reason = "Used a lot due to WASM / JS code")]
+#![allow(clippy::match_wildcard_for_single_variants, reason = "I do this quite a lot")]
+#![allow(clippy::missing_errors_doc, reason = "util")]
+#![allow(clippy::redundant_closure_for_method_calls, reason = "Annoying")]
+#![allow(clippy::too_many_lines, reason = "Ya")]
 #![warn(clippy::allow_attributes_without_reason)]
 #![warn(clippy::big_endian_bytes)]
 #![warn(clippy::bool_to_int_with_if, reason = "More concise")]
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    reason = "util"
-)]
 #![warn(clippy::decimal_literal_representation)]
 #![warn(clippy::deref_by_slicing)]
 #![warn(clippy::empty_enum_variants_with_brackets, reason = "Utility")]
 #![warn(clippy::empty_structs_with_brackets)]
 #![warn(clippy::expect_used, reason = "Yes, I want clean errors")]
-#![allow(clippy::future_not_send, reason = "Used a lot due to WASM / JS code")]
 #![warn(clippy::get_unwrap)]
 #![warn(clippy::host_endian_bytes)]
 #![warn(clippy::if_then_some_else_none)]
@@ -39,28 +40,24 @@
 #![warn(clippy::lossy_float_literal, reason = "Useful")]
 #![warn(clippy::map_err_ignore)]
 #![warn(clippy::map_with_unused_argument_over_ranges)]
-#![allow(clippy::match_wildcard_for_single_variants, reason = "I do this quite a lot")]
 #![warn(clippy::missing_assert_message, reason = "Debugging utility")]
-#![allow(clippy::missing_errors_doc, reason = "util")]
 #![warn(clippy::mixed_read_write_in_expression)]
 #![warn(clippy::modulo_arithmetic)]
 #![warn(clippy::multiple_inherent_impl)]
 #![warn(clippy::multiple_unsafe_ops_per_block, reason = "Useful but in SIMD 💀")]
 #![warn(clippy::mutex_atomic, reason = "Utility")]
 #![warn(clippy::mutex_integer, reason = "Utility")]
+#![warn(clippy::non_ascii_literal, reason = "Utility lint")]
 #![warn(clippy::panic, reason = "All functions should return error instead of panicking")]
 #![warn(clippy::pattern_type_mismatch, reason = "Utility")]
 #![warn(clippy::precedence_bits)]
-#![warn(clippy::non_ascii_literal, reason = "Utility lint")]
 #![warn(clippy::redundant_test_prefix, reason = "Yes")]
-#![allow(clippy::redundant_closure_for_method_calls, reason = "Annoying")]
 #![warn(clippy::renamed_function_params)]
 #![warn(clippy::return_and_then, reason = "Cool")]
 #![warn(clippy::semicolon_outside_block, reason = "Allows more compact code")]
 #![warn(clippy::str_to_string, reason = "I prefer String::to_owned()")]
 #![warn(clippy::string_lit_chars_any, reason = "Stylistic preference")]
 #![warn(clippy::todo, reason = "Utility")]
-#![allow(clippy::too_many_lines, reason = "Ya")]
 #![warn(clippy::try_err, reason = "Readability")]
 #![warn(clippy::undocumented_unsafe_blocks, reason = "Give a good reason to use unsafe blocks")]
 #![warn(clippy::unimplemented, reason = "Useful")]
@@ -119,13 +116,13 @@ pub fn init() {
     console_error_panic_hook::set_once();
 }
 
-#[derive(Default, tsify::Tsify, serde::Serialize, serde::Deserialize)]
+#[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GetNextFrameArgs {
     dimensions:              Option<glam::UVec2>,
     high_quality_resampling: Option<bool>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    in_buffer:               util::WasmSharedMemory,
+    in_buffer:               js_sys::DataView,
     target_fps:              Option<u32>,
     use_sparse_decoding:     Option<bool>,
 }

@@ -15,6 +15,7 @@ use crate::remap::DitherMapMode;
     all(feature = "std", feature = "no_std"),
     deprecated(note = "Cargo features configuration issue: both std and no_std features are enabled in imagequant\nYou must disable default features to use no_std.")
 )]
+#[allow(clippy::type_complexity)]
 pub struct Attributes {
     pub(crate) max_colors: PalLen,
     target_mse: f64,
@@ -263,7 +264,7 @@ impl Attributes {
     ///
     /// This is less efficient for PNG, but required by some broken software
     #[inline(always)]
-    pub fn set_last_index_transparent(&mut self, is_last: bool) {
+    pub const fn set_last_index_transparent(&mut self, is_last: bool) {
         self.last_index_transparent = is_last;
     }
 
@@ -292,19 +293,19 @@ impl Attributes {
     }
 
     #[must_use]
-    pub(crate) fn feedback_loop_trials(&self, hist_items: usize) -> u16 {
+    pub(crate) const fn feedback_loop_trials(&self, hist_items: usize) -> u16 {
         let mut feedback_loop_trials = self.feedback_loop_trials;
         if hist_items > 5000 {
-            feedback_loop_trials = (feedback_loop_trials * 3 + 3) / 4;
+            feedback_loop_trials = (feedback_loop_trials * 3).div_ceil(4);
         }
         if hist_items > 25000 {
-            feedback_loop_trials = (feedback_loop_trials * 3 + 3) / 4;
+            feedback_loop_trials = (feedback_loop_trials * 3).div_ceil(4);
         }
         if hist_items > 50000 {
-            feedback_loop_trials = (feedback_loop_trials * 3 + 3) / 4;
+            feedback_loop_trials = (feedback_loop_trials * 3).div_ceil(4);
         }
         if hist_items > 100_000 {
-            feedback_loop_trials = (feedback_loop_trials * 3 + 3) / 4;
+            feedback_loop_trials = (feedback_loop_trials * 3).div_ceil(4);
         }
         feedback_loop_trials
     }
@@ -322,20 +323,20 @@ impl Attributes {
 
     /// returns iterations, `iteration_limit`
     #[must_use]
-    pub(crate) fn kmeans_iterations(&self, hist_items_len: usize, palette_error_is_known: bool) -> (u16, f64) {
+    pub(crate) const fn kmeans_iterations(&self, hist_items_len: usize, palette_error_is_known: bool) -> (u16, f64) {
         let mut iteration_limit = self.kmeans_iteration_limit;
         let mut iterations = self.kmeans_iterations;
         if hist_items_len > 5000 {
-            iterations = (iterations * 3 + 3) / 4;
+            iterations = (iterations * 3).div_ceil(4);
         }
         if hist_items_len > 25000 {
-            iterations = (iterations * 3 + 3) / 4;
+            iterations = (iterations * 3).div_ceil(4);
         }
         if hist_items_len > 50000 {
-            iterations = (iterations * 3 + 3) / 4;
+            iterations = (iterations * 3).div_ceil(4);
         }
         if hist_items_len > 100_000 {
-            iterations = (iterations * 3 + 3) / 4;
+            iterations = (iterations * 3).div_ceil(4);
             iteration_limit *= 2.0;
         }
         if iterations == 0 && !palette_error_is_known && self.max_mse.is_some() {

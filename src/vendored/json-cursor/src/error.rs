@@ -34,16 +34,19 @@ pub enum ErrorKind {
 }
 
 impl Error {
+    #[must_use]
     pub(crate) const fn new(kind: ErrorKind, at: usize) -> Self {
-        Error { kind, at }
+        Self { kind, at }
     }
 
     /// Why the bytes are not JSON.
+    #[must_use]
     pub const fn kind(&self) -> ErrorKind {
         self.kind
     }
 
     /// The offset of the byte where the cursor found out.
+    #[must_use]
     pub const fn position(&self) -> usize {
         self.at
     }
@@ -53,7 +56,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match self.kind {
             ErrorKind::End => "the input ended inside a value",
-            ErrorKind::Expected(what) => return write!(f, "expected {what} at byte {}", self.at),
+            ErrorKind::Expected(what) => return write!(f, "expected `{what}` at byte {}", self.at),
             ErrorKind::ControlCharacter => {
                 "a control character in a string, which JSON needs escaped,"
             },

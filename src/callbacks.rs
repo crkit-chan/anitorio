@@ -5,21 +5,20 @@ use wasm_bindgen::prelude::*;
 
 use crate::prelude::*;
 use crate::ts;
+use crate::util::wasm_data_view;
 
 /// Color count: packed RGBA8 + count as String
 #[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SetColorCountsArgs {
-    color_counts: Vec<ColorCount>,
-    is_final:     bool,
-    total_count:  String,
-}
-
-#[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ColorCount {
-    color: String,
-    count: String,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    /// Packed Vec<[u8; 4]>
+    colors:      js_sys::DataView,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    /// Packed Vec<u128>
+    counts:      js_sys::DataView,
+    is_final:    bool,
+    total_count: String,
 }
 
 #[derive(tsify::Tsify, serde::Deserialize)]
@@ -121,14 +120,14 @@ pub fn set_color_counts(
     counts.sort_unstable_by_key(|c| u128::MAX - c.1);
     counts.truncate(100); // Keep only first 100 elements
 
-    let total_count = itoa::Buffer::new().format(total).to_owned();
-    let color_counts = (counts.into_iter().map(|(color, n)| ColorCount {
-        color: crate::util::rgba_to_hex_owned(bytemuck::cast(color)),
-        count: n.to_string(),
-    }))
-    .collect();
-
-    let js_args = ts::TsIntoRust::new(&SetColorCountsArgs { color_counts, is_final, total_count })?;
+    let (colors, counts): (Vec<_>, Vec<_>) = counts.into_iter().unzip();
+    let js_args = ts::TsIntoRust::new(&SetColorCountsArgs {
+        //
+        colors: wasm_data_view(&colors), // Little endian
+        counts: wasm_data_view(&counts), // Little endian
+        is_final,
+        total_count: itoa::Buffer::new().format(total).to_owned(),
+    })?;
     CALLBACKS.set_color_counts.call_n((&js_args,))?;
 
     Ok(())

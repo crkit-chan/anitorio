@@ -9,7 +9,7 @@ use crate::{Error, ErrorKind, number, opts, text};
 /// escapes, and its depth, up to `depth_limit`. Numbers are checked but not read. With `UTF8`, the
 /// input's UTF-8 was not checked before, so a string's bytes that are not ASCII are checked as they
 /// pass; outside strings, the grammar admits ASCII alone.
-pub(crate) fn skip<const UTF8: bool>(s: &mut Scan<'_>, depth_limit: usize) -> Result<(), Error> {
+pub fn skip<const UTF8: bool>(s: &mut Scan<'_>, depth_limit: usize) -> Result<(), Error> {
     s.at = skip_from::<UTF8>(s.bytes, s.at, depth_limit)?;
     Ok(())
 }
@@ -19,7 +19,7 @@ pub(crate) fn skip<const UTF8: bool>(s: &mut Scan<'_>, depth_limit: usize) -> Re
 /// input's UTF-8 was not checked before, so a string's bytes that are not ASCII are checked as they
 /// pass; outside strings, the grammar admits ASCII alone.
 #[cfg(feature = "unsafe")]
-pub(crate) unsafe fn skip_unchecked<const OPTS: u128, const UTF8: bool>(
+pub unsafe fn skip_unchecked<const OPTS: u128, const UTF8: bool>(
     s: &mut Scan<'_>, depth_limit: usize,
 ) {
     s.at = skip_from_unchecked::<OPTS, UTF8>(s.bytes, s.at, depth_limit);
@@ -213,7 +213,7 @@ struct Open {
 
 impl Open {
     fn new(limit: usize) -> Self {
-        Open { word: 1, room: room(limit, 0) }
+        Self { word: 1, room: room(limit, 0) }
     }
 
     /// Opens an array or an object, at `at`, unless that is deeper than `limit`.
@@ -222,9 +222,10 @@ impl Open {
         &mut self, object: bool, limit: usize, at: usize, deep: &mut Vec<u64>,
     ) -> Result<(), Error> {
         if self.word >= self.room {
-            *self = deeper(deep, self.word, limit).ok_or(Error::new(ErrorKind::TooDeep, at))?;
+            *self =
+                deeper(deep, self.word, limit).ok_or_else(|| Error::new(ErrorKind::TooDeep, at))?;
         }
-        self.word = self.word << 1 | u64::from(object);
+        self.word = (self.word << 1) | u64::from(object);
         Ok(())
     }
 
@@ -236,10 +237,10 @@ impl Open {
     ) {
         if self.word >= self.room {
             *self = deeper(deep, self.word, limit)
-                .ok_or(Error::new(ErrorKind::TooDeep, at))
+                .ok_or_else(|| Error::new(ErrorKind::TooDeep, at))
                 .unwrap();
         }
-        self.word = self.word << 1 | u64::from(object);
+        self.word = (self.word << 1) | u64::from(object);
     }
 
     /// Closes the innermost.
@@ -253,13 +254,13 @@ impl Open {
 
     /// Whether the skip is at the top level, inside nothing.
     #[inline(always)]
-    fn top(&self) -> bool {
+    const fn top(&self) -> bool {
         self.word == 1
     }
 
     /// Whether the innermost is an object. At the top level, the sentinel answers, so ask only inside.
     #[inline(always)]
-    fn object(&self) -> bool {
+    const fn object(&self) -> bool {
         self.word & 1 == 1
     }
 }

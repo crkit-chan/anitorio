@@ -26,7 +26,7 @@ pub struct Number<'a> {
 
 /// What a number's digits say, gathered as they are read.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Parts {
+pub struct Parts {
     negative: bool,
     digits:   u64,
     count:    usize,
@@ -69,8 +69,9 @@ const POW10_U64: [u64; 20] = [
 
 impl<'a> Number<'a> {
     #[inline]
-    pub(crate) fn new(input: &'a str, start: usize, end: usize, p: Parts) -> Self {
-        Number {
+    #[must_use]
+    pub(crate) const fn new(input: &'a str, start: usize, end: usize, p: Parts) -> Self {
+        Self {
             input,
             start,
             end,
@@ -84,6 +85,7 @@ impl<'a> Number<'a> {
 
     /// The number exactly as written: `12.50` stays `12.50`, and a 30-digit integer keeps every digit.
     #[inline]
+    #[must_use]
     pub fn text(&self) -> &'a str {
         // both ends are ASCII bytes, so char boundaries: the slice always exists
         self.input.get(self.start..self.end).unwrap_or_default()
@@ -92,7 +94,8 @@ impl<'a> Number<'a> {
     /// Whether it is written with digits only, with no point and no exponent: `7` is, `7.0` and
     /// `7e0` are not.
     #[inline]
-    pub fn is_integer(&self) -> bool {
+    #[must_use]
+    pub const fn is_integer(&self) -> bool {
         self.integer
     }
 
@@ -100,6 +103,7 @@ impl<'a> Number<'a> {
     /// `7`, `7.0`, `700e-2` and `1e3` all are, and `-0` is `0`. `1.5` and `9223372036854775808`
     /// are `None`. No float is used on the way: a fraction is never cut, nor a digit rounded.
     #[inline]
+    #[must_use]
     pub fn as_i64(&self) -> Option<i64> {
         if !self.exact {
             return whole_from_text(self.text());
@@ -112,7 +116,7 @@ impl<'a> Number<'a> {
         } else {
             // a whole number when the digits after the point are all zeros
             let p = *POW10_U64.get(self.scale.unsigned_abs() as usize)?;
-            if digits % p != 0 {
+            if !digits.is_multiple_of(p) {
                 return None;
             }
             digits / p
@@ -124,6 +128,7 @@ impl<'a> Number<'a> {
     /// `7`, `7.0`, `700e-2` and `1e3` all are, and `-0` is `0`. `1.5` and `9223372036854775808`
     /// are `None`. No float is used on the way: a fraction is never cut, nor a digit rounded.
     #[inline]
+    #[must_use]
     #[cfg(feature = "unsafe")]
     pub unsafe fn as_i64_unchecked(&self) -> i64 {
         if !self.exact {
@@ -149,28 +154,24 @@ impl<'a> Number<'a> {
     /// (Clinger's fast path). A larger power still qualifies when part of it moves into the digits
     /// and they still fit, as `123e30` is `123000000 × 10^22`. The rest go through `str::parse`.
     #[inline]
+    #[must_use]
     pub fn as_f64(&self) -> f64 {
-        if self.exact {
-            let digits = self.digits;
-            let fast = if digits > EXACT {
-                None
-            } else if (-22..=0).contains(&self.scale) {
-                Some(digits as f64 / POW10[self.scale.unsigned_abs() as usize])
-            } else if (0..=22).contains(&self.scale) {
-                Some(digits as f64 * POW10[self.scale as usize])
-            } else if (23..=22 + 15).contains(&self.scale) {
-                digits
+        if self.exact
+            && let Some(v) = match self.scale {
+                _ if self.digits > EXACT => None,
+                -22..=0 => Some(self.digits as f64 / POW10[self.scale.unsigned_abs() as usize]),
+                1..=22 => Some(self.digits as f64 * POW10[self.scale as usize]),
+                23..=37 => (self.digits)
                     .checked_mul(POW10_U64[self.scale as usize - 22])
                     .filter(|&m| m <= EXACT)
-                    .map(|m| m as f64 * 1e22)
-            } else {
-                None
-            };
-            if let Some(v) = fast {
-                return if self.negative { -v } else { v };
+                    .map(|m| m as f64 * 1e22),
+                _ => None,
             }
+        {
+            if self.negative { -v } else { v }
+        } else {
+            parse(self.text())
         }
-        parse(self.text())
     }
 }
 
@@ -201,7 +202,7 @@ fn parse(text: &str) -> f64 {
 #[inline]
 fn signed(negative: bool, magnitude: u64) -> Option<i64> {
     if negative {
-        (magnitude <= 1 << 63).then(|| 0u64.wrapping_sub(magnitude) as i64)
+        (magnitude <= 1 << 63).then(|| magnitude.wrapping_neg() as i64)
     } else {
         i64::try_from(magnitude).ok()
     }
@@ -210,12 +211,8 @@ fn signed(negative: bool, magnitude: u64) -> Option<i64> {
 /// A magnitude with its sign, when it fits an `i64`, down to `i64::MIN`.
 #[inline]
 #[cfg(feature = "unsafe")]
-unsafe fn signed_unchecked(negative: bool, magnitude: u64) -> i64 {
-    if negative {
-        0u64.wrapping_sub(magnitude) as i64
-    } else {
-        magnitude as i64
-    }
+const unsafe fn signed_unchecked(negative: bool, magnitude: u64) -> i64 {
+    (if negative { 0_u64.wrapping_sub(magnitude) } else { magnitude }) as i64
 }
 
 /// The exact whole value of a number written with more than 19 digits, such as
@@ -226,18 +223,19 @@ fn whole_from_text(text: &str) -> Option<i64> {
     let b = text.as_bytes();
     let negative = b.first() == Some(&b'-');
     let body = &b[usize::from(negative)..];
-    let (mantissa, exponent) = match body.iter().position(|&c| c == b'e' || c == b'E') {
-        Some(e) => (&body[..e], &body[e + 1..]),
-        None => (body, &b""[..]),
+    let (mantissa, exponent) = body.iter().position(|&c| c == b'e' || c == b'E').map_or_else(
+        //
+        || (body, &b""[..]),
+        |e| (&body[..e], &body[e + 1..]),
+    );
+    let exponent = match *exponent {
+        [b'-', ref d @ ..] => -saturating_digits(d),
+        [b'+', ref d @ ..] | ref d => saturating_digits(d),
     };
-    let exponent = match exponent {
-        [b'-', d @ ..] => -saturating_digits(d),
-        [b'+', d @ ..] | d => saturating_digits(d),
-    };
-    let (int, frac) = match mantissa.iter().position(|&c| c == b'.') {
-        Some(p) => (&mantissa[..p], &mantissa[p + 1..]),
-        None => (mantissa, &b""[..]),
-    };
+    let (int, frac) = mantissa.iter().position(|&c| c == b'.').map_or_else(
+        || (mantissa, &b""[..]),
+        |p| (&mantissa[..p], &mantissa[p + 1..]),
+    );
     let digit = |i: usize| if i < int.len() { int[i] } else { frac[i - int.len()] };
     let len = int.len() + frac.len();
     let Some(first) = (0..len).find(|&i| digit(i) != b'0') else {
@@ -271,18 +269,19 @@ unsafe fn whole_from_text_unchecked(text: &str) -> i64 {
     let b = text.as_bytes();
     let negative = b.first() == Some(&b'-');
     let body = &b[usize::from(negative)..];
-    let (mantissa, exponent) = match body.iter().position(|&c| c == b'e' || c == b'E') {
-        Some(e) => (&body[..e], &body[e + 1..]),
-        None => (body, &b""[..]),
+    let (mantissa, exponent) = body.iter().position(|&c| c == b'e' || c == b'E').map_or_else(
+        //
+        || (body, &b""[..]),
+        |e| (&body[..e], &body[e + 1..]),
+    );
+    let exponent = match *exponent {
+        [b'-', ref d @ ..] => -saturating_digits(d),
+        [b'+', ref d @ ..] | ref d => saturating_digits(d),
     };
-    let exponent = match exponent {
-        [b'-', d @ ..] => -saturating_digits(d),
-        [b'+', d @ ..] | d => saturating_digits(d),
-    };
-    let (int, frac) = match mantissa.iter().position(|&c| c == b'.') {
-        Some(p) => (&mantissa[..p], &mantissa[p + 1..]),
-        None => (mantissa, &b""[..]),
-    };
+    let (int, frac) = mantissa.iter().position(|&c| c == b'.').map_or_else(
+        || (mantissa, &b""[..]),
+        |p| (&mantissa[..p], &mantissa[p + 1..]),
+    );
     let digit = |i: usize| if i < int.len() { int[i] } else { frac[i - int.len()] };
     let len = int.len() + frac.len();
     let Some(first) = (0..len).find(|&i| digit(i) != b'0') else {
@@ -306,7 +305,7 @@ unsafe fn whole_from_text_unchecked(text: &str) -> i64 {
 }
 
 fn saturating_digits(d: &[u8]) -> i64 {
-    d.iter().fold(0i64, |v, &c| {
+    d.iter().fold(0_i64, |v, &c| {
         v.saturating_mul(10).saturating_add(i64::from(c - b'0'))
     })
 }
@@ -314,15 +313,16 @@ fn saturating_digits(d: &[u8]) -> i64 {
 /// At a number's first byte, `-` or a digit, at `at`: reads it, checking its grammar, and gives
 /// the offset after it. With `VALUE`, also its parts, gathered from the digits as they are read.
 #[inline(always)]
-pub(crate) fn read<const VALUE: bool>(bytes: &[u8], start: usize) -> Result<(usize, Parts), Error> {
+pub fn read<const VALUE: bool>(bytes: &[u8], start: usize) -> Result<(usize, Parts), Error> {
     let bad = Error::new(ErrorKind::Number, start);
     let mut p = Parts { integer: true, ..Parts::default() };
     let mut at = start;
-    if bytes.get(at) == Some(&b'-') {
+
+    if bytes.get(at).copied() == Some(b'-') {
         p.negative = true;
         at += 1;
     }
-    match bytes.get(at) {
+    match bytes.get(at).copied() {
         Some(b'0') => {
             at += 1;
             p.count = 1;
@@ -335,10 +335,12 @@ pub(crate) fn read<const VALUE: bool>(bytes: &[u8], start: usize) -> Result<(usi
         _ => return Err(bad),
     }
     let mut fraction = 0;
-    if bytes.get(at) == Some(&b'.') {
+    if bytes.get(at).copied() == Some(b'.') {
         at += 1;
+
         let end = digits::<0, VALUE>(bytes, at, &mut p.digits);
         fraction = end - at;
+
         if fraction == 0 {
             return Err(bad);
         }
@@ -346,11 +348,12 @@ pub(crate) fn read<const VALUE: bool>(bytes: &[u8], start: usize) -> Result<(usi
         p.count += fraction;
         p.integer = false;
     }
+
     let mut exponent: i64 = 0;
-    if let Some(b'e' | b'E') = bytes.get(at) {
+    if let Some(b'e' | b'E') = bytes.get(at).copied() {
         at += 1;
         p.integer = false;
-        let down = match bytes.get(at) {
+        let down = match bytes.get(at).copied() {
             Some(b'-') => {
                 at += 1;
                 true
@@ -362,7 +365,7 @@ pub(crate) fn read<const VALUE: bool>(bytes: &[u8], start: usize) -> Result<(usi
             _ => false,
         };
         let from = at;
-        while let Some(&d @ b'0'..=b'9') = bytes.get(at) {
+        while let Some(d @ b'0'..=b'9') = bytes.get(at).copied() {
             if VALUE {
                 exponent = exponent.saturating_mul(10).saturating_add(i64::from(d - b'0'));
             }
@@ -384,7 +387,7 @@ pub(crate) fn read<const VALUE: bool>(bytes: &[u8], start: usize) -> Result<(usi
 /// the offset after it. With `VALUE`, also its parts, gathered from the digits as they are read.
 #[inline(always)]
 #[cfg(feature = "unsafe")]
-pub(crate) unsafe fn read_unchecked<const OPTS: u128, const VALUE: bool>(
+pub unsafe fn read_unchecked<const OPTS: u128, const VALUE: bool>(
     bytes: &[u8], start: usize,
 ) -> (usize, Parts) {
     use crate::opts;
@@ -415,18 +418,17 @@ pub(crate) unsafe fn read_unchecked<const OPTS: u128, const VALUE: bool>(
         at += 1;
         let end = digits::<OPTS, VALUE>(bytes, at, &mut p.digits);
         fraction = end - at;
-        if fraction == 0 {
-            panic!("{}", Error::new(ErrorKind::Number, start))
-        }
+        assert!(fraction != 0, "{}", Error::new(ErrorKind::Number, start));
         at = end;
         p.count += fraction;
         p.integer = false;
     }
+
     let mut exponent: i64 = 0;
-    if let Some(b'e' | b'E') = bytes.get(at) {
+    if let Some(b'e' | b'E') = bytes.get(at).copied() {
         at += 1;
         p.integer = false;
-        let down = match bytes.get(at) {
+        let down = match bytes.get(at).copied() {
             Some(b'-') => {
                 at += 1;
                 true
@@ -440,16 +442,18 @@ pub(crate) unsafe fn read_unchecked<const OPTS: u128, const VALUE: bool>(
 
         let from = at;
 
-        while let Some(&d @ b'0'..=b'9') = bytes.get(at) {
+        while let Some(d @ b'0'..=b'9') = bytes.get(at).copied() {
             if VALUE {
                 exponent = exponent.saturating_mul(10).saturating_add(i64::from(d - b'0'));
             }
             at += 1;
         }
 
-        if opts::checked!() && at == from {
-            panic!("{}", Error::new(ErrorKind::Number, start))
-        }
+        assert!(
+            !opts::checked!() || at != from,
+            "{}",
+            Error::new(ErrorKind::Number, start)
+        );
 
         if down {
             exponent = -exponent;
@@ -496,7 +500,7 @@ fn digits<const OPTIONS: u128, const VALUE: bool>(
 
 /// How many of `word`'s bytes, from its lowest, are ASCII digits: 0 to 8.
 #[inline(always)]
-fn leading_digits(word: u64) -> usize {
+const fn leading_digits(word: u64) -> usize {
     // a digit's high nibble is 3, and stays 3 when 6 is added; a carry into the next byte comes only
     // from a byte that is not a digit, so the count up to the first such byte is exact
     const HIGH_NIBBLES: u64 = 0xF0F0_F0F0_F0F0_F0F0;
@@ -506,9 +510,9 @@ fn leading_digits(word: u64) -> usize {
 }
 
 /// Eight ASCII digits, the first in the lowest byte, as their value: three multiplications, after
-/// fast_float and simdjson.
+/// [`fast_float`] and [`simdjson`].
 #[inline(always)]
-fn eight_digits(word: u64) -> u64 {
+const fn eight_digits(word: u64) -> u64 {
     const MASK: u64 = 0x0000_00FF_0000_00FF;
     const MUL1: u64 = 100 + (1_000_000 << 32);
     const MUL2: u64 = 1 + (10_000 << 32);
@@ -538,7 +542,7 @@ mod tests {
         for n in 0..=8 {
             for &other in &OTHERS {
                 for _ in 0..200 {
-                    let mut b = [0u8; 8];
+                    let mut b = [0_u8; 8];
                     for (i, byte) in b.iter_mut().enumerate() {
                         let r = rng.next();
                         *byte = if i < n {
@@ -561,8 +565,8 @@ mod tests {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         for _ in 0..100_000 {
             let r = rng.next();
-            let mut b = [0u8; 8];
-            let mut value = 0u64;
+            let mut b = [0_u8; 8];
+            let mut value = 0_u64;
             for (i, byte) in b.iter_mut().enumerate() {
                 let d = ((r >> (i * 4)) % 10) as u8;
                 *byte = b'0' + d;

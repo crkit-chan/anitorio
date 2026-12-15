@@ -7,8 +7,7 @@ use json_cursor::{Cursor, opts};
 use super::prelude::*;
 use crate::prelude::*;
 
-const OPTS: u128 =
-    opts::NO_CHECK | opts::NO_WHITESPACE_BEFORE_COLON | opts::NO_WHITESPACE_BEFORE_COMMA;
+const OPTS: u128 = opts::NO_CHECK | opts::NO_WHITESPACE;
 
 type FixedState = foldhash::fast::FixedState;
 type InternedStrings = HashSet<RC<str>, FixedState>;
@@ -16,9 +15,9 @@ type SignalRepr = (RC<str>, RC<str>);
 
 #[thread_local]
 static PROTOTYPE_DATA: RefCell<PrototypeData> = RefCell::new(PrototypeData {
-    blacklist_signals: HashSet::with_hasher(FixedState::with_seed(0x082efa98ec4e6c89)),
+    blacklist_signals: HashSet::with_hasher(FixedState::with_seed(0)),
     electric_poles:    Vec::new(),
-    signals:           IndexSet::with_hasher(FixedState::with_seed(0x082efa98ec4e6c89)),
+    signals:           IndexSet::with_hasher(FixedState::with_seed(0)),
 });
 
 #[derive(Clone)]
@@ -81,14 +80,26 @@ unsafe fn parse_f64(cursor: &mut Cursor<'_>) -> f64 {
 }
 
 #[inline]
-unsafe fn parse_signal(cursor: &mut Cursor<'_>, strings: &mut InternedStrings) -> SignalRepr {
+unsafe fn parse_signal(
+    cursor: &mut Cursor<'_>, strings: &mut InternedStrings, prev_types: &mut Vec<RC<str>>,
+) -> SignalRepr {
     // SAFETY: assumes schema-correct + ordered JSON
-    unsafe { cursor.expect_first_key_length_unchecked_with::<OPTS>(const { "type".len() }) };
+    unsafe { cursor.expect_first_key_length_unchecked::<OPTS>(const { "type".len() }) };
+
     // SAFETY: assumes valid JSON
-    let type_ = unsafe { parse_string(cursor, strings) };
+    let type_ = unsafe { cursor.string_ascii_unchecked::<OPTS>() };
+
+    #[allow(clippy::option_if_let_else, reason = "Borrow")]
+    let type_ = if let Some(value) = prev_types.iter().rfind(|t| t.as_ref() == type_) {
+        RC::clone(value)
+    } else {
+        let value = RC::from(type_);
+        prev_types.push(RC::clone(&value));
+        value
+    };
 
     // SAFETY: assumes schema-correct + ordered JSON
-    unsafe { cursor.expect_next_key_length_unchecked_with::<OPTS>(const { "name".len() }) };
+    unsafe { cursor.expect_next_key_length_unchecked::<OPTS>(const { "name".len() }) };
     // SAFETY: assumes valid JSON
     let name = unsafe { parse_string(cursor, strings) };
 
@@ -186,9 +197,10 @@ pub fn load_data(data_json: &[u8]) -> Result<(), JsError> {
 
     let mut buf = String::new();
 
-    let mut strings = InternedStrings::with_hasher(FixedState::with_seed(42));
-    let mut qualities = IndexSet::<RC<str>, FixedState>::with_hasher(FixedState::with_seed(42));
-    let mut signals = IndexSet::<SignalRepr, FixedState>::with_hasher(FixedState::with_seed(42));
+    let mut types = Vec::<RC<str>>::with_capacity(8);
+    let mut strings = InternedStrings::with_hasher(<_>::default());
+    let mut qualities = IndexSet::<RC<str>, _>::with_hasher(FixedState::default());
+    let mut signals = IndexSet::<SignalRepr, _>::with_hasher(FixedState::default());
 
     // SAFETY: assumes valid JSON
     let mut key = unsafe { cursor.first_key_unchecked::<OPTS>(&mut buf) };
@@ -210,7 +222,7 @@ pub fn load_data(data_json: &[u8]) -> Result<(), JsError> {
                 let mut more = unsafe { cursor.first_item_unchecked::<OPTS>() };
                 while more {
                     // SAFETY: assumes valid JSON
-                    signals.insert(unsafe { parse_signal(&mut cursor, &mut strings) });
+                    signals.insert(unsafe { parse_signal(&mut cursor, &mut strings, &mut types) });
                     // SAFETY: assumes valid JSON
                     more = unsafe { cursor.next_item_unchecked::<OPTS>() };
                 }

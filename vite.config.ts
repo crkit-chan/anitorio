@@ -1,3 +1,4 @@
+import type { SignalID } from "@anitorio_wasm";
 import path from "node:path";
 import { defineConfig as viteDefineConfig, type UserConfig, type UserConfigFn } from "vite";
 
@@ -40,24 +41,33 @@ export default defineConfig(async ({ command }) => {
     },
     plugins: [
       tailwindcss(),
-
-      solid({
-        solid: {
-          sourceNames: {
-            bindings: command === "serve",
-            components: command === "serve",
-            locations: command === "serve",
-            primitives: command === "serve",
-          },
-        },
-      }),
-
+      solid(),
       viteStaticCopy({
         targets: [
           { src: "robots.txt", dest: "." },
           { src: "node_modules/@hevcjs/core/dist/transcode-worker.js", dest: "." },
           { src: "node_modules/@hevcjs/core/dist/wasm/hevc-decode.js", dest: "." },
           { src: "node_modules/@hevcjs/core/dist/wasm/hevc-decode.wasm", dest: "." },
+
+          // Format JSON files from public/
+          {
+            src: "public/**/*.json",
+            dest: ".",
+            rename: { stripBase: 1 },
+            transform(content, filename) {
+              const obj = JSON.parse(content);
+
+              // Ensure signal list is ordered as expected
+              if (path.matchesGlob(filename, `**/presets/*.json`)) {
+                for (const i in obj.signals) {
+                  const { type, name }: SignalID = obj.signals[i];
+                  obj.signals[i] = { type, name } as unknown as any;
+                }
+              }
+
+              return JSON.stringify(obj);
+            },
+          },
         ],
       }),
     ],

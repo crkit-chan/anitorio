@@ -1,5 +1,5 @@
 import { BASE_URL, nullify } from "@/utils.ts";
-import type { BlueprintArgs, InitOutput } from "@anitorio_wasm";
+import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
@@ -9,6 +9,27 @@ let wasm: InitOutput | null = null;
 let appPort: MessagePort;
 let videoPort: MessagePort;
 let writerPort: MessagePort;
+
+export interface ColorCounts extends Omit<SetColorCountsArgs, "colors" | "counts"> {
+  colorCounts: { color: number; count: bigint }[];
+}
+function restoreColorCounts({ colors, counts, ...rest }: SetColorCountsArgs): ColorCounts {
+  if (colors.byteLength / 4 !== counts.byteLength / 16) throw new RangeError("Mismatched color and count lengths");
+
+  const colorCounts: ColorCounts["colorCounts"] = [];
+
+  for (let i = 0; i < colors.byteLength / 4; i++) {
+    const colorOffset = i * 4;
+    const countOffset = i * 16;
+
+    colorCounts.push({
+      color: colors.getUint32(colorOffset),
+      count: (counts.getBigUint64(countOffset + 8, true) << 64n) | counts.getBigUint64(countOffset, true),
+    });
+  }
+
+  return { colorCounts, ...rest };
+}
 
 type VideoWorkerResponse<T = unknown> = { id: number; result?: T; error?: string };
 
@@ -60,7 +81,9 @@ async function main() {
       onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
       setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
       setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
-      setColorCounts: (colorCounts) => appPort.postMessage({ colorCounts }),
+      setColorCounts: (colorCounts) => {
+        appPort.postMessage({ colorCounts: restoreColorCounts(colorCounts) });
+      },
     });
 
     wasmReadyPromises.setCombPosData = (async () => {
@@ -306,9 +329,9 @@ async function main() {
               index: currFrameIdx,
               consumedIndex: currFrameIdx > 0 ? currFrameIdx - 1 : undefined,
               highQualityResampling,
-              memory: inBuffer.memory.buffer as SharedArrayBuffer,
-              ptr: inBuffer.ptr,
-              len: inBuffer.len,
+              memory: inBuffer.buffer,
+              ptr: inBuffer.byteOffset,
+              len: inBuffer.byteLength,
               dimensions,
             });
 

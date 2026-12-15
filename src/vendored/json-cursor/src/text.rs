@@ -9,7 +9,7 @@ use crate::{Error, ErrorKind, opts};
 /// Gives the offset after the closing quote, and the string borrowed from `text` when it has no
 /// escapes, else `None`, once decoded into `out`.
 #[inline(always)]
-pub(crate) fn read<'a>(
+pub fn read<'a>(
     text: &'a str, at: usize, out: &mut String,
 ) -> Result<(usize, Option<&'a str>), Error> {
     let end = plain_run(text.as_bytes(), at + 1);
@@ -24,7 +24,7 @@ pub(crate) fn read<'a>(
 /// escapes, else `None`, once decoded into `out`.
 #[inline(always)]
 #[cfg(feature = "unsafe")]
-pub(crate) unsafe fn read_unchecked<'a, const OPTIONS: u128>(
+pub unsafe fn read_unchecked<'a, const OPTIONS: u128>(
     text: &'a str, at: usize, out: &mut String,
 ) -> (usize, Option<&'a str>) {
     let start = at + 1;
@@ -43,20 +43,19 @@ fn decode(text: &str, mut run: usize, mut end: usize, out: &mut String) -> Resul
     let bytes = text.as_bytes();
     out.clear();
     loop {
-        match bytes.get(end) {
-            None => return Err(Error::new(ErrorKind::End, end)),
-            Some(b'"') => {
+        match bytes.get(end).copied().ok_or_else(|| Error::new(ErrorKind::End, end))? {
+            b'"' => {
                 out.push_str(slice(text, run, end)?);
                 return Ok(end + 1);
             },
-            Some(b'\\') => {
+            b'\\' => {
                 let (c, next) = escape(bytes, end)?;
                 out.push_str(slice(text, run, end)?);
                 out.push(c);
                 run = next;
                 end = plain_run(bytes, run);
             },
-            Some(_) => return Err(Error::new(ErrorKind::ControlCharacter, end)),
+            _ => return Err(Error::new(ErrorKind::ControlCharacter, end)),
         }
     }
 }
@@ -96,24 +95,23 @@ unsafe fn decode_unchecked<const OPTS: u128>(
 /// not ASCII is checked here; a multi-byte character never spans an escape or a quote, which are
 /// ASCII, so each run is whole.
 #[inline(always)]
-pub(crate) fn skip<const UTF8: bool>(bytes: &[u8], at: usize) -> Result<usize, Error> {
+pub fn skip<const UTF8: bool>(bytes: &[u8], at: usize) -> Result<usize, Error> {
     let mut run = at + 1;
     loop {
         let (end, ascii) = plain_run_ascii::<UTF8>(bytes, run);
         if UTF8 && !ascii {
             utf8(bytes, run, end)?;
         }
-        match bytes.get(end) {
-            None => return Err(Error::new(ErrorKind::End, end)),
-            Some(b'"') => return Ok(end + 1),
-            Some(b'\\') => {
+        match bytes.get(end).copied().ok_or_else(|| Error::new(ErrorKind::End, end))? {
+            b'"' => return Ok(end + 1),
+            b'\\' => {
                 // a one-letter escape is checked here; a `u` escape, and any error, out of line
-                run = match bytes.get(end + 1) {
+                run = match bytes.get(end + 1).copied() {
                     Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => end + 2,
                     _ => escape(bytes, end)?.1,
                 }
             },
-            Some(_) => return Err(Error::new(ErrorKind::ControlCharacter, end)),
+            _ => return Err(Error::new(ErrorKind::ControlCharacter, end)),
         }
     }
 }
@@ -124,9 +122,7 @@ pub(crate) fn skip<const UTF8: bool>(bytes: &[u8], at: usize) -> Result<usize, E
 /// ASCII, so each run is whole.
 #[inline(always)]
 #[cfg(feature = "unsafe")]
-pub(crate) unsafe fn skip_unchecked<const OPTS: u128, const UTF8: bool>(
-    bytes: &[u8], at: usize,
-) -> usize {
+pub unsafe fn skip_unchecked<const OPTS: u128, const UTF8: bool>(bytes: &[u8], at: usize) -> usize {
     let mut run = at + 1;
     loop {
         let (end, _) = plain_run_ascii_unchecked::<UTF8>(bytes, run);
@@ -135,7 +131,7 @@ pub(crate) unsafe fn skip_unchecked<const OPTS: u128, const UTF8: bool>(
             b'"' => return end + 1,
             b'\\' => {
                 // a one-letter escape is checked here; a `u` escape, and any error, out of line
-                run = match bytes.get(end + 1) {
+                run = match bytes.get(end + 1).copied() {
                     Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => end + 2,
                     _ => escape_unchecked::<OPTS>(bytes, end).1,
                 }
@@ -158,30 +154,33 @@ fn utf8(bytes: &[u8], start: usize, end: usize) -> Result<(), Error> {
 
 /// The text from `start` to `end`, both offsets of ASCII bytes, so always char boundaries.
 #[inline]
-pub(crate) fn slice(text: &str, start: usize, end: usize) -> Result<&str, Error> {
-    text.get(start..end).ok_or(Error::new(ErrorKind::Utf8, start))
+pub fn slice(text: &str, start: usize, end: usize) -> Result<&str, Error> {
+    text.get(start..end).ok_or_else(|| Error::new(ErrorKind::Utf8, start))
 }
 
 /// The text from `start` to `end`, both offsets of ASCII bytes, so always char boundaries.
 #[inline]
 #[cfg(feature = "unsafe")]
-pub(crate) unsafe fn slice_unchecked(text: &str, start: usize, end: usize) -> &str {
+pub unsafe fn slice_unchecked(text: &str, start: usize, end: usize) -> &str {
     text.get_unchecked(start..end)
 }
 
 /// At the backslash at `at`: the character its escape stands for, and the offset after it.
 fn escape(bytes: &[u8], at: usize) -> Result<(char, usize), Error> {
-    let c = match bytes.get(at + 1) {
-        None => return Err(Error::new(ErrorKind::End, bytes.len())),
-        Some(b'"') => '"',
-        Some(b'\\') => '\\',
-        Some(b'/') => '/',
-        Some(b'b') => '\u{8}',
-        Some(b'f') => '\u{c}',
-        Some(b'n') => '\n',
-        Some(b'r') => '\r',
-        Some(b't') => '\t',
-        Some(b'u') => {
+    let c = match bytes
+        .get(at + 1)
+        .copied()
+        .ok_or_else(|| Error::new(ErrorKind::End, bytes.len()))?
+    {
+        b'"' => '"',
+        b'\\' => '\\',
+        b'/' => '/',
+        b'b' => '\u{8}',
+        b'f' => '\u{c}',
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        b'u' => {
             let mut next = at + 6;
             let code = match hex4(bytes, at + 2)? {
                 high @ 0xD800..=0xDBFF => {
@@ -199,10 +198,10 @@ fn escape(bytes: &[u8], at: usize) -> Result<(char, usize), Error> {
                 0xDC00..=0xDFFF => return Err(Error::new(ErrorKind::Surrogate, at)),
                 code => code,
             };
-            let c = char::from_u32(code).ok_or(Error::new(ErrorKind::Escape, at))?;
+            let c = char::from_u32(code).ok_or_else(|| Error::new(ErrorKind::Escape, at))?;
             return Ok((c, next));
         },
-        Some(_) => return Err(Error::new(ErrorKind::Escape, at)),
+        _ => return Err(Error::new(ErrorKind::Escape, at)),
     };
     Ok((c, at + 2))
 }
@@ -248,9 +247,7 @@ unsafe fn escape_unchecked<const OPTS: u128>(bytes: &[u8], at: usize) -> (char, 
 /// its closing quote and the string borrowed from `text`.
 #[inline(always)]
 #[cfg(feature = "unsafe")]
-pub(crate) unsafe fn read_ascii_unchecked<'a, const OPTS: u128>(
-    text: &'a str, at: usize,
-) -> (usize, &'a str) {
+pub unsafe fn read_ascii_unchecked<const OPTS: u128>(text: &str, at: usize) -> (usize, &str) {
     let start = at + 1;
     let end = start + text.as_bytes()[start..].iter().position(|&b| b == b'"').unwrap();
 
@@ -262,14 +259,17 @@ pub(crate) unsafe fn read_ascii_unchecked<'a, const OPTS: u128>(
 fn hex4(bytes: &[u8], at: usize) -> Result<u32, Error> {
     let mut code = 0;
     for i in 0..4 {
-        let v = match bytes.get(at + i) {
-            None => return Err(Error::new(ErrorKind::End, bytes.len())),
-            Some(&d @ b'0'..=b'9') => d - b'0',
-            Some(&d @ b'a'..=b'f') => d - b'a' + 10,
-            Some(&d @ b'A'..=b'F') => d - b'A' + 10,
-            Some(_) => return Err(Error::new(ErrorKind::Escape, at + i)),
+        let v = match bytes
+            .get(at + i)
+            .copied()
+            .ok_or_else(|| Error::new(ErrorKind::End, bytes.len()))?
+        {
+            d @ b'0'..=b'9' => d - b'0',
+            d @ b'a'..=b'f' => d - b'a' + 10,
+            d @ b'A'..=b'F' => d - b'A' + 10,
+            _ => return Err(Error::new(ErrorKind::Escape, at + i)),
         };
-        code = code << 4 | u32::from(v);
+        code = (code << 4) | u32::from(v);
     }
     Ok(code)
 }
@@ -287,7 +287,7 @@ unsafe fn hex4_unchecked<const OPTS: u128>(bytes: &[u8], at: usize) -> u32 {
             _ if !opts::checked!() => core::hint::unreachable_unchecked(),
             _ => panic!("{}", Error::new(ErrorKind::Escape, at + i)),
         };
-        code = code << 4 | u32::from(v);
+        code = (code << 4) | u32::from(v);
     }
     code
 }
@@ -295,13 +295,13 @@ unsafe fn hex4_unchecked<const OPTS: u128>(bytes: &[u8], at: usize) -> u32 {
 /// From `at`, the offset of the byte that ends a run of plain string bytes: a quote, a backslash, a
 /// control character, or the input's end. A word at a time, then two at a time for a long run.
 #[inline(always)]
-pub(crate) fn plain_run(bytes: &[u8], at: usize) -> usize {
+pub fn plain_run(bytes: &[u8], at: usize) -> usize {
     plain_run_ascii::<false>(bytes, at).0
 }
 
 /// [`plain_run`], and with `ASCII`, whether every byte of the run is ASCII; without it, `true`.
 #[inline(always)]
-pub(crate) fn plain_run_ascii<const ASCII: bool>(bytes: &[u8], mut at: usize) -> (usize, bool) {
+pub fn plain_run_ascii<const ASCII: bool>(bytes: &[u8], mut at: usize) -> (usize, bool) {
     // the high bits of the run's bytes, all of them clear while it is ASCII
     let mut high = 0;
     // the first word alone, since most keys and many strings end in it
@@ -355,7 +355,7 @@ pub(crate) fn plain_run_ascii<const ASCII: bool>(bytes: &[u8], mut at: usize) ->
 /// a position inside a JSON string.
 #[inline(always)]
 #[cfg(feature = "unsafe")]
-pub(crate) unsafe fn plain_run_ascii_unchecked<const ASCII: bool>(
+pub unsafe fn plain_run_ascii_unchecked<const ASCII: bool>(
     bytes: &[u8], mut at: usize,
 ) -> (usize, bool) {
     // The high bits of the run's bytes, all of them clear while it is ASCII.
@@ -436,13 +436,13 @@ fn ends(w: u64) -> u64 {
 
 /// The offset in its word of the first end that `ends` found.
 #[inline(always)]
-fn end_in(e: u64) -> usize {
+const fn end_in(e: u64) -> usize {
     (e.trailing_zeros() / 8) as usize
 }
 
 /// The high bits of the bytes of `w` before its first end.
 #[inline(always)]
-fn before(w: u64, e: u64) -> u64 {
+const fn before(w: u64, e: u64) -> u64 {
     w & HIGH & (e & e.wrapping_neg()).wrapping_sub(1)
 }
 
