@@ -59,6 +59,9 @@ export function onRefSettled<T extends Element>(callback: (element: () => T) => 
   return (el: T) => (element = el);
 }
 
+/** Converts from a falsey / truthy input to the string literal "true" or `undefined`,
+ * for use with aria fields on HTML.
+ */
 export function toAria<T>(input: T) {
   return input ? "true" : undefined;
 }
