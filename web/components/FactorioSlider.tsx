@@ -1,5 +1,5 @@
-import { toAria } from "@/utils.ts";
-import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { onRefSettled, toAria } from "@/utils.ts";
+import { createMemo, For, Show } from "solid-js";
 
 export interface FactorioSliderProps {
   compact?: boolean;
@@ -11,7 +11,8 @@ export interface FactorioSliderProps {
   max?: number;
   scale?: "linear" | "ln10";
   step?: number;
-  onChange?(value: number): void;
+
+  setValue(value: number): void;
   onSubmit?(value: number): void;
   ref?(el: HTMLInputElement): void;
 }
@@ -30,41 +31,22 @@ export default function FactorioSlider(props: FactorioSliderProps) {
     const result: number[] = [];
 
     if (min() === 0) result.push(0);
-
     if (max() <= 0) return result;
 
     let magnitude = 1;
 
-    while (magnitude * 10 <= min()) {
-      magnitude *= 10;
-    }
-
-    while (magnitude > min() && magnitude / 10 >= min()) {
-      magnitude /= 10;
-    }
+    while (magnitude * 10 <= min()) magnitude *= 10;
+    while (magnitude > min() && magnitude / 10 >= min()) magnitude /= 10;
 
     for (let mag = magnitude; mag <= max(); mag *= 10) {
       for (let i = 1; i <= 10; i++) {
         const v = i * mag;
-
-        if (v >= min() && v <= max()) {
-          result.push(v);
-        }
+        v >= min() && v <= max() && result.push(v);
       }
     }
 
     return [...new Set(result)].sort((a, b) => a - b);
   });
-
-  const [currValue, setCurrValue] = createSignal(untrack(() => props.value));
-
-  // Keep the local slider value synchronized with its parent.
-  createEffect(
-    () => props.value,
-    (value) => {
-      setCurrValue(value);
-    },
-  );
 
   function valueToPosition(value: number) {
     const v = values();
@@ -103,7 +85,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
   }
 
   function getProgress() {
-    const v = valueToPosition(currValue());
+    const v = valueToPosition(props.value);
     const currentValues = values();
 
     return currentValues?.length ? v / (currentValues.length - 1) : (v - min()) / (max() - min());
@@ -111,18 +93,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
 
   function handleRangeInput(e: InputEvent & { currentTarget: HTMLInputElement }) {
     const value = positionToValue(+e.currentTarget.value);
-
-    setCurrValue(value);
-    props.onChange?.(value);
-  }
-
-  function handleRangeChange(e: Event & { currentTarget: HTMLInputElement }) {
-    e.preventDefault();
-
-    const value = currValue();
-
-    props.onChange?.(value);
-    props.onSubmit?.(value);
+    props.setValue(value);
   }
 
   function handleNumberInput(e: InputEvent & { currentTarget: HTMLInputElement }) {
@@ -155,8 +126,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
     input.setCustomValidity("");
     input.setAttribute("aria-invalid", "false");
 
-    setCurrValue(value);
-    props.onChange?.(value);
+    props.setValue(value);
     props.onSubmit?.(value);
   }
 
@@ -166,9 +136,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
         aria-disabled={toAria(props.disabled)}
         class={["factorio-slider-wrapper flex-1", { "has-multiple-values": hasCustomValues() }]}
         role="slider"
-        style={{
-          "--slider-width": hasCustomValues() ? "15px" : "25px",
-        }}
+        style={{ "--slider-width": hasCustomValues() ? "calc(var(--spacing) * 3.75)" : "calc(var(--spacing) * 6.25)" }}
       >
         <div
           class={["factorio-slider-thumb", { "has-multiple-values": hasCustomValues() }]}
@@ -190,22 +158,23 @@ export default function FactorioSlider(props: FactorioSliderProps) {
             type="range"
             id={props.id}
             class="factorio-slider"
-            value={valueToPosition(currValue())}
+            value={valueToPosition(props.value)}
             min={values()?.length ? 0 : min()}
             max={values()?.length ? values()!.length - 1 : max()}
             step={values()?.length ? 1 : step()}
             onInput={handleRangeInput}
-            onChange={handleRangeChange}
           />
         </div>
       </div>
 
       <input
-        ref={props.ref}
+        ref={onRefSettled((ref) => {
+          props.ref?.(ref());
+        })}
         disabled={props.disabled}
         type="number"
         class="bg-gray-100 focus:bg-tan-500 w-16 px-3 py-2 border rounded focus:outline-none focus:ring"
-        value={currValue()}
+        value={props.value}
         min={values()?.length ? values()![0] : min()}
         max={values()?.length ? values()![values()!.length - 1] : max()}
         step={step()}

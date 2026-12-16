@@ -1,7 +1,11 @@
 import FORM_ELEMENTS from "@/formElements.json";
-import _INITIAL_VALUES from "@/initialValues.json";
+import INITIAL_VALUES from "@/initialValues.json";
 import type { BlueprintArgs, ImageArgs } from "@anitorio_wasm";
 import type { JSONSchemaType, ValidateFunction } from "ajv";
+
+export { INITIAL_VALUES };
+
+export type FormArgs = typeof INITIAL_VALUES;
 
 // Constants
 export const DEFAULT_SIGNAL_PRESET = "base-2.0.77";
@@ -74,7 +78,7 @@ export function setInitialValues(values: object) {
 export function setInitialValuesJSON(json: string) {
   localStorage.setItem(FORM_DATA_KEY, json);
 }
-export function getInitialValues(): typeof _INITIAL_VALUES &
+export function getInitialValues(): typeof INITIAL_VALUES &
   Pick<BlueprintArgs, "outputFormat"> &
   Pick<ImageArgs, "mode" | "resamplingFilter"> &
   (Pick<BlueprintArgs, "signalSorting"> | { signalSorting: "auto" }) {
@@ -85,12 +89,12 @@ export function getInitialValues(): typeof _INITIAL_VALUES &
     let changed = false;
 
     for (const k of Object.keys(cached)) {
-      if (!(k in _INITIAL_VALUES)) {
+      if (!(k in INITIAL_VALUES)) {
         delete cached[k];
         changed = true;
       }
     }
-    for (const [k, v] of Object.entries(_INITIAL_VALUES)) {
+    for (const [k, v] of Object.entries(INITIAL_VALUES)) {
       if (!(k in cached)) {
         cached[k] = v;
         changed = true;
@@ -103,8 +107,8 @@ export function getInitialValues(): typeof _INITIAL_VALUES &
     return cached;
   }
 
-  setInitialValues(_INITIAL_VALUES);
-  return { ...(_INITIAL_VALUES as any) };
+  setInitialValues(INITIAL_VALUES);
+  return { ...(INITIAL_VALUES as any) };
 }
 
 let validateSignalDataPromise: Promise<ValidateFunction<SignalData>> | undefined;

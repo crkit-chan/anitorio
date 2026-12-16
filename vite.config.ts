@@ -8,10 +8,11 @@ function defineConfig<T extends UserConfigFn>(config: T): T {
 }
 
 export default defineConfig(async ({ command }) => {
-  const [{ default: solid }, { viteStaticCopy }, { default: tailwindcss }] = await Promise.all([
+  const [{ default: solid }, { viteStaticCopy }, { default: tailwindcss }, { pxToSpacing }] = await Promise.all([
     import("@solidjs/vite-plugin"),
     import("vite-plugin-static-copy"),
     import("@tailwindcss/vite"),
+    import("./vite.plugins/spacing.ts"),
   ]);
 
   const excludeList = [
@@ -40,6 +41,7 @@ export default defineConfig(async ({ command }) => {
       include: ["fflate"],
     },
     plugins: [
+      pxToSpacing(),
       tailwindcss(),
       solid(),
       viteStaticCopy({

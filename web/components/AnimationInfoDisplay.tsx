@@ -13,7 +13,7 @@ export default function AnimationInfoDisplay(props: Partial<AnimationInfo> & { f
         </Show>
         <Show when={props.duration}>
           <div>
-            Length: <span class="font-semibold">{formatDuration(props.duration!)}</span>
+            Length: <span class="font-semibold">{formatDuration(props.duration!, { format: "hms" })}</span>
           </div>
         </Show>
       </div>

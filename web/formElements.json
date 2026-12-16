@@ -1,4 +1,13 @@
 {
+  "maxSize": {
+    "name": "Max Size",
+    "type": "number",
+    "scale": "ln10",
+    "min": 1,
+    "max": 8000,
+    "tooltip": "Maximum size of the longest side (length or width) of the output image in tiles. Larger values create higher resolution blueprints but take longer to generate and import, and can negatively impact on game performance.",
+    "splash": "Blueprint size increases x4 for a x2 increase in max size."
+  },
   "mode": {
     "name": "Output Mode",
     "type": "select",

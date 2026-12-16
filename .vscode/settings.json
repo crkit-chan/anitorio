@@ -1,4 +1,8 @@
 {
+  "[javascript]": { "editor.tabSize": 2 },
+  "[javascriptreact]": { "editor.tabSize": 2 },
+  "[typescript]": { "editor.tabSize": 2 },
+  "[typescriptreact]": { "editor.tabSize": 2 },
   "js/ts.preferences.importModuleSpecifierEnding": "js",
   "js/ts.preferences.preferTypeOnlyAutoImports": true,
   "rust-analyzer.assist.preferSelf": true,

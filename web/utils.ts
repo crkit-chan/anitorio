@@ -1,6 +1,6 @@
 import { type ComputeFunction, createEffect, createSignal, type MemoOptions, onSettled, type Signal, type SignalOptions } from "solid-js";
 
-export function formatDuration(totalMs: number): string {
+export function formatDuration(totalMs: number, { format = "number" }: { format?: "number" | "hms" } = {}): string {
   const totalSeconds = Math.floor(totalMs / 1000);
 
   const h = Math.floor(totalSeconds / 3600);
@@ -8,7 +8,19 @@ export function formatDuration(totalMs: number): string {
   const s = totalSeconds % 60;
   const ms = Math.floor(totalMs % 1000);
 
-  return (h ? [h, m, s] : [m, s]).map((v) => `${v}`.padStart(2, "0")).join(":") + "." + `${ms}`.padStart(3, "0");
+  if (format === "hms") {
+    return Object.entries(h ? { h, m, s } : m ? { m, s } : { s, ms })
+      .map(([k, v]) => v.toString() + k)
+      .join(" ");
+  }
+
+  return [
+    Object.values(h ? { h, m, s } : { m, s })
+      .map((v) => v.toString().padStart(2, "0"))
+      .join(":"),
+
+    "." + ms.toString().padStart(3, "0"),
+  ].join("");
 }
 export function formatFileSize(bytes: number) {
   if (bytes === 0) return "0 Bytes";
@@ -31,6 +43,12 @@ export function onRef<T extends Element>(callback: (element: () => T) => void) {
   return (el: T) => (element = el);
 }
 
+/**
+ * Allows the old functionality of using onMount() inside the ref of an element.
+ *
+ * This functionality was removed in solid-js 2.0, this function acts as a utility
+ * providing the original functionality.
+ */
 export function onRefSettled<T extends Element>(callback: (element: () => T) => void) {
   let element!: T;
 

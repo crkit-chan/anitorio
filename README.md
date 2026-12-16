@@ -6,7 +6,7 @@ Anitorio is a spin-off project from [GIFtorio](https://giftor.io/).
 into Factorio blueprints. The resulting blueprint creates an animated display
 using the game's circuit network and lamps. It requires no mods - works on
 vanilla Factorio version 2.0 and the Space Age DLC.
-![example nyan gif](https://github.com/crkit-chan/anitorio/blob/main/web/assets/img/nyan.gif?raw=true)
+![example nyan gif](https://github.com/crkit-chan/anitorio/blob/main/public/assets/img/nyan.gif?raw=true)
 
 ## Features
 
@@ -20,6 +20,8 @@ vanilla Factorio version 2.0 and the Space Age DLC.
 - Supports using small, medium, and large power poles as well as substations
 - Superfast built-in JSON serialisation using byte-level buffers for highly used components.
   Other components use basic `serde_json` serialisation.
+- Custom vendored JSON parser (Rust), loads 50 KiB of JSON signal data in 0.3ms.
+- Note: This project uses WASM32 SIMD + unsafe code.
 
 ### Other Features
 
