@@ -1,4 +1,4 @@
-import getAnimationInfo, { AnimationInfo, getRawImageData, UnsupportedAnimationError } from "@/animationInfo.ts";
+import getAnimationInfo, { AnimationInfo, AnimationInfoError, getRawImageData } from "@/animationInfo.ts";
 import AnimationInfoDisplay from "@/components/AnimationInfoDisplay.tsx";
 import Background, { type BackgroundApi } from "@/components/Background.tsx";
 import DraggableContainer from "@/components/DraggableContainer.tsx";
@@ -7,6 +7,8 @@ import FactorioDialogDelete, { type FactorioDialogDeleteApi } from "@/components
 import FactorioDraggableHeader from "@/components/FactorioDraggableHeader.tsx";
 import FactorioSelect from "@/components/FactorioSelect.tsx";
 import FactorioToasts, { type FactorioToastsApi } from "@/components/FactorioToasts.tsx";
+import FormElement from "@/components/FormElement.tsx";
+import FormElementsDisplay, { FormDataContext } from "@/components/FormElementsDisplay.tsx";
 import KeyboardListener from "@/components/KeyboardListener.tsx";
 import ResetAllDataButton from "@/components/ResetAllDataButton.tsx";
 import SignalPresetSelect from "@/components/signal/SignalPresetSelect.tsx";
@@ -34,8 +36,6 @@ import {
 import type { ColorCounts } from "@/wasmWorker.ts";
 import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show } from "solid-js";
-import FormElement from "./components/FormElement.tsx";
-import FormElementsDisplay, { FormDataContext } from "./components/FormElementsDisplay.tsx";
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -207,13 +207,13 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     if (file.type.startsWith("image/")) {
       try {
         const info = getAnimationInfo(await file.bytes());
-        if (info.frames === 0) throw new UnsupportedAnimationError("No frames!");
+        if (info.frames === 0) throw new AnimationInfoError("No frames!");
 
         setAnimationInfo(info);
         isStaticImage = false;
         setIsGifOrWebp(true);
       } catch (e: any) {
-        if (!(e instanceof UnsupportedAnimationError)) throw e;
+        if (!(e instanceof AnimationInfoError)) throw e;
 
         setIsGifOrWebp(false);
         data = await getRawImageData(file);

@@ -64,10 +64,10 @@ function gcd(a: number, b: number): number {
   return a;
 }
 function gifInfo(data: Uint8Array): AnimationInfo {
-  if (data.length < 13) throw new Error("GIF data is too short");
+  if (data.length < 13) throw new AnimationInfoError("GIF data is too short");
 
   const header = new TextDecoder().decode(data.subarray(0, 6));
-  if (header !== "GIF87a" && header !== "GIF89a") throw new Error("Invalid GIF header");
+  if (header !== "GIF87a" && header !== "GIF89a") throw new AnimationInfoError("Invalid GIF header");
 
   const frameDurations: number[] = [];
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -79,7 +79,7 @@ function gifInfo(data: Uint8Array): AnimationInfo {
   // Global Color Table
   if (packed & 0x80) {
     const size = 3 << ((packed & 0x07) + 1);
-    if (data.length - pos < size) throw new Error("Truncated global color table");
+    if (data.length - pos < size) throw new AnimationInfoError("Truncated global color table");
     pos += size;
   }
 
@@ -89,35 +89,35 @@ function gifInfo(data: Uint8Array): AnimationInfo {
 
   function skipSubBlocks() {
     while (true) {
-      if (pos >= data.length) throw new Error("Truncated GIF sub-block");
+      if (pos >= data.length) throw new AnimationInfoError("Truncated GIF sub-block");
 
       const size = data[pos++];
       if (size === 0) return;
-      if (data.length - pos < size) throw new Error("Truncated GIF sub-block data");
+      if (data.length - pos < size) throw new AnimationInfoError("Truncated GIF sub-block data");
 
       pos += size;
     }
   }
 
   while (true) {
-    if (pos >= data.length) throw new Error("Missing GIF trailer");
+    if (pos >= data.length) throw new AnimationInfoError("Missing GIF trailer");
 
     const block = data[pos++];
     switch (block) {
       // Image Descriptor = one frame
       case 0x2c: {
         frames++;
-        if (data.length - pos < 9) throw new Error("Truncated image descriptor");
+        if (data.length - pos < 9) throw new AnimationInfoError("Truncated image descriptor");
         const packed = data[pos + 8];
         pos += 9;
 
         // Local Color Table
         if (packed & 0x80) {
           const size = 3 << ((packed & 0x07) + 1);
-          if (data.length - pos < size) throw new Error("Truncated local color table");
+          if (data.length - pos < size) throw new AnimationInfoError("Truncated local color table");
           pos += size;
         }
-        if (pos >= data.length) throw new Error("Missing LZW code size"); // LZW minimum code size
+        if (pos >= data.length) throw new AnimationInfoError("Missing LZW code size"); // LZW minimum code size
 
         pos++;
         skipSubBlocks(); // LZW data sub-blocks
@@ -128,17 +128,17 @@ function gifInfo(data: Uint8Array): AnimationInfo {
       }
       // Extension block
       case 0x21: {
-        if (pos >= data.length) throw new Error("Truncated extension");
+        if (pos >= data.length) throw new AnimationInfoError("Truncated extension");
 
         const label = data[pos++];
         if (label === 0xf9) {
           // Graphic Control Extension:
           // 21 F9 04 [packed] [delay lo] [delay hi]
           //    [transparent] 00
-          if (data.length - pos < 6) throw new Error("Truncated graphic control extension");
+          if (data.length - pos < 6) throw new AnimationInfoError("Truncated graphic control extension");
 
           const blockSize = data[pos];
-          if (blockSize !== 4) throw new Error("Invalid graphic control extension");
+          if (blockSize !== 4) throw new AnimationInfoError("Invalid graphic control extension");
 
           pendingDelayCs = data[pos + 2] | (data[pos + 3] << 8); // Delay is little-endian, in centiseconds.
           pos += 6;
@@ -148,25 +148,25 @@ function gifInfo(data: Uint8Array): AnimationInfo {
       case 0x3b:
         return new AnimationInfo(frames, durationCs * 10, width, height, frameDurations);
       default:
-        throw new Error("Invalid GIF block introducer");
+        throw new AnimationInfoError("Invalid GIF block introducer");
     }
   }
 }
 
 function webpInfo(data: Uint8Array): AnimationInfo {
-  if (data.length < 12) throw new Error("WebP data is too short");
+  if (data.length < 12) throw new AnimationInfoError("WebP data is too short");
 
   const header = new TextDecoder().decode(data.subarray(0, 4));
   const format = new TextDecoder().decode(data.subarray(8, 12));
 
-  if (header !== "RIFF" || format !== "WEBP") throw new Error("Invalid WebP header");
+  if (header !== "RIFF" || format !== "WEBP") throw new AnimationInfoError("Invalid WebP header");
 
   const frameDurations: number[] = [];
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const riffSize = view.getUint32(4, true);
   const end = 8 + riffSize;
 
-  if (end > data.length) throw new Error("Truncated WebP");
+  if (end > data.length) throw new AnimationInfoError("Truncated WebP");
 
   let pos = 12;
   let frames = 0;
@@ -179,13 +179,13 @@ function webpInfo(data: Uint8Array): AnimationInfo {
     const chunkSize = view.getUint32(pos + 4, true);
     pos += 8;
 
-    if (chunkSize > end - pos) throw new Error("Truncated WebP chunk");
+    if (chunkSize > end - pos) throw new AnimationInfoError("Truncated WebP chunk");
     if (chunkType === "VP8X") {
-      if (chunkSize < 10) throw new Error("Invalid VP8X chunk");
+      if (chunkSize < 10) throw new AnimationInfoError("Invalid VP8X chunk");
       width = 1 + (data[pos + 4] | (data[pos + 5] << 8) | (data[pos + 6] << 16));
       height = 1 + (data[pos + 7] | (data[pos + 8] << 8) | (data[pos + 9] << 16));
     } else if (chunkType === "ANMF") {
-      if (chunkSize < 16) throw new Error("Invalid ANMF chunk");
+      if (chunkSize < 16) throw new AnimationInfoError("Invalid ANMF chunk");
       frames++;
       // ANMF:
       //   bytes 0..3   X
@@ -200,7 +200,7 @@ function webpInfo(data: Uint8Array): AnimationInfo {
     pos += chunkSize;
     if (chunkSize & 1) pos++; // RIFF chunks are padded to an even size.
   }
-  if (width === undefined || height === undefined) throw new Error("Invalid WebP dimensions");
+  if (width === undefined || height === undefined) throw new AnimationInfoError("Invalid WebP dimensions");
   return new AnimationInfo(frames, durationMs, width, height, frameDurations);
 }
 
@@ -219,12 +219,12 @@ export default function animationInfo(data: Uint8Array): AnimationInfo {
     String.fromCharCode(...data.subarray(8, 12)) === "WEBP"
   ) {
     return webpInfo(data);
-  } else throw new UnsupportedAnimationError("Unsupported image format");
+  } else throw new AnimationInfoError("Unsupported image format");
 }
 
-export class UnsupportedAnimationError extends Error {
+export class AnimationInfoError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "UnsupportedAnimationError";
+    this.name = "AnimationInfoError";
   }
 }

@@ -1,6 +1,5 @@
 import type { SignalPreset } from "@/data.ts";
-import { BASE_URL } from "@/utils.ts";
-import { gunzipSync, gzipSync } from "fflate";
+import { BASE_URL, isKeyOf } from "@/utils.ts";
 
 const DB_VERSION = 3;
 
@@ -33,8 +32,6 @@ const fileDBPromise: Promise<IDBDatabase> = new Promise((resolve, reject) => {
 
 function putDB(store: string, value: unknown, key: IDBValidKey): Promise<void> {
   return fileDBPromise.then((db) => {
-    const start = performance.now();
-
     const tx = db.transaction(store, "readwrite");
     tx.objectStore(store).put(value, key);
 
@@ -81,21 +78,25 @@ export async function getSignalPresetNames(): Promise<string[]> {
 export async function addSignalPreset(name: string, preset: SignalPreset): Promise<void> {
   const db = await fileDBPromise;
   return new Promise((resolve, reject) => {
+    const { signals } = preset;
+
+    // Order keys correctly
+    for (const i in signals) {
+      const { type, name } = signals[i];
+      signals[i] = { type, name };
+    }
+
     const tx = db.transaction(SIGNAL_PRESETS_STORAGE_KEY, "readwrite");
-    const compressed = gzipSync(new TextEncoder().encode(JSON.stringify(preset)), { level: 9 });
-    const req = tx.objectStore(SIGNAL_PRESETS_STORAGE_KEY).put(compressed, name);
+    const encoded = new TextEncoder().encode(JSON.stringify(preset));
+    const req = tx.objectStore(SIGNAL_PRESETS_STORAGE_KEY).put(encoded, name);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(req.error);
   });
 }
 export async function getSignalPreset(name: string): Promise<{ preset: SignalPreset; raw: Uint8Array }> {
-  if (name in PRESET_MAP) {
-    const { url } = PRESET_MAP[name as keyof typeof PRESET_MAP];
-    const req = await fetch(url);
-    return {
-      preset: await req.clone().json(),
-      raw: new Uint8Array(await req.arrayBuffer()),
-    };
+  if (isKeyOf(name, PRESET_MAP)) {
+    const req = await fetch(PRESET_MAP[name].url);
+    return { preset: await req.clone().json(), raw: await req.bytes() };
   }
 
   const db = await fileDBPromise;
@@ -105,9 +106,7 @@ export async function getSignalPreset(name: string): Promise<{ preset: SignalPre
       const req = tx.objectStore(SIGNAL_PRESETS_STORAGE_KEY).get(name);
       req.onsuccess = () => {
         try {
-          const raw = gunzipSync(req.result);
-          const preset: SignalPreset = JSON.parse(new TextDecoder().decode(raw));
-          resolve({ raw, preset });
+          resolve({ raw: req.result, preset: JSON.parse(new TextDecoder().decode(req.result)) });
         } catch (e) {
           reject(e);
         }

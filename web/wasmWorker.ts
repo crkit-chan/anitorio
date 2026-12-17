@@ -1,5 +1,6 @@
-import { ArrayBufferCls, BASE_URL, nullify } from "@/utils.ts";
+import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify } from "@/utils.ts";
 import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
+import type { VideoWorkerResponse } from "./videoWorker.ts";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
@@ -31,16 +32,14 @@ function restoreColorCounts({ colors, counts, ...rest }: SetColorCountsArgs): Co
   return { colorCounts, ...rest };
 }
 
-type VideoWorkerResponse<T = unknown> = { id: number; result?: T; error?: string };
-
 let nextRequestId = 0;
 const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
 
-function videoRequest<T>(type: string, data?: unknown): Promise<T> {
+function videoRequest<T = any>(type: string, data?: unknown, transfer: Transferable[] = []): Promise<[T, Transferable[]]> {
   const id = nextRequestId++;
-  return new Promise<T>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    videoPort.postMessage({ id, type, data });
+    videoPort.postMessage({ id, type, data }, transfer);
   });
 }
 
@@ -126,7 +125,7 @@ async function main() {
     if (data.error) {
       request.reject(new Error(data.error));
     } else {
-      request.resolve(data.result);
+      request.resolve([data.result, data.transfer]);
     }
   };
 
@@ -195,7 +194,7 @@ async function main() {
       const useJsDecodedVideo = imageArgs.mimeType.startsWith("video/");
       const useSparseDecoding = imageArgs.targetFps <= 10;
 
-      let videoInit = Promise.resolve();
+      let videoInit: Promise<unknown> = Promise.resolve();
 
       try {
         if (blueprintArgs.streamingDownload) {
@@ -324,15 +323,28 @@ async function main() {
               targetFps = currFps;
             }
 
-            const result = await videoRequest<{ isFinished: boolean; timestamp?: number; duration?: number }>("get-frame", {
-              index: currFrameIdx,
-              consumedIndex: currFrameIdx > 0 ? currFrameIdx - 1 : undefined,
-              highQualityResampling,
-              memory: inBuffer.buffer,
-              ptr: inBuffer.byteOffset,
-              len: inBuffer.byteLength,
-              dimensions,
-            });
+            const buf = isInstanceOf(inBuffer.buffer, SharedArrayBuffer) ? inBuffer : new Uint8Array(inBuffer.byteLength);
+            const [result, transfer] = await videoRequest<{ isFinished: boolean; timestamp?: number; duration?: number }>(
+              "get-frame",
+              {
+                index: currFrameIdx,
+                consumedIndex: currFrameIdx > 0 ? currFrameIdx - 1 : undefined,
+                highQualityResampling,
+                memory: buf.buffer,
+                ptr: buf.byteOffset,
+                len: buf.byteLength,
+                dimensions,
+              },
+              isInstanceOf(buf.buffer, SharedArrayBuffer) ? [] : [buf.buffer],
+            );
+
+            if (!isInstanceOf(buf.buffer, SharedArrayBuffer)) {
+              // throw new TypeError(`Expected transfer to be ArrayBuffer, got "${transfer[0]}"`);
+
+              if (transfer[0] instanceof ArrayBuffer) {
+                new Uint8Array(inBuffer.buffer, inBuffer.byteOffset, inBuffer.byteLength).set(new Uint8Array(transfer[0]));
+              }
+            }
 
             if (result.isFinished) return { isFinished: true };
 

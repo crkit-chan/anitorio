@@ -3,6 +3,17 @@ import { type ComputeFunction, createEffect, createSignal, type MemoOptions, onS
 export const ArrayBufferCls = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? SharedArrayBuffer : ArrayBuffer;
 export type ArrayBufferCls = ArrayBuffer | SharedArrayBuffer;
 
+/** Typed utility function that returns narrows the input key to be a keyof the given object.
+ *
+ * Use with caution, may not always hold true at runtime.
+ */
+export function isKeyOf<T>(key: any, obj: T): key is keyof T {
+  return key in (obj as any);
+}
+
+export function isInstanceOf<T extends abstract new (...args: any[]) => any>(obj: unknown, cls: T | undefined): obj is InstanceType<T> {
+  return typeof cls !== "undefined" && obj instanceof cls;
+}
 export function formatDuration(totalMs: number, { format = "number" }: { format?: "number" | "hms" } = {}): string {
   const totalSeconds = Math.floor(totalMs / 1000);
 

@@ -1,6 +1,6 @@
 import type { UVec2 } from "@anitorio_wasm";
 import type { InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
-import { ArrayBufferCls } from "./utils.ts";
+import { ArrayBufferCls, isInstanceOf } from "./utils.ts";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const DEFAULT_MAX_BUFFERED_FRAMES = 4;
@@ -29,23 +29,24 @@ export type VideoWorkerGetFrameRequest = {
 
 export type VideoWorkerRequest = { id: number; type: string } & (
   | { type: "canvas"; data: { canvas: OffscreenCanvas } }
-  | { type: "init"; data: VideoWorkerInitRequest }
-  | { type: "get-frame"; data: VideoWorkerGetFrameRequest }
+  | { type: "dispose" }
   | { type: "frame-consumed"; data: { index: number } }
+  | { type: "get-frame"; data: VideoWorkerGetFrameRequest }
+  | { type: "init"; data: VideoWorkerInitRequest }
   | { type: "reset" }
   | { type: "set-fps"; data: { targetFps: number } }
-  | { type: "dispose" }
 );
 
 export type VideoWorkerResponse = {
+  error?: string;
   id: number;
   result?: unknown;
-  error?: string;
+  transfer?: Transferable[];
 };
 type CachedFrame = {
+  duration: number;
   sample: VideoSample;
   timestamp: number;
-  duration: number;
 };
 
 type VideoState = {
@@ -59,8 +60,8 @@ type VideoState = {
 
 type Timing = {
   count: number;
-  total: number;
   max: number;
+  total: number;
 };
 
 const timings: Record<string, Timing> = {};
@@ -301,66 +302,76 @@ async function waitForFrame(index: number): Promise<CachedFrame | null> {
  * Copies a cached frame directly into shared WASM memory.
  */
 async function getFrame(data: VideoWorkerGetFrameRequest) {
-  if (!state) throw new Error("Video worker is not initialized");
+  const transfer: Transferable[] = [];
 
-  if (outstandingFrameIdx !== null) throw new Error(`Frame ${outstandingFrameIdx} has not been consumed`);
-  if (data.index !== consumedFrameIdx) throw new Error(`Expected frame ${consumedFrameIdx}, got ${data.index}`);
+  async function handle() {
+    if (!state) throw new Error("Video worker is not initialized");
 
-  // Wait until this frame is buffered.
-  const waitStart = performance.now();
-  const frame = await waitForFrame(data.index);
-  recordTiming("waitForFrame()", waitStart);
+    if (outstandingFrameIdx !== null) throw new Error(`Frame ${outstandingFrameIdx} has not been consumed`);
+    if (data.index !== consumedFrameIdx) throw new Error(`Expected frame ${consumedFrameIdx}, got ${data.index}`);
+    if (!(data.memory instanceof ArrayBuffer || data.memory instanceof SharedArrayBuffer))
+      throw new TypeError(`Expected ArrayBuffer | SharedArrayBuffer`);
 
-  if (!frame) return { isFinished: true };
+    // Wait until this frame is buffered.
+    const waitStart = performance.now();
+    const frame = await waitForFrame(data.index);
+    recordTiming("waitForFrame()", waitStart);
 
-  const [width, height] = data.dimensions;
-  const requiredBytes = width * height * 4;
+    if (!frame) return { isFinished: true };
 
-  if (!(data.memory instanceof ArrayBufferCls)) throw new Error(`Expected ${ArrayBufferCls}`);
-  if (data.len < requiredBytes) throw new Error(`Input buffer too small: ${data.len} < ${requiredBytes}`);
-  if (data.ptr < 0 || data.ptr + requiredBytes > data.memory.byteLength) throw new Error("Input buffer is outside WASM memory");
-  if (!resizeCanvas || !resizeContext) throw new Error("Resize canvas is not initialized");
+    const [width, height] = data.dimensions;
+    const requiredBytes = width * height * 4;
+    if (data.len < requiredBytes) throw new RangeError(`Input buffer too small: ${data.len} < ${requiredBytes}`);
+    if (!resizeCanvas || !resizeContext) throw new Error("Resize canvas is not initialized");
+    if (isInstanceOf(data.memory, SharedArrayBuffer) && (data.ptr < 0 || data.ptr + requiredBytes > data.memory.byteLength))
+      throw new RangeError("Input buffer is outside WASM memory");
 
-  // Allow dimensions to differ between requests.
-  if (resizeCanvas.width !== width || resizeCanvas.height !== height) {
-    resizeCanvas.width = width;
-    resizeCanvas.height = height;
-  }
+    // Allow dimensions to differ between requests.
+    if (resizeCanvas.width !== width || resizeCanvas.height !== height) {
+      resizeCanvas.width = width;
+      resizeCanvas.height = height;
+    }
 
-  const frameStart = performance.now();
-  const videoFrame = frame.sample.toVideoFrame();
-  recordTiming("sample.toVideoFrame()", frameStart);
+    const frameStart = performance.now();
+    const videoFrame = frame.sample.toVideoFrame();
+    recordTiming("sample.toVideoFrame()", frameStart);
 
-  try {
-    const drawStart = performance.now();
+    try {
+      const drawStart = performance.now();
 
-    if (data.highQualityResampling !== null || data.highQualityResampling !== undefined) {
-      const { highQualityResampling: imageSmoothingEnabled } = data;
-      if (resizeContext.imageSmoothingEnabled !== imageSmoothingEnabled) {
-        Object.assign(resizeContext, { imageSmoothingEnabled });
+      if (data.highQualityResampling !== null || data.highQualityResampling !== undefined) {
+        const { highQualityResampling: imageSmoothingEnabled } = data;
+        if (resizeContext.imageSmoothingEnabled !== imageSmoothingEnabled) {
+          Object.assign(resizeContext, { imageSmoothingEnabled });
+        }
+      }
+      resizeContext.drawImage(videoFrame, 0, 0, width, height);
+
+      recordTiming("Canvas resize", drawStart);
+
+      const readStart = performance.now();
+      const pixels = resizeContext.getImageData(0, 0, width, height, { colorSpace: "srgb", pixelFormat: "rgba-unorm8" }).data;
+      recordTiming("Canvas readback", readStart);
+
+      const copyStart = performance.now();
+      new Uint8Array(data.memory, data.ptr, requiredBytes).set(pixels);
+
+      recordTiming("WASM buffer copy", copyStart);
+    } finally {
+      videoFrame.close();
+
+      if (!isInstanceOf(data.memory, SharedArrayBuffer)) {
+        transfer.push(data.memory);
       }
     }
-    resizeContext.drawImage(videoFrame, 0, 0, width, height);
 
-    recordTiming("Canvas resize", drawStart);
+    outstandingFrameIdx = data.index;
 
-    const readStart = performance.now();
-    const pixels = resizeContext.getImageData(0, 0, width, height, { colorSpace: "srgb", pixelFormat: "rgba-unorm8" }).data;
-    recordTiming("Canvas readback", readStart);
-
-    const copyStart = performance.now();
-    const destination = new Uint8Array(data.memory, data.ptr, requiredBytes);
-    destination.set(pixels);
-
-    recordTiming("WASM buffer copy", copyStart);
-  } finally {
-    videoFrame.close();
+    const { timestamp, duration } = frame;
+    return { isFinished: false, index: data.index, timestamp, duration };
   }
 
-  outstandingFrameIdx = data.index;
-
-  const { timestamp, duration } = frame;
-  return { isFinished: false, index: data.index, timestamp, duration };
+  return [await handle(), transfer] as const;
 }
 
 /**
@@ -446,32 +457,39 @@ async function reset() {
 
 async function handleRequest(request: VideoWorkerRequest) {
   const start = performance.now();
+  const transfer: Transferable[] = [];
 
-  try {
-    if (request.type === "canvas") {
-      resizeCanvas = request.data.canvas;
-      resizeContext = resizeCanvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true });
-    }
-    if (request.type === "get-frame") {
-      if (request.data.consumedIndex !== undefined) {
-        frameConsumed(request.data.consumedIndex);
+  async function handle() {
+    try {
+      if (request.type === "canvas") {
+        resizeCanvas = request.data.canvas;
+        resizeContext = resizeCanvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true });
       }
-      return await getFrame(request.data);
-    }
-    if (request.type === "init") return initialize(request.data);
-    if (request.type === "frame-consumed") return frameConsumed(request.data.index);
-    if (request.type === "dispose") return dispose();
-    if (request.type === "reset") return reset();
-    if (request.type === "set-fps") return setTargetFps(request.data.targetFps);
-  } finally {
-    if (request.type === "get-frame") {
-      recordTiming("get-frame handler", start);
+      if (request.type === "get-frame") {
+        if (request.data.consumedIndex !== undefined) {
+          frameConsumed(request.data.consumedIndex);
+        }
+        const [result, newTransfer] = await getFrame(request.data);
+        transfer.push(...newTransfer);
+        return result;
+      }
+      if (request.type === "init") return initialize(request.data);
+      if (request.type === "frame-consumed") return frameConsumed(request.data.index);
+      if (request.type === "dispose") return dispose();
+      if (request.type === "reset") return reset();
+      if (request.type === "set-fps") return setTargetFps(request.data.targetFps);
+    } finally {
+      if (request.type === "get-frame") {
+        recordTiming("get-frame handler", start);
 
-      if (request.data.index % 120 === 119) {
-        // logTimings();
+        if (request.data.index % 120 === 119) {
+          // logTimings();
+        }
       }
     }
   }
+
+  return [await handle(), transfer] as const;
 }
 
 scope.onmessage = async (evt) => {
@@ -481,9 +499,9 @@ scope.onmessage = async (evt) => {
     wasmPort.onmessage = async (evt: MessageEvent<VideoWorkerRequest>) => {
       const request = evt.data;
       try {
-        const result = await handleRequest(request);
-        const response: VideoWorkerResponse = { id: request.id, result };
-        wasmPort.postMessage(response);
+        const [result, transfer] = await handleRequest(request);
+        const response: VideoWorkerResponse = { id: request.id, result, transfer };
+        wasmPort.postMessage(response, transfer);
       } catch (error) {
         const response: VideoWorkerResponse = { id: request.id, error: error instanceof Error ? error.message : String(error) };
         wasmPort.postMessage(response);

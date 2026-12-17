@@ -63,23 +63,15 @@ export async function resizeImage(
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (ctx === null) throw new Error("Failed to create 2D canvas context");
 
-  try {
-    if (image instanceof ImageData) throw null;
-    const { default: pica } = await import("pica");
-    await pica().resize(image, canvas, { filter: "lanczos3" });
-  } catch (e) {
-    if (image instanceof ImageData) {
-      const bitmap = await createImageBitmap(image);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(bitmap, 0, 0, width, height);
-
-      bitmap.close();
-    } else {
-      ctx.drawImage(image, 0, 0, width, height);
-    }
+  if (image instanceof ImageData) {
+    image = await createImageBitmap(image);
   }
+
+  ctx.drawImage(image, 0, 0, width, height);
+  image instanceof ImageBitmap && image.close();
 
   return ctx.getImageData(0, 0, width, height, { colorSpace: "srgb" });
 }
