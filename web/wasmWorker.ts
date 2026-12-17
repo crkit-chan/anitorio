@@ -1,4 +1,4 @@
-import { BASE_URL, nullify } from "@/utils.ts";
+import { ArrayBufferCls, BASE_URL, nullify } from "@/utils.ts";
 import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -184,14 +184,13 @@ async function main() {
       const { showPreview } = evt.data.showPreview;
       state.shouldShowPreview = showPreview;
     } else if (evt.data.generate) {
-      console.log("STARTING", performance.now());
+      import.meta.env.DEV && console.log("STARTING", performance.now());
 
       currFrameIdx = 0;
 
       let currFps = NaN;
 
-      const { args: blueprintArgs, imageData }: { args: BlueprintArgs; imageData: Uint8Array | SharedArrayBuffer | File } =
-        evt.data.generate;
+      const { args: blueprintArgs, imageData }: { args: BlueprintArgs; imageData: Uint8Array | ArrayBufferCls | File } = evt.data.generate;
       const { imageArgs, outputFormat } = blueprintArgs;
       const useJsDecodedVideo = imageArgs.mimeType.startsWith("video/");
       const useSparseDecoding = imageArgs.targetFps <= 10;
@@ -222,7 +221,7 @@ async function main() {
         const inputData =
           imageData instanceof File && !useJsDecodedVideo
             ? { byteLength: imageData.size }
-            : imageData instanceof SharedArrayBuffer
+            : imageData instanceof ArrayBufferCls
               ? new Uint8Array(imageData)
               : null;
 
@@ -240,7 +239,7 @@ async function main() {
         await wasmReadyPromises.initThreads;
         await wasmReadyPromises.setCombPosData;
 
-        console.log("HERE", performance.now());
+        import.meta.env.DEV && console.log("HERE", performance.now());
 
         __ABORT__ = null;
 

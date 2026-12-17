@@ -230,7 +230,8 @@ console.log(
     return `color: hsl(${(i * 360) / 19}, 100%, 60%); font-size: 32px; font-weight: 900; ${glow ? "text-shadow: 0 0 8px currentColor;" : ""}`;
   }),
 );
-{
+
+if (false) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
   <defs>
     <linearGradient id="g">

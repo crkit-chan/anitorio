@@ -86,8 +86,15 @@ export async function resizeImage(
 
 export function printImageData(
   imageData: ImageData,
-  { scaleFactor = 1, batchPixels = 5000, maxStyleLength = 9999, bufferType = "image/png" } = {},
+  { scaleFactor = 1, batchPixels = 5000, maxStyleLength = 9999, bufferType = "image/png", includeAlpha = false } = {},
 ) {
+  if ("screenshot" in console && typeof console.screenshot === "function") {
+    try {
+      console.screenshot(imageData);
+      return;
+    } catch {}
+  }
+
   const DEFAULT_CHAR_WIDTH = 1.8;
 
   if (!Number.isInteger(scaleFactor) || scaleFactor < 1) throw new RangeError(`Expected scaleFactor >= 1, got '${scaleFactor}'`);

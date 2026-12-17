@@ -1,5 +1,8 @@
 import { type ComputeFunction, createEffect, createSignal, type MemoOptions, onSettled, type Signal, type SignalOptions } from "solid-js";
 
+export const ArrayBufferCls = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? SharedArrayBuffer : ArrayBuffer;
+export type ArrayBufferCls = ArrayBuffer | SharedArrayBuffer;
+
 export function formatDuration(totalMs: number, { format = "number" }: { format?: "number" | "hms" } = {}): string {
   const totalSeconds = Math.floor(totalMs / 1000);
 

@@ -1,5 +1,6 @@
 import type { UVec2 } from "@anitorio_wasm";
 import type { InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
+import { ArrayBufferCls } from "./utils.ts";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const DEFAULT_MAX_BUFFERED_FRAMES = 4;
@@ -22,7 +23,7 @@ export type VideoWorkerGetFrameRequest = {
   highQualityResampling?: boolean;
   index: number;
   len: number;
-  memory: SharedArrayBuffer;
+  memory: ArrayBufferCls;
   ptr: number;
 };
 
@@ -315,7 +316,7 @@ async function getFrame(data: VideoWorkerGetFrameRequest) {
   const [width, height] = data.dimensions;
   const requiredBytes = width * height * 4;
 
-  if (!(data.memory instanceof SharedArrayBuffer)) throw new Error("Expected SharedArrayBuffer");
+  if (!(data.memory instanceof ArrayBufferCls)) throw new Error(`Expected ${ArrayBufferCls}`);
   if (data.len < requiredBytes) throw new Error(`Input buffer too small: ${data.len} < ${requiredBytes}`);
   if (data.ptr < 0 || data.ptr + requiredBytes > data.memory.byteLength) throw new Error("Input buffer is outside WASM memory");
   if (!resizeCanvas || !resizeContext) throw new Error("Resize canvas is not initialized");

@@ -802,8 +802,9 @@ input[type="checkbox"]:checked ~ .checkbox {
   visibility: visible;
 }
 
-.mobile-warning {
-  @apply bg-orange-500 text-black p-4 text-center z-50;
+.anitorio-warning {
+  @apply bg-orange-500 text-black px-4 py-2 text-center z-50 whitespace-nowrap overflow-x-scroll;
+
   box-shadow:
     inset 8px 0px 4px -8px #000,
     inset -8px 0px 4px -8px #000,
@@ -838,17 +839,6 @@ input[type="checkbox"]:checked ~ .checkbox {
   footer a {
     @apply pr-0;
   }
-}
-
-.streaming-unavailable-warning {
-  @apply bg-orange-500 text-black p-4 text-center z-50;
-  box-shadow:
-    inset 8px 0px 4px -8px #000,
-    inset -8px 0px 4px -8px #000,
-    inset 0px 10px 2px -8px #2e2521,
-    inset 0px 10px 2px -8px #163218,
-    inset 0px -9px 2px -8px #000,
-    0px 0px 4px 0px #000;
 }
 
 .pixel-wrapper {

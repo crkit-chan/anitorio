@@ -22,7 +22,15 @@ import {
   type SignalPreset,
 } from "@/data.ts";
 import { loadFileDB, saveFileDB } from "@/db.ts";
-import { formatDuration, formatFileSize, kebabCaseToSentenceCase, onRefSettled, useErrM, useLocalStorageJSON } from "@/utils.ts";
+import {
+  ArrayBufferCls,
+  formatDuration,
+  formatFileSize,
+  kebabCaseToSentenceCase,
+  onRefSettled,
+  useErrM,
+  useLocalStorageJSON,
+} from "@/utils.ts";
 import type { ColorCounts } from "@/wasmWorker.ts";
 import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show } from "solid-js";
@@ -327,12 +335,12 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       return;
     }
 
-    let data: Uint8Array | SharedArrayBuffer | File;
+    let data: Uint8Array | ArrayBufferCls | File;
 
     if (!currFile()) {
       data = new Uint8Array();
     } else if (imageData()) {
-      data = new SharedArrayBuffer(imageData()!.data.byteLength);
+      data = new ArrayBufferCls(imageData()!.data.byteLength);
       new Uint8Array(data).set(imageData()!.data);
     } else {
       data = currFile()!;
@@ -580,16 +588,27 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
       <div class="fixed top-0 left-0 right-0 font-semibold">
         <Show when={isMobile()}>
-          <div class="mobile-warning">⚠️ Anitorio works best on desktop devices. Features may be limited on mobile.</div>
+          <div class="anitorio-warning">
+            <div>⚠️ Anitorio works best on desktop devices.</div>
+            <div>Features may be limited on mobile.</div>
+          </div>
         </Show>
 
         <Loading>
           <Show when={!streamingAvailable()}>
-            <div class="streaming-unavailable-warning">
-              ⚠️ Streaming unavailable in this browser. This may cause issues with larger files.
+            <div class="anitorio-warning">
+              <div>⚠️ Streaming unavailable in this browser.</div>
+              <div>This may cause issues with larger files.</div>
             </div>
           </Show>
         </Loading>
+
+        <Show when={showStreamingWindowWarning()}>
+          <div class="anitorio-warning">
+            <div>⚠️ Opened a new window to download the file as the download stream appeared to be stuck.</div>
+            <div>If you're on Firefox, try soft refreshing the page (Ctrl + R).</div>
+          </div>
+        </Show>
 
         <div class={["pointer-events-none text-center shadow-2xl h-22 transition-opacity duration-300", { "opacity-0": isGenerating() }]}>
           <div class="text-center mt-5 text-6xl font-black text-orange-500 [-webkit-text-stroke:2px_black]">ANITORIO</div>
@@ -614,16 +633,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             </div>
           </Show>
         </FactorioDialogDelete>
-
-        <div
-          class={[
-            "streaming-unavailable-warning transition-opacity duration-300",
-            { "opacity-0": !showStreamingWindowWarning(), "opacity-100": showStreamingWindowWarning() },
-          ]}
-        >
-          ⚠️ Opened a new window to download the file as the download stream appeared to be stuck. If you're on Firefox, try soft refreshing
-          the page (Ctrl + R).
-        </div>
       </div>
 
       <div class="flex flex-col items-center justify-start min-h-screen">
@@ -792,7 +801,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               </div>
             </FactorioDraggableHeader>
 
-            <form onSubmit={handleSubmit} id="main" class="panel-inset-light p-2 rounded shadow-md w-full min-w-100 max-w-md">
+            <form onSubmit={handleSubmit} id="main" class="panel-inset-light p-2 rounded shadow-md w-full max-w-md">
               <div class="mb-4 flex items-center justify-between w-full">
                 {/* File Input */}
                 <div class="factorio-form-element w-full">
@@ -962,7 +971,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           </DraggableContainer>
         </FactorioDialog>
 
-        <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300">
+        <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300 -z-20">
           <a href="https://github.com/crkit-chan/anitorio" class="pr-8" target="_blank" rel="noopener noreferrer">
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -995,6 +1004,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               Build {__BUILD_INFO__.commit.slice(0, 7)}
             </Show>
           </div>
+
           <Show when={wasmMemoryUsage()} keyed>
             <div class="z-50000 fixed bottom-0 right-0 text-tan-500 m-1 text-xs opacity-40">
               <Show when={wasmMemoryUsage().bytes}>
