@@ -612,9 +612,10 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
         <div class={["pointer-events-none text-center shadow-2xl h-22 transition-opacity duration-300", { "opacity-0": isGenerating() }]}>
           <div class="text-center mt-5 text-6xl font-black text-orange-500 [-webkit-text-stroke:2px_black]">ANITORIO</div>
-          {/* <div class="text-center mt-1 font-semibold text-gray-400 shadow-2xl text-shadow-black/50">
-            An insanely optimised spin-off project from <a href="https://giftor.io">GIFtorio</a>
-          </div> */}
+          <div class="text-center mt-1 text-gray-400 shadow-2xl text-xs text-shadow-black/50 whitespace-nowrap">
+            <div>Convert GIFs / video to a Factorio Blueprint using lamp displays.</div>
+            <div>Supports static images, and most video formats.</div>
+          </div>
         </div>
 
         <FactorioDialogDelete
