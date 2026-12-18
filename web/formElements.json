@@ -5,7 +5,7 @@
     "scale": "ln10",
     "min": 1,
     "max": 8000,
-    "tooltip": "Maximum size of the longest side (length or width) of the output image in tiles. Larger values create higher resolution blueprints but take longer to generate and import, and can negatively impact on game performance.",
+    "tooltip": "Maximum size of the longest side (length or width) of the output image in tiles. Larger values create higher resolution blueprints but take longer to generate and import, and negatively impact game performance.",
     "splash": "Blueprint size increases x4 for a x2 increase in max size."
   },
   "mode": {
@@ -46,7 +46,7 @@
       },
       "video": {
         "name": "1 Frame",
-        "tooltip": "Renders the input image as a 1 FPS, 1-second video with 1 frame. This is not recommended as the output image will (intentionally) flicker black every second.",
+        "tooltip": "Renders the input image as a 1 FPS, 1-second video containing a single frame. This is not recommended as the output image will (intentionally) flicker black every second.",
         "splash": "Only applies to static images."
       }
     },
@@ -58,7 +58,7 @@
     "scale": "ln10",
     "min": 1,
     "max": 8000,
-    "tooltip": "Sets a custom width (in pixels) for the the lamps."
+    "tooltip": "Sets a custom width (in pixels) for the lamps."
   },
   "customHeight": {
     "name": "Height",
@@ -66,12 +66,12 @@
     "scale": "ln10",
     "min": 1,
     "max": 8000,
-    "tooltip": "Sets a custom height (in pixels) for the the lamps."
+    "tooltip": "Sets a custom height (in pixels) for the lamps."
   },
   "signalCompressionType": {
     "name": "Compression",
     "type": "select",
-    "tooltip": "(Lossless) Reduces filesize by storing unchanged pixels. May affect how the output video can be played.",
+    "tooltip": "(Lossless) Reduces filesize by storing unchanged pixels. Affects how the output video is played.",
     "options": {
       "none": {
         "name": "None",
@@ -110,39 +110,39 @@
     "min": 1,
     "max": 10,
     "step": 1,
-    "tooltip": "(1-10), faster speeds images of lower quality; lower speeds generate images of higher quality.",
-    "splash": "Only used when 'Color Format' uses Shades. Defaults to '4'."
+    "tooltip": "(1-10), faster speeds produce images of lower quality; lower speeds generate images of higher quality.",
+    "splash": "Only used when 'Colour Format' uses Shades. Defaults to '4'."
   },
   "signalSorting": {
     "name": "Signal Sorting",
     "type": "select",
     "options": {
-      "auto": { "name": "Auto", "tooltip": "Auto-select the best sorting method based on the output format." },
+      "auto": { "name": "Auto", "tooltip": "Automatically selects the best sorting method based on the output format." },
       "none": { "name": "Compatibility", "tooltip": "Sort signals as they appear in Factorio v2.0.77." },
-      "compression": { "name": "Compression", "tooltip": "Minimize blueprint file size, but JSON may be larger." },
+      "compression": { "name": "Compression", "tooltip": "Minimize blueprint filesize, but JSON may be larger." },
       "json": { "name": "Best JSON", "tooltip": "Minimizes raw JSON size, but reduces compression value." }
     },
     "tooltip": "Affects ordering of lamp and data signals. Does not alter in-game performance.",
-    "splash": "Determines how (and if) internal field names are sorted to reduce file size."
+    "splash": "Determines how (and if) internal field names are sorted to reduce filesize."
   },
   "colorFormat": {
-    "name": "Color Format",
+    "name": "Colour Format",
     "type": "select",
-    "tooltip": "The color format used to store the image. Greatly affects the blueprint size.",
+    "tooltip": "The colour format used to store the image. Greatly affects the blueprint size.",
     "options": {
-      "full": { "name": "Full Color", "tooltip": "Approximate the original GIF colors to RGB8 (0-255 for each color channel)." },
-      "color-2": { "name": "2 Shades", "tooltip": "Approximates the entire GIF into 2 shades" },
-      "color-4": { "name": "4 Shades", "tooltip": "Approximates the entire GIF into 4 shades" },
-      "color-8": { "name": "8 Shades", "tooltip": "Approximates the entire GIF into 8 shades" },
-      "color-16": { "name": "16 Shades", "tooltip": "Approximates the entire GIF into 16 shades" },
-      "color-32": { "name": "32 Shades", "tooltip": "Approximates the entire GIF into 32 shades" },
-      "color-64": { "name": "64 Shades", "tooltip": "Approximates the entire GIF into 64 shades" },
-      "color-256": { "name": "256 Shades", "tooltip": "Approximates the entire GIF into 256 shades" },
-      "gray-1": { "name": "1-bit Grayscale", "tooltip": "2 shades of gray; reduces blueprint size up to 32x." },
-      "gray-4": { "name": "4-bit Grayscale", "tooltip": "16 shades of gray; reduces blueprint size up to 8x." },
-      "gray-8": { "name": "8-bit Grayscale", "tooltip": "256 shades of gray; reduces blueprint size up to 4x." }
+      "full": { "name": "Full Colour", "tooltip": "Approximates the original GIF colours to RGB8 (0-255 for each colour channel)." },
+      "color-2": { "name": "2 Shades", "tooltip": "Approximates the entire GIF to 2 shades" },
+      "color-4": { "name": "4 Shades", "tooltip": "Approximates the entire GIF to 4 shades" },
+      "color-8": { "name": "8 Shades", "tooltip": "Approximates the entire GIF to 8 shades" },
+      "color-16": { "name": "16 Shades", "tooltip": "Approximates the entire GIF to 16 shades" },
+      "color-32": { "name": "32 Shades", "tooltip": "Approximates the entire GIF to 32 shades" },
+      "color-64": { "name": "64 Shades", "tooltip": "Approximates the entire GIF to 64 shades" },
+      "color-256": { "name": "256 Shades", "tooltip": "Approximates the entire GIF to 256 shades" },
+      "gray-1": { "name": "1-bit Greyscale", "tooltip": "2 shades of grey; reduces blueprint size up to 32x." },
+      "gray-4": { "name": "4-bit Greyscale", "tooltip": "16 shades of grey; reduces blueprint size up to 8x." },
+      "gray-8": { "name": "8-bit Greyscale", "tooltip": "256 shades of grey; reduces blueprint size up to 4x." }
     },
-    "splash": "Using 'Grayscale' can reduce the blueprint size by 75-95%, but removes all color. Grayscale mode quantises the GIF into fixed-step gray colours. Using shades will approximate the most used colors in the GIF, and merge the rest of the colors to use only a set number of shades."
+    "splash": "Using 'Greyscale' can reduce the blueprint size by 75-95%, but removes all colour. Greyscale mode quantises the GIF into fixed-step grey colours. Using shades will approximate the most used colours in the GIF, and merge the rest of the colours to use only a set number of shades."
   },
   "resamplingFilter": {
     "name": "Resize Filter",
@@ -154,7 +154,7 @@
       "gaussian": { "name": "Gaussian", "tooltip": "Smooth; very stable; no aliasing, but may blur pixel art." },
       "lanczos3": { "name": "Lanczos3", "tooltip": "Crisp detail; sharper edges; may shimmer / have aliasing." },
       "nearest": { "name": "Nearest", "tooltip": "Sharp and 'blocky'. Great for pixel art." },
-      "thumbnail": { "name": "Thumbnail", "tooltip": "Fastest; optimized, but low quality." }
+      "thumbnail": { "name": "Thumbnail", "tooltip": "Fastest; optimised, but low quality." }
     },
     "splash": "Only used to resize the video to the blueprint's dimensions."
   },
@@ -202,9 +202,9 @@
     "splash": "Note: does not mirror the final GIF"
   },
   "wireColor": {
-    "name": "Primary Wire Color",
+    "name": "Primary Wire Colour",
     "type": "select",
-    "tooltip": "The color of the wires used to connect the lamps.",
+    "tooltip": "The colour of the wires used to connect the lamps.",
     "options": {
       "green": {
         "name": "Green",
@@ -215,7 +215,7 @@
         "tooltip": "Wires are darker and harder to see but take up more screen space as the wire does not connect straight, and may obscure the video more."
       }
     },
-    "splash": "The wire color used will slightly tint the image the same color. Note that changing this setting will completely flip all wires (all red wires become green, all green wires become red, and vice versa)."
+    "splash": "The wire colour used will slightly tint the image the same colour. Note that changing this setting will completely flip all wires (all red wires become green, all green wires become red, and vice versa)."
   },
   "connectionDirection": {
     "name": "Wire Direction",
@@ -278,12 +278,12 @@
   "detailedDescriptions": {
     "name": "Detailed Descriptions",
     "type": "checkbox",
-    "tooltip": "Enables / disables all most descriptions on combinators (except for the main constant combinator)."
+    "tooltip": "Enables / disables most descriptions on combinators (except for the main constant combinator)."
   },
   "fullQualityScanning": {
     "name": "Full Quality Scanning",
     "type": "checkbox",
-    "tooltip": "If enabled, forces the color palette to be generated at full framerate and resolution. If disabled, allows reduced FPS and resolution for scanning.",
+    "tooltip": "If enabled, forces the colour palette to be generated at full framerate and resolution. If disabled, allows reduced FPS and resolution for scanning.",
     "splash": "Only applicable when using Shades."
   },
   "spatialPalette": {
