@@ -183,7 +183,7 @@ async function main() {
       const { showPreview } = evt.data.showPreview;
       state.shouldShowPreview = showPreview;
     } else if (evt.data.generate) {
-      import.meta.env.DEV && console.log("STARTING", performance.now());
+      import.meta.env.DEV && console.log("STARTING", performance.now(), evt.data.generate);
 
       currFrameIdx = 0;
 
@@ -229,7 +229,7 @@ async function main() {
         if (imageArgs.mimeType.startsWith("video/")) {
           videoInit = videoRequest("init", {
             file: new Blob([imageData as File]),
-            dimensions: imageArgs.dimensions!,
+            dimensions: imageArgs.outDim!,
             targetFps: imageArgs.targetFps,
             maxBufferedFrames: 4,
           });

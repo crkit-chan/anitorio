@@ -1,9 +1,5 @@
 @import "tailwindcss";
 
-@function --pxs(--value) {
-  result: --spacing(calc(var(--value) / 4px));
-}
-
 :root {
   --ui-scale: clamp(0.5, 100vw / 8000px, 2);
 }

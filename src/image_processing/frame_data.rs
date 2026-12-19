@@ -61,6 +61,7 @@ impl<'a> FrameData<'a> {
         on_frame: Option<Rc<FrameCallback>>, for_palette: bool,
     ) -> Result<Self, JsError> {
         let mut args = args.clone();
+        let in_dim = args.in_dim.ok_or_js_err("Missing dimensions!")?;
         let state = match args.mime_type.as_str() {
             "image/gif" => {
                 let mut options = gif::DecodeOptions::new();
@@ -117,11 +118,10 @@ impl<'a> FrameData<'a> {
                 args.duration = Some(1000.0 * f64::from(use_combs));
                 args.n_frames = Some(1.try_into()?);
 
-                let dim = args.in_dim.ok_or_js_err("No image size")?;
                 let mut data = Vec::new();
                 reader.read_to_end(&mut data)?;
 
-                let img = image::RgbaImage::from_raw(dim.x, dim.y, data)
+                let img = image::RgbaImage::from_raw(in_dim.x, in_dim.y, data)
                     .ok_or_js_err("buffer length must be width * height * 4")?;
                 let frames = DynamicFrames::new(Box::new(std::iter::once(Ok(DynamicFrame::new(
                     image::DynamicImage::ImageRgba8(img),
@@ -138,7 +138,6 @@ impl<'a> FrameData<'a> {
             t => err_js!("Unsupported image type: '{t}'"),
         };
 
-        let in_dim = args.in_dim.ok_or_js_err("Missing dimensions!")?;
         let mut decoder = FrameDecoder::new(state, in_dim);
 
         decoder.high_quality_resampling = Some(!for_palette);
@@ -333,8 +332,8 @@ impl<'a> FrameData<'a> {
 
         // 2. Resample after filters, but before grayscale to preserve detail.
         *img = match self.args.resampling_filter {
-            ResamplingFilter::Thumbnail => img.thumbnail(out_dim.x, out_dim.y),
-            filter => img.resize(out_dim.x, out_dim.y, match filter {
+            ResamplingFilter::Thumbnail => img.thumbnail_exact(out_dim.x, out_dim.y),
+            filter => img.resize_exact(out_dim.x, out_dim.y, match filter {
                 ResamplingFilter::Catrom => image::imageops::CatmullRom,
                 ResamplingFilter::Gaussian => image::imageops::Gaussian,
                 ResamplingFilter::Lanczos3 => image::imageops::Lanczos3,

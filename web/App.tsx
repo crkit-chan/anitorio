@@ -89,8 +89,10 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
   const outDim = createMemo(() => {
     const { width, height } = animationInfo() ?? {};
+    const maxSize = formData.maxSize;
+
     if (width && height) {
-      return resizeDimensions([width, height] as const, { maxSize: formData.maxSize });
+      return resizeDimensions([width, height] as const, { maxSize });
     }
   });
 

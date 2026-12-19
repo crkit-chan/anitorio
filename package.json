@@ -7,7 +7,7 @@
     "start": "vite",
     "dev": "vite --debug plugin-transform",
     "build": "npm run build:wasm && npm run build:vite",
-    "build:opt": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std node run build:wasm:opt && npm run build:vite",
+    "build:opt": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std npm run build:wasm:opt && npm run build:vite",
     "build:opt:timed": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std node scripts/run.mjs build:wasm:opt:timed && npm start",
     "build:start": "node scripts/run.mjs build:wasm && npm start",
     "build:start:threads": "cross-env CARGO_UNSTABLE_BUILD_STD=panic_abort,std node scripts/run.mjs build:wasm:threads && vite && npm start",
