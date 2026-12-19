@@ -27,8 +27,8 @@ pub struct GenerateLampsOutput {
 #[crate::perf("")]
 pub fn generate_lamps(
     signals_json_bytes: RC<[Box<[u8]>]>, grid_dim: UVec2,
-    curr_frame: Option<RC<image::DynamicImage>>, occupied: &mut PowerPoleOccupied, base_ent_n: u32,
-    start_pos: DVec2, args: &BlueprintArgs,
+    curr_frame: Option<RC<image::DynamicImage>>, mut occupied: Option<&mut PowerPoleOccupied>,
+    base_ent_n: u32, start_pos: DVec2, args: &BlueprintArgs,
 ) -> Result<GenerateLampsOutput, JsError> {
     let mut ents: Vec<BlueprintLampEntity> = Vec::new();
     let mut wires = Wires::new();
@@ -52,7 +52,8 @@ pub fn generate_lamps(
 
         for c in (0..grid_dim.x as usize).rev() {
             let pos = base_pos + dvec2(c as f64, r as f64);
-            if !occupied.request(pos) {
+
+            if !occupied.as_deref_mut().is_none_or(|o| o.request(pos)) {
                 continue;
             }
 

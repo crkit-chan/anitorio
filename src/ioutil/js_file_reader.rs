@@ -1,7 +1,7 @@
 use std::io;
 
 use crate::ts;
-use crate::util::JsCall as _;
+use crate::util::JsCallExt as _;
 
 pub type JsFileReaderCallback = ts::TsFn<fn(ts::TsNum, ts::TsNum) -> js_sys::Uint8Array>;
 

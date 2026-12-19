@@ -14,6 +14,19 @@ pub fn wasm_data_view<T>(data: &[T]) -> js_sys::DataView {
     new_data_view(&mem.buffer(), data.as_ptr() as usize, len)
 }
 
+/// Creates a [`DataView`][`js_sys::DataView`] over [`WebAssembly`][`js_sys::WebAssembly`] linear memory.
+///
+/// # Safety
+/// - `ptr` must point into the current [`WebAssembly`][`js_sys::WebAssembly`] memory allocation.
+/// - `len` bytes starting at `ptr` must be within the allocated memory.
+/// - The caller must ensure accesses through the returned [`DataView`][`js_sys::DataView`]
+///   do not violate Rust's aliasing or memory validity requirements.
+#[must_use]
+pub unsafe fn wasm_data_view_raw<T>(ptr: *const T, len: usize) -> js_sys::DataView {
+    let mem: js_sys::WebAssembly::Memory = wasm_bindgen::memory().unchecked_into();
+    new_data_view(&mem.buffer(), ptr as usize, len)
+}
+
 pub fn bounding_box_midpoints(min: DVec2, max: DVec2) -> impl Iterator<Item = DVec2> {
     (min.y as i32..max.y as i32).flat_map(move |y| {
         (min.x as i32..max.x as i32).map(move |x| dvec2(x.into(), y.into()) + DVec2::splat(0.5))
@@ -106,13 +119,13 @@ pub trait JsReflectGetSet: Into<JsValue> + Clone {
 }
 impl<T: Into<JsValue> + Clone> JsReflectGetSet for T {}
 
-pub trait JsCall<T: js_sys::JsFunction>: Into<js_sys::Function<T>> + Clone {
+pub trait JsCallExt<T: js_sys::JsFunction>: Into<js_sys::Function<T>> + Clone {
     #[inline]
     fn call_n<Args: js_sys::JsArgs<T>>(&self, args: Args) -> Result<T::Ret, JsError> {
         args.apply_call(&self.clone().into(), &JsValue::NULL).map_js_err("Call error")
     }
 }
-impl<T: js_sys::JsFunction, S: Into<js_sys::Function<T>> + Clone> JsCall<T> for S {}
+impl<T: js_sys::JsFunction, S: Into<js_sys::Function<T>> + Clone> JsCallExt<T> for S {}
 
 pub trait OptionJsExt<T> {
     /// Unwraps the [`Option<T>`], returning a [`Result<T, JsError>`] with the

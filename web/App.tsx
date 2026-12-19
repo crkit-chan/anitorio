@@ -13,7 +13,7 @@ import KeyboardListener from "@/components/KeyboardListener.tsx";
 import ResetAllDataButton from "@/components/ResetAllDataButton.tsx";
 import SignalPresetSelect from "@/components/signal/SignalPresetSelect.tsx";
 import SignalSelectors, { type TimingSignals } from "@/components/signal/SignalSelectors.tsx";
-import { printImageData, resizeDimensions, resizeImage, showCrkit } from "@/crkit.ts";
+import { printImageData, resizeImage, showCrkit } from "@/crkit.ts";
 import {
   FORM_ELEMENTS,
   getInitialValues,
@@ -30,6 +30,7 @@ import {
   formatFileSize,
   kebabCaseToSentenceCase,
   onRefSettled,
+  resizeDimensions,
   useErrM,
   useLocalStorageJSON,
 } from "@/utils.ts";
@@ -85,6 +86,13 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
   const showPreview = useLocalStorageJSON("anitorio-show-preview", true);
   const streamingAvailable = createMemo(props.streamingAvailable);
+
+  const outDim = createMemo(() => {
+    const { width, height } = animationInfo() ?? {};
+    if (width && height) {
+      return resizeDimensions([width, height] as const, { maxSize: formData.maxSize });
+    }
+  });
 
   workerPort.postMessage("app-reload");
 
@@ -160,7 +168,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
       if (imageData()) {
         const { width, height } = imageData()!;
-        const resized = await resizeImage(imageData()!, ...resizeDimensions([width, height], { maxWidth: 300 }));
+        const resized = await resizeImage(imageData()!, ...resizeDimensions([width, height] as const, { maxSize: 300 }));
         printImageData(resized, {});
       }
 
@@ -205,11 +213,13 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     let data: ImageData | undefined = undefined;
 
     if (file.type.startsWith("image/")) {
+      let animationInfo;
+
       try {
         const info = getAnimationInfo(await file.bytes());
         if (info.frames === 0) throw new AnimationInfoError("No frames!");
 
-        setAnimationInfo(info);
+        animationInfo = info;
         isStaticImage = false;
         setIsGifOrWebp(true);
       } catch (e: any) {
@@ -221,12 +231,14 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
         // Parse the image directly in JS for more compatibility (we decode using the browser and
         // send the image buffer directly to Rust instead of relying on support from Rust crates).
-        setAnimationInfo(new AnimationInfo(1, 0, data.width, data.height));
+        animationInfo = new AnimationInfo(1, 0, data.width, data.height);
       }
 
       refVideo.pause();
       refVideo.removeAttribute("src");
       refVideo.load();
+
+      setAnimationInfo(animationInfo);
     } else if (file.type.startsWith("video/")) {
       const src = URL.createObjectURL(file);
       refVideo.src = src;
@@ -353,7 +365,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         customHeight,
         customWidth,
         flippedAxes,
-        fullQualityScanning,
+        fullQualityScan,
         imageFilters,
         imageRotation,
         maxGroupSize,
@@ -364,7 +376,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         shadingSpeed,
         signalCompressionType,
         signalSorting,
-        spatialPalette,
+        useSpatialPalette,
         staticImageMode,
         targetFps,
         temporalCompressionWindow,
@@ -378,8 +390,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       ...inputArgs,
       customDim: [+formData.customWidth, +formData.customHeight],
       imageArgs: {
-        colorPaletteSize: isStaticImage() ? 0 : +(formData.colorFormat.match(/color-(\d+)/)?.[1] ?? 0),
-        dimensions: [animationInfo()!.width!, animationInfo()!.height!],
         duration: currFile()!.type.startsWith("video")
           ? refVideo.duration
           : animationInfo()
@@ -387,8 +397,9 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             : undefined,
         filters: [],
         flip: `${formData.flippedAxes}` as ImageArgs["flip"],
-        fullQualityScanning: !!formData.fullQualityScanning,
+        fullQualityScan: !!formData.fullQualityScan,
         grayscaleBits: +(formData.colorFormat.match(/gray-(\d+)/)?.[1] ?? 0),
+        inDim: [animationInfo()!.width!, animationInfo()!.height!],
         maxSize: +formData.maxSize,
         // Handle incorrect MIME type to fallback to browser-based decoding
         mimeType: !isGifOrWebp() && ["image/gif", "image/webp"].includes(currFile()!.type) ? "image/x-unknown" : currFile()!.type,
@@ -399,14 +410,16 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             useTimer: formData.staticImageMode === "video",
           },
         },
-        nFrames: animationInfo()?.frames,
+        nFrames: animationInfo()?.frames || undefined,
+        outDim: outDim(),
+        paletteSize: isStaticImage() ? 0 : +(formData.colorFormat.match(/color-(\d+)/)?.[1] ?? 0),
         resamplingFilter: `${formData.resamplingFilter}`,
         rotate: `${formData.imageRotation}` as ImageArgs["rotate"],
         shadingSpeed: +formData.shadingSpeed,
-        spatialPalette: !!formData.spatialPalette,
+        useSpatialPalette: !!formData.useSpatialPalette,
         targetFps: true ? +formData.targetFps : Math.min(+formData.targetFps, animationInfo()?.minimumFps ?? Infinity),
       },
-      maxGroupSize: +formData.maxGroupSize! || undefined,
+      maxGroupSize: formData.maxGroupSize || undefined,
       name: currFile()!.name,
       powerPoleQuality: formData.powerPoleQuality === "<default>" ? undefined : (formData.powerPoleQuality ?? undefined),
       preferGreenWires: !!(formData.wireColor === "green"),
@@ -846,7 +859,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
               <Show when={currFile()} fallback={<div class="text-gray-300">Please select a file.</div>}>
                 <Show when={animationInfo()} fallback={"Loading..."}>
-                  <AnimationInfoDisplay {...animationInfo()!} file={currFile()} />
+                  <AnimationInfoDisplay {...animationInfo()!} file={currFile()} outDim={outDim()!} />
                 </Show>
               </Show>
 

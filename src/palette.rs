@@ -2,21 +2,21 @@ use indexmap::IndexSet;
 #[cfg(feature = "kiddo")]
 use kiddo::{ImmutableKdTree, SquaredEuclidean};
 
-use crate::hash::IdentityHasherBuilder;
+use crate::hash::U32Hasher;
 use crate::prelude::*;
 
-pub type ColorPalettePixel = [u8; 3];
-pub type ColorPalettePixelSlice = indexmap::set::Slice<ColorPalettePixel>;
+pub type ColorPalettePixel = [u8; 4];
+pub type ColorPalettePixelSlice = indexmap::set::Slice<u32>;
 
 pub enum ColorPalette {
     Linear {
-        colors: IndexSet<ColorPalettePixel, IdentityHasherBuilder>,
+        colors: IndexSet<u32, U32Hasher>,
         #[cfg(feature = "kiddo")]
-        tree:   ImmutableKdTree<u8, 3>,
+        tree:   ImmutableKdTree<u8, 4>,
     },
     Spatial {
         attr:   imagequant::Attributes,
-        colors: IndexSet<ColorPalettePixel, IdentityHasherBuilder>,
+        colors: IndexSet<u32, U32Hasher>,
         quant:  Box<imagequant::QuantizationResult>,
     },
 }
@@ -35,7 +35,7 @@ impl ColorPalette {
         Ok(Self::Linear {
             #[cfg(feature = "kiddo")]
             tree: ImmutableKdTree::new_from_slice(&colors)?,
-            colors: colors.into_iter().collect(),
+            colors: colors.into_iter().map(bytemuck::cast).collect(),
         })
     }
 
@@ -43,11 +43,8 @@ impl ColorPalette {
     pub fn new_spatial(
         mut quant: imagequant::QuantizationResult, attr: imagequant::Attributes,
     ) -> Result<Self, JsError> {
-        Ok(Self::Spatial {
-            attr,
-            colors: quant.palette().iter().map(|&c| [c.r, c.g, c.b]).collect(),
-            quant: Box::new(quant),
-        })
+        let colors = quant.palette_vec().into_iter().map(bytemuck::cast).collect();
+        Ok(Self::Spatial { attr, colors, quant: Box::new(quant) })
     }
 
     #[inline]
@@ -75,26 +72,17 @@ impl ColorPalette {
                 match *self {
                     #[cfg(feature = "kiddo")]
                     Self::Linear { ref tree, .. } => {
-                        let rgba: &[u8] = img.as_raw();
-                        let mut rgb = Vec::with_capacity(img.as_raw().len().div_euclid(4) * 3);
-
-                        for &[r, g, b, ..] in rgba.as_chunks::<4>().0 {
-                            rgb.push([r, g, b]);
-                        }
-
-                        let q = tree.query_batch(&rgb).nearest_one::<SquaredEuclidean<f32>>();
+                        let rgba = bytemuck::cast_slice(img.as_raw());
+                        let q = tree.query_batch(rgba).nearest_one::<SquaredEuclidean<f32>>();
                         let query = q.without_distances().without_points();
-
                         indices.extend(query.execute().into_iter().map(|v| v.item as u8));
                     },
                     #[cfg(not(feature = "kiddo"))]
                     Self::Linear { ref colors } => todo!(),
                     Self::Spatial { ref mut quant, ref attr, .. } => {
-                        let pixels: &[imagequant::RGBA] = bytemuck::cast_slice(img.as_raw());
-                        let mut image = attr.new_image_borrowed(pixels, width, height, 0.0)?;
-
-                        // Note: palette generated using histogram is static
-                        quant.remap_into_vec(&mut image, &mut indices)?;
+                        let rgba = bytemuck::cast_slice(img.as_raw());
+                        let mut image = attr.new_image_borrowed(rgba, width, height, 0.0)?;
+                        quant.remap_into_vec(&mut image, &mut indices)?; // Note: palette generated using histogram is static
                     },
                 }
             },
@@ -102,7 +90,8 @@ impl ColorPalette {
                 match *self {
                     #[cfg(feature = "kiddo")]
                     Self::Linear { ref tree, .. } => {
-                        let targets = img.as_raw().iter().map(|&l| [l, l, l]).collect::<Vec<_>>();
+                        let targets =
+                            img.as_raw().iter().map(|&l| [l, l, l, 255]).collect::<Vec<_>>();
                         let query =
                             tree.query_batch(&targets).nearest_one::<SquaredEuclidean<f32>>();
                         let query = query.without_distances().without_points();
@@ -112,11 +101,10 @@ impl ColorPalette {
                     #[cfg(not(feature = "kiddo"))]
                     Self::Linear { ref colors } => todo!(),
                     Self::Spatial { ref mut quant, ref attr, .. } => {
-                        let pixels: &[imagequant::RGBA] = bytemuck::cast_slice(img.as_raw());
-                        let mut image = attr.new_image_borrowed(pixels, width, height, 0.0)?;
-
-                        // Note: palette generated using histogram is static
-                        quant.remap_into_vec(&mut image, &mut indices)?;
+                        let rgba = img.as_raw().iter().map(|&l| bytemuck::cast([l, l, l, 255]));
+                        let rgba = rgba.collect::<Box<_>>();
+                        let mut image = attr.new_image(rgba, width, height, 0.0)?;
+                        quant.remap_into_vec(&mut image, &mut indices)?; // Note: palette generated using histogram is static
                     },
                 }
             },

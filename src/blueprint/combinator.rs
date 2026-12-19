@@ -109,7 +109,7 @@ pub struct GenerateCombinatorsOutput {
 #[crate::perf("")]
 pub fn generate_combinators(
     base_ent_n: u32, start_pos: DVec2, max_cols_per_grp: u32, args: &BlueprintArgs,
-    occupied: &PowerPoleOccupied, palette_colors: Option<&ColorPalettePixelSlice>,
+    mut occupied: Option<&mut PowerPoleOccupied>, palette_colors: Option<&ColorPalettePixelSlice>,
 ) -> Result<GenerateCombinatorsOutput, JsError> {
     // Positions for combinators, for different widths.
     // TODO: Don't recalculate this for every group
@@ -200,17 +200,16 @@ pub fn generate_combinators(
         let prev_target_name = data_cbs.target_name.clone();
         DEC_CB.clone_into(&mut data_cbs.target_name);
 
-        for (i, &[r, g, b, ..]) in palette_colors.iter().enumerate().skip(1) {
+        for (i, &color) in palette_colors.iter().enumerate().skip(1) {
             in_ent_n.get_or_insert(curr_ent_n); // The input timing wire should connect to the first palette combinator
             out_ent_n.get_or_insert(curr_ent_n);
 
             // Generate next entity without including wires
             let (next_ent_n, BlueprintCombinatorEntity::Other(mut en)) =
-                data_cbs.next_entity(curr_ent_n, occupied, true, true)
+                data_cbs.next_entity(curr_ent_n, occupied.as_deref_mut(), true, true)
             else {
                 err_js!("Expected BlueprintCombinatorEntity::Other from data_cbs.next_entity()");
             };
-            let color = crate::image_processing::image_util::rgb_to_int(r, g, b);
             let grid_x = data_cbs.grid_pos.x;
 
             en = en.with_control_behavior(ControlBehavior::decider(DeciderCombinatorParameters {
@@ -225,13 +224,20 @@ pub fn generate_combinators(
             }));
 
             if args.detailed_descriptions {
+                let color_norm = color.to_be(); // Convert to big endian to format as RRGGBBAA
+                let alpha = color_norm as u8;
+                let color_str = if alpha == 255 {
+                    format!("{:06X}", color_norm >> 8) // Convert RRGGBBAA to RRGGBB
+                } else {
+                    format!("{color_norm:08X}")
+                };
                 let description_parts = [
                     // Note: not i + 1 because we already skip the first colour (black)
                     format!(
                         "[font=var]Index combinator {i} / {}.",
                         palette_colors.len() - 1
                     ),
-                    format!("\n'{i}' -> [color=#{color:06X}]●[/color] #{color:06X}.[/font]"),
+                    format!("\n'{i}' -> [color=#{color_str}]■[/color] #{color_str}.[/font]"),
                 ];
                 en = en.with_player_description(description_parts.join("\n"));
             }
@@ -557,14 +563,15 @@ pub struct LazyCombinators {
 impl LazyCombinators {
     #[inline]
     pub fn next(
-        &mut self, curr_ent_n: u32, occupied: &PowerPoleOccupied,
+        &mut self, curr_ent_n: u32, occupied: Option<&mut PowerPoleOccupied>,
     ) -> (u32, BlueprintCombinatorEntity) {
         self.next_entity(curr_ent_n, occupied, false, false)
     }
 
+    #[inline]
     fn next_entity(
-        &mut self, mut curr_ent_n: u32, occupied: &PowerPoleOccupied, connect_inputs: bool,
-        force_other: bool,
+        &mut self, mut curr_ent_n: u32, occupied: Option<&mut PowerPoleOccupied>,
+        connect_inputs: bool, force_other: bool,
     ) -> (u32, BlueprintCombinatorEntity) {
         if let Some(ent_n) = self.first_ent_n {
             curr_ent_n = ent_n; // Forcibly use a custom ent_n for wiring if first
@@ -580,7 +587,9 @@ impl LazyCombinators {
             if offset.x + self.cb_midpoint.x > f64::from(self.max_cols_per_grp) {
                 grid_pos.x = 0;
                 grid_pos.y += 1;
-            } else if (self.hitbox_offsets.iter()).any(|o| !occupied.test(curr_pos + *o)) {
+            } else if occupied.as_ref().is_some_and(|occupied| {
+                self.hitbox_offsets.iter().any(|o| !occupied.test(curr_pos + *o))
+            }) {
                 grid_pos.x += 1; // Note we test if powerage is needed, don't necessarily request it
             } else {
                 break;
@@ -644,6 +653,7 @@ impl LazyCombinators {
         };
 
         self.first_ent_n.take(); // Discard ``first_ent_n`
+        occupied.map(|v| v.request(curr_pos));
 
         (curr_ent_n + 1, en)
     }

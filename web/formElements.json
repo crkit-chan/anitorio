@@ -280,13 +280,13 @@
     "type": "checkbox",
     "tooltip": "Enables / disables most descriptions on combinators (except for the main constant combinator)."
   },
-  "fullQualityScanning": {
+  "fullQualityScan": {
     "name": "Full Quality Scanning",
     "type": "checkbox",
     "tooltip": "If enabled, forces the colour palette to be generated at full framerate and resolution. If disabled, allows reduced FPS and resolution for scanning.",
     "splash": "Only applicable when using Shades."
   },
-  "spatialPalette": {
+  "useSpatialPalette": {
     "name": "Spatial Palette",
     "type": "checkbox",
     "tooltip": "If enabled, uses a spatial palette generation that takes into account contrast maps of neighbouring pixels. If disabled, uses a linear generation algorithm where neighbouring pixels have no effect on the output.",

@@ -265,7 +265,7 @@ pub async fn run_blueprint(
         }));
 
         let mut palette: Option<ColorPalette> = None;
-        let palette_size = args.image_args.color_palette_size;
+        let palette_size = args.image_args.palette_size;
         let shading_speed = i32::from(args.image_args.shading_speed);
 
         let data_len = {
@@ -293,7 +293,7 @@ pub async fn run_blueprint(
             // For generating the palette (first pass), we reduce resolution and FPS
             let mut image_args = args.image_args.clone();
 
-            if !args.image_args.full_quality_scanning {
+            if !args.image_args.full_quality_scan {
                 if let Some(duration) = image_args.duration {
                     /// Above this number of seconds, we'll start reducing
                     /// the FPS we sample at for
@@ -308,8 +308,8 @@ pub async fn run_blueprint(
                         .max(1.0) as u8; // Safety fallback
                 }
 
-                if let Some(dimensions) = image_args.dimensions {
-                    const DIM_THRESHOLD: u16 = 120;
+                if let Some(dimensions) = image_args.in_dim {
+                    const DIM_THRESHOLD: u16 = 32;
 
                     image_args.max_size = (image_args.max_size)
                         .min(dimensions.min_element() as u16)

@@ -9,10 +9,10 @@ use wasm_bindgen::JsValue;
 
 use super::image_util;
 use crate::constants::DEFAULT_FRAME_DELAY;
-use crate::hash::IdentityHasherBuilder;
+use crate::hash::U32Hasher;
 use crate::palette::ColorPalettePixelSlice;
 use crate::prelude::*;
-use crate::util::{format_duration, wasm_data_view};
+use crate::util::format_duration;
 use crate::{GetNextFrameArgs, constants, ts};
 
 const MAX_PREVIEW_FPS: f64 = 65.536; // idk
@@ -31,13 +31,11 @@ pub struct FrameData<'a> {
     decoder:           FrameDecoder<'a>,
     for_palette:       bool,
     fps_timer:         f64,
-    in_dim:            UVec2,
     in_frame_i:        usize,
     is_first:          bool,
     last_preview_time: f64,
     latest_indices:    Option<Box<[u8]>>,
     on_frame:          Option<Rc<FrameCallback>>,
-    out_dim_raw:       DVec2,
     out_frame_i:       usize,
     out_n_frames:      usize,
     palette:           Option<ColorPalette>,
@@ -62,12 +60,6 @@ impl<'a> FrameData<'a> {
         mut reader: R, args: &ImageArgs, js_next_frame: Option<GetJsFrameCallback>,
         on_frame: Option<Rc<FrameCallback>>, for_palette: bool,
     ) -> Result<Self, JsError> {
-        #[inline]
-        #[must_use]
-        const fn expected_output_frames(n_ms: u64, fps: u32) -> usize {
-            1 + ((n_ms * fps as u64).div_euclid(1000)) as usize
-        }
-
         let mut args = args.clone();
         let state = match args.mime_type.as_str() {
             "image/gif" => {
@@ -90,7 +82,7 @@ impl<'a> FrameData<'a> {
                     type Item = Result<DynamicFrame, JsError>;
 
                     fn next(&mut self) -> Option<Self::Item> {
-                        if self.current == self.decoder.num_frames() {
+                        if self.current >= self.decoder.num_frames() {
                             return None;
                         }
 
@@ -123,9 +115,9 @@ impl<'a> FrameData<'a> {
             t if t.starts_with("image/") || matches!(args.mode, Mode::Static { .. }) => {
                 let use_combs = matches!(args.mode, Mode::Static { combs: true, .. });
                 args.duration = Some(1000.0 * f64::from(use_combs));
-                args.n_frames = Some(1);
+                args.n_frames = Some(1.try_into()?);
 
-                let dim = args.dimensions.ok_or_js_err("No image size")?;
+                let dim = args.in_dim.ok_or_js_err("No image size")?;
                 let mut data = Vec::new();
                 reader.read_to_end(&mut data)?;
 
@@ -146,40 +138,29 @@ impl<'a> FrameData<'a> {
             t => err_js!("Unsupported image type: '{t}'"),
         };
 
-        let mut decoder =
-            FrameDecoder::new(state, args.dimensions.ok_or_js_err("Missing dimensions!")?);
+        let in_dim = args.in_dim.ok_or_js_err("Missing dimensions!")?;
+        let mut decoder = FrameDecoder::new(state, in_dim);
 
-        decoder.target_fps = Some(u32::from(args.target_fps));
         decoder.high_quality_resampling = Some(!for_palette);
+        decoder.target_fps = Some(u32::from(args.target_fps));
         decoder.use_sparse_decoding = (args.target_fps <= 10).then_some(true);
 
-        let in_dim = args.dimensions.ok_or_js_err("Missing dimensions!")?;
-        let scale_factor = (f64::from(args.max_size) / f64::from(in_dim.x))
-            .min(f64::from(args.max_size) / f64::from(in_dim.y))
-            .min(1.0);
-
-        let mut obj = Self {
-            out_n_frames: match args.mode {
-                Mode::Static { .. } => 1,
-                _ => expected_output_frames(
-                    (args.duration.ok_or_js_err("FrameData missing 'duration' field")? * 1000.0)
-                        as u64,
-                    u32::from(args.target_fps.max(1)),
-                ),
+        Ok(Self {
+            out_n_frames: if let Mode::Static { .. } = args.mode {
+                1
+            } else {
+                let duration = args.duration.ok_or_js_err("Missing 'duration' in imageArgs")?;
+                let fps = f64::from(args.target_fps.max(1));
+                1 + (duration * fps) as usize
             },
             args,
-            fps_timer: now_ms(),
-            for_palette,
             decoder,
-            in_dim,
+            for_palette,
+            fps_timer: now_ms(),
             is_first: true,
             on_frame,
-            out_dim_raw: scale_factor * DVec2::from(in_dim),
             ..Default::default()
-        };
-        obj.decoder.dim = obj.out_dim_raw();
-
-        Ok(obj)
+        })
     }
 
     /// Returns the dimensions of the output frames.
@@ -187,32 +168,17 @@ impl<'a> FrameData<'a> {
     /// Note: This is truncated from the raw dimensions instead of rounded.
     #[inline]
     #[must_use]
-    pub const fn out_dim(&self) -> UVec2 {
-        let dim = self.out_dim_raw();
-        if self.args.rotate.swaps_dimensions() {
-            uvec2(dim.y, dim.x)
-        } else {
-            dim
-        }
+    pub fn out_dim(&self) -> UVec2 {
+        let d = self.out_dim_raw();
+        if self.args.rotate.swaps_dimensions() { d.yx() } else { d }
     }
 
+    /// Returns the raw output dimensions, before accounting for image rotation.
     #[inline]
     #[must_use]
-    const fn out_dim_raw(&self) -> UVec2 {
-        let (w, h) = image_util::resize_dimensions(
-            self.in_dim.x,
-            self.in_dim.y,
-            self.out_dim_raw.x.round() as u32,
-            self.out_dim_raw.y.round() as u32,
-            false,
-        );
-        uvec2(w, h)
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn curr_total_frames(&self) -> usize {
-        self.in_frame_i
+    #[allow(clippy::expect_used, reason = "Should throw")]
+    pub const fn out_dim_raw(&self) -> UVec2 {
+        self.args.out_dim.expect("Missing 'out_dim' in imageArgs!")
     }
 
     #[inline]
@@ -223,7 +189,14 @@ impl<'a> FrameData<'a> {
 
     #[inline]
     #[must_use]
-    pub fn with_progress_message(mut self, msg: impl Into<String>) -> Self {
+    #[allow(clippy::expect_used, reason = "Should throw")]
+    pub const fn total_duration(&self) -> f64 {
+        self.args.duration.expect("Missing 'duration' in imageArgs!")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn with_progress_message<S: Into<String>>(mut self, msg: S) -> Self {
         self.progress_msg = msg.into();
         self
     }
@@ -305,7 +278,7 @@ impl<'a> FrameData<'a> {
                         0.10,
                         0.90,
                         progress,
-                        &format!(
+                        format!(
                             "{} {}, {} / {}  ({:.1} FPS)",
                             self.progress_msg,
                             self.out_frame_i,
@@ -345,7 +318,7 @@ impl<'a> FrameData<'a> {
     pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
         use image::imageops::colorops as ops;
 
-        let out_dim = self.out_dim_raw.round().as_uvec2();
+        let out_dim = self.out_dim_raw();
 
         // 1. Apply custom filters.
         for f in &self.args.filters {
@@ -415,18 +388,18 @@ impl<'a> FrameData<'a> {
             match *img {
                 image::DynamicImage::ImageRgb8(ref mut inner) => {
                     for (pixel, v) in inner.as_chunks_mut::<3>().0.iter_mut().zip(indices) {
-                        *pixel = colors[v as usize];
+                        let [r, g, b, ..]: [u8; 4] = bytemuck::cast(colors[v as usize]);
+                        *pixel = [r, g, b];
                     }
                 },
                 image::DynamicImage::ImageRgba8(ref mut inner) => {
                     for (pixel, v) in inner.as_chunks_mut::<4>().0.iter_mut().zip(indices) {
-                        let [r, g, b] = colors[v as usize];
-                        *pixel = [r, g, b, 255];
+                        *pixel = bytemuck::cast(colors[v as usize]);
                     }
                 },
                 image::DynamicImage::ImageLuma8(ref mut inner) => {
                     for (pixel, v) in inner.iter_mut().zip(indices) {
-                        *pixel = colors[v as usize][0];
+                        *pixel = bytemuck::cast::<_, [u8; 4]>(colors[v as usize])[0];
                     }
                 },
                 _ => err_js!("Expected Rgba8 or Luma8, got '{:?}'", img.color()),
@@ -481,7 +454,7 @@ impl<'a> FrameData<'a> {
     ///
     /// The palette colors as RGB triples.
     pub async fn into_palette(mut self, size: u32, speed: i32) -> Result<ColorPalette, JsError> {
-        let use_spatial = self.args.spatial_palette;
+        let use_spatial = self.args.use_spatial_palette;
         let mut attr = imagequant::Attributes::new();
         attr.set_max_colors(size)?;
         attr.set_speed(speed)?;
@@ -513,7 +486,7 @@ impl<'a> FrameData<'a> {
         } else {
             let mut i = 0_u128;
             let mut out_dim: Option<u128> = None;
-            let mut colors: ColorCountMap = HashMap::with_hasher(IdentityHasherBuilder::default());
+            let mut colors: ColorCountMap = HashMap::with_hasher(<_>::default());
 
             while let Some(frame) = self.next().await? {
                 let out_dim = *out_dim
@@ -522,12 +495,14 @@ impl<'a> FrameData<'a> {
                 match RC::unwrap_or_clone(frame) {
                     image::DynamicImage::ImageRgba8(rgba) => {
                         for &pixel in rgba.into_raw().as_chunks::<4>().0 {
+                            let pixel = bytemuck::cast(pixel);
                             colors.entry(pixel).and_modify(|c| *c += 1).or_insert(1);
                         }
                     },
                     image::DynamicImage::ImageLuma8(luma) => {
                         for l in luma.into_raw() {
-                            colors.entry([l, l, l, 255]).and_modify(|c| *c += 1).or_insert(1);
+                            let pixel = bytemuck::cast([l, l, l, 255]);
+                            colors.entry(pixel).and_modify(|c| *c += 1).or_insert(1);
                         }
                     },
                     _ => unreachable!("Expected RGBA8 or LumaA8"),
@@ -553,7 +528,7 @@ impl<'a> FrameData<'a> {
         if use_spatial {
             ColorPalette::new_spatial(result, attr)
         } else {
-            ColorPalette::new_linear(result.palette().iter().map(|c| [c.r, c.g, c.b]).collect())
+            ColorPalette::new_linear(bytemuck::cast_slice(result.palette()).into())
         }
     }
 
@@ -672,12 +647,12 @@ struct GifData<'a> {
     screen:  gif_dispose::Screen,
 }
 
-pub type ColorCountMap = HashMap<[u8; 4], u128, IdentityHasherBuilder>;
+pub type ColorCountMap = HashMap<u32, u128, U32Hasher>;
 
 pub fn normalize_color_count_map(counts: ColorCountMap) -> Vec<ColorCountEntry> {
     let max = counts.values().copied().max().unwrap_or(0);
     let scale = f64::from(u32::MAX) / max.min(u128::from(u32::MAX)) as f64;
-    (counts.into_iter().map(move |(color, count)| ColorCountEntry {
+    (counts.into_iter().map(|(color, count)| ColorCountEntry {
         color: bytemuck::cast(color),
         count: (scale * count as f64) as u32,
     }))
@@ -712,16 +687,8 @@ struct FrameDecoder<'a> {
 impl<'a> FrameDecoder<'a> {
     #[inline]
     #[must_use]
-    const fn new(state: FrameDecoderState<'a>, dim: UVec2) -> Self {
-        Self {
-            curr_n_us: 0,
-            dim,
-            finished: false,
-            high_quality_resampling: None,
-            state,
-            target_fps: None,
-            use_sparse_decoding: None,
-        }
+    fn new(state: FrameDecoderState<'a>, dim: UVec2) -> Self {
+        Self { dim, state, ..Default::default() }
     }
 
     #[inline]
@@ -775,16 +742,25 @@ impl<'a> FrameDecoder<'a> {
                 Some(output)
             },
             FrameDecoderState::JsFrames(ref mut get_next_frame) => {
-                let in_buf = boxed_slice![0_u8; self.dim.element_product() as usize * 4];
+                let target_len = self.dim.element_product() as usize * 4;
+
+                // NOTE: Do not read from this Vec until after the JS write
+                let mut in_buf = Vec::with_capacity(target_len);
                 let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
                     dimensions:              Some(self.dim),
                     high_quality_resampling: self.high_quality_resampling,
-                    in_buffer:               wasm_data_view(&in_buf),
+                    // SAFETY: Passes uninitialised memory. Safe as long as JS does not read the memory.
+                    in_buffer:               unsafe {
+                        wasm_data_view_raw(in_buf.as_mut_ptr(), target_len)
+                    },
                     use_sparse_decoding:     self.use_sparse_decoding,
                     target_fps:              self.target_fps,
                 })?;
                 let result = get_next_frame.call_n((&js_args,))?.await?;
                 let info: JsVideoFrameData = serde_wasm_bindgen::from_value(result)?;
+
+                // SAFETY: Safe, JS has now written to it
+                unsafe { in_buf.set_len(target_len) };
 
                 if std::hint::unlikely(info.is_finished) {
                     self.finished = true;
@@ -794,7 +770,7 @@ impl<'a> FrameDecoder<'a> {
                 let duration =
                     Duration::from_secs_f64(info.duration.ok_or_js_err("Missing duration")?);
                 let delay = image::Delay::from_saturating_duration(duration);
-                let img = image::RgbaImage::from_raw(self.dim.x, self.dim.y, in_buf.into_vec())
+                let img = image::RgbaImage::from_raw(self.dim.x, self.dim.y, in_buf)
                     .ok_or_js_err("Invalid RGBA frame dimensions")?;
 
                 Some(FrameWithTime(

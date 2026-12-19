@@ -1,14 +1,27 @@
 import { AnimationInfo } from "@/animationInfo.ts";
 import { formatDuration, formatFileSize } from "@/utils.ts";
-import { Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 
-export default function AnimationInfoDisplay(props: Partial<AnimationInfo> & { file?: File }) {
+export default function AnimationInfoDisplay(props: Partial<AnimationInfo> & { file?: File; outDim: [number, number] }) {
+  const ratio = createMemo(() => Math.max(...props.outDim) / Math.max(props.width!, props.height!));
+  const ratioColor = createMemo(() => {
+    const value = ratio();
+    return value === 1.0 ? "" : `color-mix(in srgb, #ff8888, #88ff88 ${(100 * value ** 0.5).toFixed(1)}%)`;
+  });
+
   return (
     <div class="text-gray-300">
       <div class="flex items-center justify-between">
         <Show when={props.width && props.height}>
-          <div>
-            <span class="font-semibold">{props.width}</span> x <span class="font-semibold">{props.height}</span> px
+          <div class="flex gap-3 items-center">
+            <div>
+              <span class="font-semibold">{props.outDim[0]}</span> x <span class="font-semibold">{props.outDim[1]}</span> px
+            </div>
+            <div class="flex items-center h-6!">
+              <div class="font-mono text-gray-100 text-sm self-end">
+                (<span style={{ color: ratioColor() }}>{(ratio() * 100.0).toFixed(1)}%</span>)
+              </div>
+            </div>
           </div>
         </Show>
         <Show when={props.duration}>

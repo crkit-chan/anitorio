@@ -1,14 +1,13 @@
 {
-  "connectionDirection": "horizontal",
   "colorFormat": "full",
-  "colorPaletteSize": 0,
+  "connectionDirection": "horizontal",
   "customHeight": 100,
   "customWidth": 100,
   "detailedDescriptions": true,
   "displayMarginY": 2,
   "dryRun": false,
   "flippedAxes": "none",
-  "fullQualityScanning": false,
+  "fullQualityScan": false,
   "imageFilters": [],
   "imageRotation": "deg270",
   "includePowerPoles": true,
@@ -24,10 +23,10 @@
   "shadingSpeed": 4,
   "signalCompressionType": "delta",
   "signalSorting": "auto",
-  "spatialPalette": false,
   "staticImageMode": "constant",
   "streamingDownload": true,
   "targetFps": 60,
   "temporalCompressionWindow": 300,
+  "useSpatialPalette": false,
   "wireColor": "green"
 }

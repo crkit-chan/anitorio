@@ -1,33 +1,10 @@
 use std::time::Duration;
 
+use wasm_bindgen::prelude::*;
+
 use crate::image_processing::frame_data::{ColorCountMap, GetJsFrameCallback};
 use crate::prelude::*;
-use crate::util::wasm_data_view;
 use crate::{GetNextFrameArgs, constants, ts};
-
-/// Copied from image crate
-#[must_use]
-pub const fn resize_dimensions(
-    width: u32, height: u32, nwidth: u32, nheight: u32, fill: bool,
-) -> (u32, u32) {
-    let wratio = nwidth as f64 / width as f64;
-    let hratio = nheight as f64 / height as f64;
-
-    let ratio = if fill { wratio.max(hratio) } else { wratio.min(hratio) };
-
-    let nw = 1.max((width as f64 * ratio).round() as u64);
-    let nh = 1.max((height as f64 * ratio).round() as u64);
-
-    if nw > u32::MAX as u64 {
-        let ratio = u32::MAX as f64 / width as f64;
-        (u32::MAX, 1.max((height as f64 * ratio).round() as u32))
-    } else if nh > u32::MAX as u64 {
-        let ratio = u32::MAX as f64 / height as f64;
-        (1.max((width as f64 * ratio).round() as u32), u32::MAX)
-    } else {
-        (nw as u32, nh as u32)
-    }
-}
 
 pub fn color_counts_to_histogram(
     color_counts: ColorCountMap, size: u32, speed: i32,
@@ -295,10 +272,4 @@ pub fn palette_frames_to_outputs(
     }
 
     Ok(outputs)
-}
-
-#[inline]
-#[must_use]
-pub const fn rgb_to_int(r: u8, g: u8, b: u8) -> u32 {
-    ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
 }

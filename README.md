@@ -2,7 +2,7 @@
 
 Anitorio is a spin-off project from [GIFtorio](https://giftor.io/).
 
-[Anitorio](https://anitorio.vercel.app/) is a web application that converts videos
+[Anitorio](https://anitorio.vercel.app/) is a web application that converts animated GIFs / videos
 into Factorio blueprints. The resulting blueprint creates an animated display
 using the game's circuit network and lamps. It requires no mods - works on
 vanilla Factorio version 2.0 and the Space Age DLC.

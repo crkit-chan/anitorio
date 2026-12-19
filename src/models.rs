@@ -24,7 +24,7 @@ pub struct BlueprintArgs {
     pub image_args:              ImageArgs,
     pub include_power_poles:     bool,
     pub low_mem_usage:           bool,
-    pub max_group_size:          Option<u8>,
+    pub max_group_size:          Option<core::num::NonZeroU8>,
     pub n_threads:               u8,
     pub name:                    String,
     pub output_format:           OutputFormat,
@@ -47,34 +47,35 @@ impl BlueprintArgs {
 #[derive(Tsify, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageArgs {
-    pub color_palette_size:    u32,
-    pub dimensions:            Option<UVec2>,
-    pub duration:              Option<f64>,
-    pub filters:               Box<[ImageFilter]>,
-    pub flip:                  ImageFlip,
-    pub full_quality_scanning: bool,
-    pub grayscale_bits:        u8,
-    pub max_size:              u16,
-    pub mime_type:             String,
-    pub mode:                  Mode,
-    pub n_frames:              Option<u32>,
+    pub duration:            Option<f64>,
+    pub filters:             Box<[ImageFilter]>,
+    pub flip:                ImageFlip,
+    pub full_quality_scan:   bool,
+    pub grayscale_bits:      u8,
+    pub in_dim:              Option<UVec2>,
+    pub max_size:            u16,
+    pub mime_type:           String,
+    pub mode:                Mode,
+    pub n_frames:            Option<core::num::NonZeroU32>,
+    pub out_dim:             Option<UVec2>,
+    pub palette_size:        u32,
+    pub resampling_filter:   ResamplingFilter,
+    pub rotate:              ImageRotate,
+    pub shading_speed:       u8,
     /// Optionally enables nearest-neighbour contrast maps, for higher quality palette outputs + weighted
     /// frame quantisation.
     ///
     /// If disabled, uses basic colour counts + Euclidean distance squared for quantisation
-    pub resampling_filter:     ResamplingFilter,
-    pub rotate:                ImageRotate,
-    pub shading_speed:         u8,
-    pub spatial_palette:       bool,
-    pub target_fps:            u8,
+    pub use_spatial_palette: bool,
+    pub target_fps:          u8,
 }
 impl ImageArgs {
     #[must_use]
     pub const fn bits(&self) -> u32 {
         if self.grayscale_bits > 0 {
             self.grayscale_bits as u32
-        } else if self.color_palette_size > 0 {
-            let bits = (self.color_palette_size - 1).bit_width();
+        } else if self.palette_size > 0 {
+            let bits = (self.palette_size - 1).bit_width();
             if bits == 0 { 1 } else { bits }
         } else {
             0

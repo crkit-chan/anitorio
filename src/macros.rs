@@ -2,7 +2,7 @@
 // always specify the full path, prefixed with `::` so that there is zero
 // possibility of the macro accidentally misinterpreting a type.
 
-/// Logs a message to the web console.
+/// Prints a message to the JavaScript console. Supports format!() arguments
 #[allow(unused_macros, reason = "Might not necessarily be used")]
 #[macro_export]
 macro_rules! log {

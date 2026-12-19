@@ -5,7 +5,6 @@ use wasm_bindgen::prelude::*;
 
 use crate::prelude::*;
 use crate::ts;
-use crate::util::wasm_data_view;
 
 /// Color count: packed RGBA8 + count as String
 #[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
@@ -41,30 +40,18 @@ static INNER_CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
 
 #[thread_local]
 static CALLBACKS: LazyLock<Callbacks> = LazyLock::new(|| {
-    #[allow(clippy::expect_used, reason = "Utility")]
+    #[allow(clippy::expect_used, reason = "Should throw")]
     INNER_CALLBACKS.take().expect("Callbacks not initialised yet!!!")
 });
 
 #[cfg(feature = "perf_timing")]
 #[thread_local]
 static WEB_SYS_PERFORMANCE: LazyLock<web_sys::Performance> = LazyLock::new(|| {
-    fn init() -> Result<web_sys::Performance, JsError> {
-        (if let Ok(js_global) = js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>() {
-            js_global.performance()
-        } else if let Some(window) = web_sys::window() {
-            window.performance()
-        } else {
-            err_js!("Could not access 'global' field on JS");
-        })
-        .ok_or_else(|| js_err!("No 'performance' field!"))
-    }
-
-    #[expect(
-        clippy::unwrap_used,
-        reason = "For performance-critical access, this returns the value directly instead of \
-                  wrapping in a Result<>"
-    )]
-    init().map_js_err("Could not initialize performance object").unwrap()
+    #[expect(clippy::expect_used, reason = "Should throw")]
+    (js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>().ok())
+        .and_then(|g| g.performance())
+        .or_else(|| web_sys::window()?.performance())
+        .expect("Could not find performance() on globalThis or window")
 });
 
 /// Sets the static callbacks to be used during blueprint generation.
@@ -87,9 +74,9 @@ pub fn set_callbacks(callbacks: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
 /// * `percentage` - A value between 0 and 1 representing the progress.
 /// * `status` - A status message indicating the current stage.
 #[inline]
-pub fn report_progress<T: Into<f64>>(percentage: T, status: &str) {
+pub fn report_progress<P: Into<f64>, S: Into<String>>(percentage: P, status: S) {
     let pct = 100.0 * percentage.into();
-    _ = CALLBACKS.on_progress.call_n((&pct.into(), &status.into()));
+    _ = CALLBACKS.on_progress.call_n((&pct.into(), &status.into().into()));
 }
 
 #[inline]
@@ -109,7 +96,7 @@ pub fn set_download_size(size: u32) {
 }
 
 #[inline]
-pub fn set_progress(start: f64, end: f64, progress: f64, msg: &str) {
+pub fn set_progress<S: Into<String>>(start: f64, end: f64, progress: f64, msg: S) {
     report_progress(progress.mul_add(end - start, start), msg);
 }
 
@@ -126,7 +113,7 @@ pub fn set_color_counts(
         colors: wasm_data_view(&colors), // Little endian
         counts: wasm_data_view(&counts), // Little endian
         is_final,
-        total_count: itoa::Buffer::new().format(total).to_owned(),
+        total_count: itoa::Buffer::new().format(total).to_owned(), // pass as string, converted to BigInt in JS
     })?;
     CALLBACKS.set_color_counts.call_n((&js_args,))?;
 

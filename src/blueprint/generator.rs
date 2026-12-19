@@ -21,10 +21,8 @@ const ENCODE_CHUNK_SIZE: usize = 100;
 
 type SignalDataResult = (Box<[RC<SignalID>]>, RC<[Box<[u8]>]>);
 
-#[crate::perf("")]
-fn test() -> i32 {
-    0
-}
+#[thread_local]
+static PREV_ARGS: Option<BlueprintArgs> = None;
 
 /// Precomputed transformation for flipping entities.
 #[derive(Clone, Copy, Default)]
@@ -86,7 +84,7 @@ pub struct BlueprintGenerator<'a> {
     n_groups:           u32,
     /// Keeps track of positions currently occupied by power poles, and used to
     /// request powerage for generated entities.
-    occupied:           PowerPoleOccupied,
+    occupied:           Option<PowerPoleOccupied>,
     position_transform: PositionTransform,
     /// List of unique signals to use for the blueprint.
     signals:            Box<[RC<SignalID>]>,
@@ -178,12 +176,14 @@ impl<'a> BlueprintGenerator<'a> {
             _ => ((signals.len() as u32)
                 .min(if use_const_cbs { 255_000 } else { u32::MAX })
                 .div_euclid(dim.y))
-            .min(args.max_group_size.map_or(dim.x, u32::from)),
+            .min(args.max_group_size.map_or(dim.x, |v| u32::from(v.get()))),
         };
+
         ensure!(
             max_lamp_cols_per_grp >= 1,
             "Not enough signals for even one lamp column!"
         );
+
         let n_groups = dim.x.div_ceil(max_lamp_cols_per_grp);
 
         if let Some(frame_info) = frame_info.as_mut() {
@@ -208,7 +208,7 @@ impl<'a> BlueprintGenerator<'a> {
             ),
             max_cols_per_grp: max_lamp_cols_per_grp,
             n_groups,
-            occupied: PowerPoleOccupied::new(dvec2(0.0, -f64::from(args.display_margin_y)), args)?,
+            occupied: PowerPoleOccupied::new(args)?,
             position_transform: PositionTransform::new(args),
             signals,
             signals_json_bytes: signals_json,
@@ -381,13 +381,16 @@ impl<'a> BlueprintGenerator<'a> {
                         self.entity_data.ents[0].set_player_description(&description);
                     }
 
-                    for en in &self.entity_data.ents {
-                        self.occupied.request(en.position); // Request power poles to power entities
+                    if let Some(mut occupied) = self.occupied.take() {
+                        for en in &self.entity_data.ents {
+                            occupied.request(en.position); // Request power poles to power entities
+                        }
+                        let (ents, wires, _) =
+                            occupied.into_power_poles(self.entity_data.next_ent_n, self.args);
+
+                        self.entity_data.ents.extend(ents);
+                        self.entity_data.wires.extend(wires);
                     }
-                    let (ents, wires, _) =
-                        self.occupied.generate_power_poles(self.entity_data.next_ent_n, self.args);
-                    self.entity_data.ents.extend(ents);
-                    self.entity_data.wires.extend(wires);
 
                     for en in &mut self.entity_data.ents {
                         Self::transform_entity(self.args, &self.position_transform, en);
@@ -403,11 +406,9 @@ impl<'a> BlueprintGenerator<'a> {
                     write_to!(writer, br#"],"wires":["#)?;
                 },
                 BlueprintState::Finished => {
-                    write_to!(writer, b"]")?;
-                    write_to!(writer, br#","description":""#)?;
+                    write_to!(writer, br#"],"description":""#)?;
                     write_json_trimmed_to!(writer, &self.get_description()?)?;
-                    write_to!(writer, br#"""#)?;
-                    write_to!(writer, b"}}")?;
+                    write_to!(writer, br#""}}"#)?;
                 },
                 _ => {},
             }
@@ -450,7 +451,7 @@ impl<'a> BlueprintGenerator<'a> {
 
         if let Some(fd) = info.map(|x| &x.frame_data) {
             let color_format = match self.args.image_args.grayscale_bits {
-                0 => match self.args.image_args.color_palette_size {
+                0 => match self.args.image_args.palette_size {
                     0 => "Full Color (RGB8)",
                     x => &format!("{x} Color Shades"),
                 },
@@ -470,8 +471,8 @@ impl<'a> BlueprintGenerator<'a> {
             }
 
             let fps = self.args.image_args.target_fps;
-            let n_frames = fd.curr_total_frames();
-            let duration = format_duration((1000 * n_frames as u64).div_euclid(u64::from(fps)));
+            let n_frames = fd.total_frames();
+            let duration = format_duration((fd.total_duration() * 1000.0) as u128);
             output.extend([
                 format!("\n[font=var]Duration[/font]:   {duration}"),
                 format!("\n[font=var]Frames[/font]:      {n_frames} ({fps} FPS)"),
@@ -526,7 +527,7 @@ impl<'a> BlueprintGenerator<'a> {
                 0.00,
                 thresh,
                 progress,
-                &format!("Generating lamps (group {} / {n_groups})", group_i + 1),
+                format!("Generating lamps (group {} / {n_groups})", group_i + 1),
             );
             report_lamp_group(progress);
 
@@ -549,7 +550,7 @@ impl<'a> BlueprintGenerator<'a> {
                 uvec2(grp_width, self.dim.y),
                 matches!(self.args.image_args.mode, Mode::Static { combs: false, .. })
                     .then(|| RC::clone(curr_frame)), // Pass image data to lamp generation
-                occupied,
+                occupied.as_mut(),
                 ent_data.next_ent_n,
                 dvec2(f64::from(grp_left), 0.0),
                 args,
@@ -570,7 +571,7 @@ impl<'a> BlueprintGenerator<'a> {
                     dvec2(f64::from(grp_left), -f64::from(args.display_margin_y)),
                     self.max_cols_per_grp,
                     args,
-                    occupied,
+                    occupied.as_mut(),
                     info.frame_data.get_palette_colors(),
                 )?;
                 ent_data.next_ent_n = new_base_ent_n;
@@ -616,9 +617,7 @@ impl<'a> BlueprintGenerator<'a> {
                 for (i, mut en) in grp_lamps.into_iter().enumerate() {
                     vec_buf.push(b',');
 
-                    let pos = en.position;
-                    occupied.request(pos); // Request powerage
-                    en.position = self.position_transform.apply(pos);
+                    en.position = self.position_transform.apply(en.position);
                     en.serialize_to_json_bytes(&mut vec_buf);
 
                     if i.is_multiple_of(64) {
@@ -718,7 +717,7 @@ impl<'a> BlueprintGenerator<'a> {
                         thresh,
                         0.70,
                         f64::from(group_i + 1) / f64::from(n_groups),
-                        &format!("Generating data (group {} / {n_groups})", group_i + 1),
+                        format!("Generating data (group {} / {n_groups})", group_i + 1),
                     );
                 }
                 let state = &mut info.patch_states[group_i as usize]; // Individual state for each group of lamps
@@ -808,7 +807,7 @@ impl<'a> BlueprintGenerator<'a> {
                     .collect::<Box<_>>();
                     if !target_outputs.is_empty() {
                         let (next_ent_n, mut en) =
-                            data_combs.next(self.entity_data.next_ent_n, &self.occupied);
+                            data_combs.next(self.entity_data.next_ent_n, self.occupied.as_mut());
                         self.entity_data.next_ent_n = next_ent_n;
 
                         let range = uvec2(1, 2) + (ticks_per_grp * state.chunk_i);
@@ -843,8 +842,8 @@ impl<'a> BlueprintGenerator<'a> {
                             .collect::<Box<_>>();
 
                         if !target_outputs.is_empty() {
-                            let (next_ent_n, mut en) =
-                                data_combs.next(self.entity_data.next_ent_n, &self.occupied);
+                            let (next_ent_n, mut en) = data_combs
+                                .next(self.entity_data.next_ent_n, self.occupied.as_mut());
                             self.entity_data.next_ent_n = next_ent_n;
 
                             let range =
@@ -862,7 +861,7 @@ impl<'a> BlueprintGenerator<'a> {
                         && !target_outputs.is_empty()
                     {
                         let (next_ent_n, mut en) =
-                            data_combs.next(self.entity_data.next_ent_n, &self.occupied);
+                            data_combs.next(self.entity_data.next_ent_n, self.occupied.as_mut());
                         self.entity_data.next_ent_n = next_ent_n;
 
                         let range = ticks_per_grp
@@ -890,7 +889,6 @@ impl<'a> BlueprintGenerator<'a> {
         for en in &mut output_data {
             match *en {
                 BlueprintCombinatorEntity::DeciderCombinator(ref mut en) => {
-                    self.occupied.request(en.position); // Request powerage for generated combinators
                     Self::transform_decider_combinator_entity(
                         self.args,
                         &self.position_transform,
@@ -898,7 +896,6 @@ impl<'a> BlueprintGenerator<'a> {
                     ); // Translate positions
                 },
                 BlueprintCombinatorEntity::Other(ref mut en) => {
-                    self.occupied.request(en.position); // Request powerage for generated combinators
                     if std::hint::unlikely(en.name().as_ref() == CONSTANT_CB) {
                         en.set_player_description(&self.get_description()?);
                     }
@@ -973,7 +970,7 @@ impl<'a> BlueprintGenerator<'a> {
                         0.90,
                         1.00,
                         i as f64 / n_wires as f64,
-                        &format!("Generating wires ({i} / {n_wires})..."),
+                        format!("Generating wires ({i} / {n_wires})..."),
                     );
                 }
             }

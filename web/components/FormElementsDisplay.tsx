@@ -1,4 +1,5 @@
 import { FORM_ELEMENTS, type FormArgs } from "@/data.ts";
+import { keyIn } from "@/utils.ts";
 import { createContext, createMemo, For, useContext, type StoreSetter } from "solid-js";
 import FormElement from "./FormElement.tsx";
 
@@ -14,61 +15,64 @@ interface FormElementsDisplayProps {
   supportsThreads: boolean;
 }
 export default function FormElementsDisplay(props: FormElementsDisplayProps) {
+  type FormElementKey = keyof typeof FORM_ELEMENTS;
+
+  const ALWAYS_DISALLOWED_KEYS: FormElementKey[] = [
+    "colorFormat",
+    "customHeight",
+    "customWidth",
+    "includePowerPoles",
+    "maxSize",
+    "mode",
+    "outputFormat",
+  ];
+  const LAMP_MODE_DISABLED_KEYS: FormElementKey[] = [
+    //
+    "colorFormat",
+    "connectionDirection",
+    "maxGroupSize",
+    "signalSorting",
+    "wireColor",
+  ];
+  const NON_FULL_MODE_ALLOWED_KEYS: FormElementKey[] = [
+    "colorFormat",
+    "connectionDirection",
+    "flippedAxes",
+    "imageRotation",
+    "maxGroupSize",
+    "outputFormat",
+    "signalSorting",
+    "wireColor",
+  ];
+  const STATIC_IMAGE_DISALLOWED_KEYS: FormElementKey[] = [
+    //
+    "mode",
+    "signalCompressionType",
+    "temporalCompressionWindow",
+    "targetFps",
+  ];
+
   const ctx = useContext(FormDataContext)!;
-
-  const disallowedKeys = ["includePowerPoles", "colorFormat", "outputFormat"];
-  const visibleFormElements = createMemo(() =>
-    Object.entries(FORM_ELEMENTS).map(([key, value]) => {
-      if (disallowedKeys.includes(key)) return null;
-      else if (key === "useThreads" && !props.supportsThreads) return null;
-      else if (["mode", "customWidth", "customHeight"].includes(key)) return null;
-      else if (key === "staticImageMode" && !props.isStaticImage) return null;
+  const visibleFormElements = createMemo(() => {
+    return Object.entries(FORM_ELEMENTS).map(([key, value]) => {
+      if (!keyIn(key, FORM_ELEMENTS)) return;
+      else if (ALWAYS_DISALLOWED_KEYS.includes(key)) return null;
       else if (key === "shadingSpeed" && !ctx.formData.colorFormat.includes("color")) return null;
+      else if (key === "staticImageMode" && !props.isStaticImage) return null;
       else if (key === "temporalCompressionWindow" && ctx.formData.signalCompressionType !== "temporal") return null;
-      else if (ctx.formData.mode === "full" && (key === "customWidth" || key === "customHeight")) return null;
-      else if (ctx.formData.mode !== "full") {
-        const allowed = [
-          "connectionDirection",
-          "flippedAxes",
-          "colorFormat",
-          "imageRotation",
-          "maxGroupSize",
-          "outputFormat",
-          "signalSorting",
-          "substationQuality",
-          "useDLC",
-          "wireColor",
-        ];
-        if (!allowed.includes(key)) {
-          value = { ...value, disabled: true } as any;
-        }
-      } else if (props.isStaticImage) {
-        const { staticImageMode: mode } = ctx.formData;
-        const disallowedKeys = [
-          //
-          "includeLastFrame",
-          "mode",
-          "signalCompressionType",
-          "temporalCompressionWindow",
-          "targetFps",
-        ]; // Remove booleans / falsey values
-        const disabledKeys = [
-          mode === "lamps" && "colorFormat",
-          mode === "lamps" && "connectionDirection",
-          mode === "lamps" && "maxGroupSize",
-          mode === "lamps" && "signalSorting",
-          mode === "lamps" && "wireColor",
-        ].map((k) => (k === !!k || !k ? null : k)); // Remove booleans / falsey values
+      else if (props.isStaticImage && STATIC_IMAGE_DISALLOWED_KEYS.includes(key)) return null;
 
-        if (disallowedKeys.includes(key)) {
-          return null;
-        } else if (disabledKeys.includes(key)) {
-          value = { ...value, disabled: true } as any;
-        }
+      if (
+        (ctx.formData.staticImageMode === "lamps" && LAMP_MODE_DISABLED_KEYS.includes(key)) ||
+        (ctx.formData.mode !== "full" && !NON_FULL_MODE_ALLOWED_KEYS.includes(key))
+      ) {
+        value = { ...value, disabled: true } as any;
       }
-      return [key as keyof typeof FORM_ELEMENTS, value] as const;
-    }),
-  );
+
+      return [key, value] as const;
+    });
+  });
+
   return <For each={visibleFormElements().filter((v) => !!v)}>{([key, value]) => <FormElement {...{ key, value }} />}</For>;
 }
 export { FormElementsDisplay };

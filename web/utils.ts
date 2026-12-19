@@ -7,7 +7,7 @@ export type ArrayBufferCls = ArrayBuffer | SharedArrayBuffer;
  *
  * Use with caution, may not always hold true at runtime.
  */
-export function isKeyOf<T>(key: any, obj: T): key is keyof T {
+export function keyIn<T>(key: any, obj: T): key is keyof T {
   return key in (obj as any);
 }
 
@@ -210,3 +210,14 @@ export const createValue = ((...args: unknown[]) => {
   <T>(fn: ComputeFunction<NoInfer<T>, T>, options: SignalOptions<T> & MemoOptions<T> & { loadingValue: T }): CreateValueResult<T>;
   <T>(fn: ComputeFunction<undefined | NoInfer<T>, T>, options?: SignalOptions<T> & MemoOptions<T>): CreateValueResult<T>;
 };
+
+export function resizeDimensions<T extends number[]>(
+  dim: T,
+  { allowUpscale = false, maxSize }: { allowUpscale?: boolean; maxSize: number },
+) {
+  let ratio = Math.min(maxSize, 0xffff_ffff) / Math.max(...dim); // limit to u32
+
+  if (!allowUpscale) ratio = Math.min(1, ratio);
+
+  return dim.map((v) => Math.max(1, Math.round(v * ratio))) as { [K in keyof T]: number };
+}

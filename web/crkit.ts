@@ -1,3 +1,5 @@
+import { resizeDimensions } from "@/utils.ts";
+
 /**
  * Loads an image from a URL and converts it into ImageData.
  *
@@ -10,10 +12,10 @@
  */
 export async function imageDataFromUrl(
   url: string,
-  { maxWidth = 500, scaleFactor = 1 }: { maxWidth?: number; scaleFactor?: number } = {},
+  { maxSize = 500, scaleFactor = 1 }: { maxSize?: number; scaleFactor?: number } = {},
 ): Promise<ImageData> {
-  if (!Number.isInteger(maxWidth) || maxWidth < 1) {
-    throw new RangeError(`Expected maxWidth to be an integer >= 1, got '${maxWidth}'`);
+  if (!Number.isInteger(maxSize) || maxSize < 1) {
+    throw new RangeError(`Expected maxSize to be an integer >= 1, got '${maxSize}'`);
   } else if (!Number.isInteger(scaleFactor) || scaleFactor < 1) {
     throw new RangeError(`Expected scaleFactor to be an integer >= 1, got '${scaleFactor}'`);
   }
@@ -23,22 +25,7 @@ export async function imageDataFromUrl(
   image.src = url;
 
   await image.decode();
-
-  return resizeImage(image, ...resizeDimensions([image.naturalWidth, image.naturalHeight], { maxWidth }));
-}
-
-export function resizeDimensions(
-  [width, height]: [number, number],
-  { maxWidth, maxHeight }: { maxWidth?: number; maxHeight?: number } = {},
-): [width: number, height: number] {
-  let outDim: [number, number] = [NaN, NaN];
-
-  if (maxWidth) {
-    outDim[0] = Math.max(1, Math.floor(Math.min(width, maxWidth)));
-    outDim[1] = Math.max(1, Math.floor((height * outDim[0]) / width));
-  }
-
-  return outDim;
+  return resizeImage(image, ...resizeDimensions([image.naturalWidth, image.naturalHeight] as const, { maxSize }));
 }
 
 /**
@@ -158,7 +145,7 @@ export function printImageData(
 export async function showCrkit() {
   // Setup the image data
   const URL = `${import.meta.env.BASE_URL}assets/crkit.jpg`;
-  const imageData = await imageDataFromUrl(URL, { maxWidth: 300 });
+  const imageData = await imageDataFromUrl(URL, { maxSize: 300 });
 
   // Actually print the image data
   printImageData(imageData, { scaleFactor: 1 });
