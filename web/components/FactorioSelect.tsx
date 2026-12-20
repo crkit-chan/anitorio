@@ -14,7 +14,7 @@ export interface FactorioSelectProps extends Omit<JSX.SelectHTMLAttributes<HTMLS
   onChange(value: string): void;
   tooltip?: string;
   options: (readonly [string, string | SelectOption])[] | Record<string, string | SelectOption>;
-  splash?: string;
+  splash?: JSX.Element;
 }
 export default function FactorioSelect(props: FactorioSelectProps) {
   let select!: HTMLSelectElement;
@@ -70,7 +70,7 @@ export default function FactorioSelect(props: FactorioSelectProps) {
       </Show>
 
       <div class="relative overflow-hidden">
-        <Show when={props.customTitle}>{props.customTitle}</Show>
+        <Show when={props.customTitle}>{(title) => <div>{title()}</div>}</Show>
 
         <label class="visually-hidden" for={props.key}>
           Options

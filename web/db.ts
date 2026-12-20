@@ -11,10 +11,10 @@ const SIGNAL_PRESETS_STORAGE_KEY = "signal-data-presets";
 const CHUNK_SIZE = 32 * 1024 * 1024;
 const chunkKey = (key: string, index: number) => [key, "chunk", index];
 
-const PRESET_MAP = {
+const PRESET_MAP = Object.freeze({
   "compat-v2.0.77": { url: `${BASE_URL}assets/data/presets/compat-v2.0.77.json` },
   "dlc-v2.0.77": { url: `${BASE_URL}assets/data/presets/space-age-v2.0.77.json` },
-} as const;
+});
 export const DEFAULT_SIGNAL_PRESET_KEYS = Object.keys(PRESET_MAP);
 
 const fileDBPromise: Promise<IDBDatabase> = new Promise((resolve, reject) => {

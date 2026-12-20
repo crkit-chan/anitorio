@@ -1,6 +1,6 @@
 import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify } from "@/utils.ts";
+import type { VideoWorkerResponse } from "@/videoWorker.ts";
 import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
-import type { VideoWorkerResponse } from "./videoWorker.ts";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;

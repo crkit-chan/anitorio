@@ -58,8 +58,6 @@ export default function FactorioToasts(props: FactorioToastsProps) {
           let el!: HTMLDivElement;
 
           onSettled(() => {
-            // el.showPopover(); // Show above e.g. other dialogs
-
             const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
 
             const MARGIN = 1.5 * rem;

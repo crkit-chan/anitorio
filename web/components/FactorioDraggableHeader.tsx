@@ -1,5 +1,5 @@
+import DraggableContainer from "@/components/DraggableContainer.tsx";
 import type { JSX } from "@solidjs/web/jsx-runtime";
-import DraggableContainer from "./DraggableContainer.tsx";
 
 interface FactorioDraggableHeaderProps {
   children?: JSX.Element;

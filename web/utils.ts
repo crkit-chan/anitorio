@@ -11,6 +11,90 @@ export function keyIn<T>(key: any, obj: T): key is keyof T {
   return key in (obj as any);
 }
 
+type OmitIfEmptyResult<T> = T extends unknown
+  ? TEq<IsTruthy<T>, boolean> extends true
+    ? T | undefined
+    : TEq<T, ""> extends false
+      ? T extends { length: infer L }
+        ? [T] extends [string]
+          ? T
+          : TEq<IsTruthy<L>, boolean> extends true
+            ? T | undefined
+            : IsTruthy<L> extends true
+              ? T
+              : undefined
+        : undefined
+      : undefined
+  : never;
+
+/** Returns `undefined` if the input's `length` property is falsy, or if the input itself is falsy.
+ *
+ * Otherwise, returns the input as-is.
+ *
+ * Example usage:
+ *
+ * ```ts
+ * const TEST_TYPES = [
+ *     omitIfEmpty(0), // undefined
+ *     omitIfEmpty(""), // "" | undefined
+ *     omitIfEmpty([]), // never[] | undefined
+ *     omitIfEmpty(null), // undefined
+ *     omitIfEmpty(undefined), // undefined
+ *     omitIfEmpty("s" as "s" | 2), // "s" | undefined
+ *     omitIfEmpty("s" as "s" | ""), // "s" | undefined
+ *     omitIfEmpty("s" as "s" | "q"), // "s" | "q"
+ *
+ *     omitIfEmpty({ length: 0 }), // { length: number } | undefined
+ *     omitIfEmpty({ length: "" }), // { length: string } | undefined
+ *     omitIfEmpty({ length: [] }), // { length: never[] }
+ *     omitIfEmpty({ length: null }), // undefined
+ *     omitIfEmpty({ length: undefined }), // undefined
+ *     omitIfEmpty({ length: "s" as "s" | 2 }), // { length: "s" | 2 }
+ *     omitIfEmpty({ length: "s" as "s" | "" }), // { length: "s" | 2 } | undefined
+ *     omitIfEmpty({ length: "s" as "s" | "q" }), // { length: "s" | 2 }
+ *     omitIfEmpty({ length: undefined }), // undefined
+ *
+ *     omitIfEmpty("" as const), // undefined
+ *     omitIfEmpty([] as const), // undefined
+ *     omitIfEmpty([1] as const), // readonly [1]
+ *
+ *     omitIfEmpty(["hello"]), // ["hello"]
+ *     omitIfEmpty({}), // {}
+ * ] as const;
+ * ```
+ */
+export function omitIfEmpty<T>(x: T): OmitIfEmptyResult<T> {
+  return ((x as any)?.length ? x : undefined) as any;
+}
+
+/**
+ * Returns `undefined` if any element of the input array is falsy.
+ *
+ * Otherwise, returns the array as-is.
+ */
+export function omitIfAnyNull<T extends readonly unknown[]>(arr: T): Exclude<T[number], null | undefined>[] | undefined {
+  return (arr.every((v) => v !== null && v !== undefined) ? arr : undefined) as any;
+}
+export type IsFalsy<T> =
+  TEq<T, number> extends true ? boolean : TEq<T, string> extends true ? boolean : T extends Falsy ? true : TEq<T, NumberConstants.NAN>;
+export type IsTruthy<T> =
+  TEq<T, number> extends true
+    ? boolean
+    : TEq<T, string> extends true
+      ? boolean
+      : T extends Falsy
+        ? false
+        : TNe<T, ""> extends true
+          ? true
+          : TNe<T, NumberConstants.NAN>;
+
+export function preventDefault<T extends Event>(fn: (e: T) => void) {
+  return (e: T) => {
+    e.preventDefault();
+    return fn(e);
+  };
+}
+
 export function isInstanceOf<T extends abstract new (...args: any[]) => any>(obj: unknown, cls: T | undefined): obj is InstanceType<T> {
   return typeof cls !== "undefined" && obj instanceof cls;
 }
@@ -49,14 +133,6 @@ export function formatFileSize(bytes: number) {
   return `${sign}${+value.toFixed(2)} ${units[i]}`;
 }
 
-export function onRef<T extends Element>(callback: (element: () => T) => void) {
-  let element!: T;
-
-  callback(() => element);
-
-  return (el: T) => (element = el);
-}
-
 /**
  * Allows the old functionality of using onMount() inside the ref of an element.
  *
@@ -65,11 +141,7 @@ export function onRef<T extends Element>(callback: (element: () => T) => void) {
  */
 export function onRefSettled<T extends Element>(callback: (element: () => T) => void) {
   let element!: T;
-
-  onSettled(() => {
-    callback(() => element);
-  });
-
+  onSettled(() => callback(() => element));
   return (el: T) => (element = el);
 }
 
@@ -221,3 +293,206 @@ export function resizeDimensions<T extends number[]>(
 
   return dim.map((v) => Math.max(1, Math.round(v * ratio))) as { [K in keyof T]: number };
 }
+
+export function braille(...dots: number[]): string {
+  const bits = dots.reduce((acc, dot) => acc | (1 << (dot - 1)), 0);
+  return String.fromCharCode(0x2800 + bits);
+}
+
+/**
+ * @summary Representation of all the primitive types.
+ *
+ * @description
+ * - `Primitive` types cannot have intersections with other `Primitive` types..
+ *   For example, the expression `string & number` is dissallowed, and results in the type `never`.
+ *   Note that this is the same result when trying to combine `void` with another `Primitive` type.
+ * - These `Primitive` types can all be used as template literal types (i.e. `${T}` where `T extends Primitive`).
+ *   For example, if a type is known to extend `Primitive`, then it can be stringified in template literal types.
+ * &nbsp;
+ * ---
+ * @returns The union type `string | number | bigint | boolean | null | undefined`
+ * ---
+ * @since v0.0.0
+ * @version 1.0.0
+ * @see
+ * - [Primitive - MDN Web Docs](https://developer.mozilla.org/docs/Glossary/Primitive)
+ * - [TypeScript - Primitive Types](https://www.typescriptlang.org/docs/handbook/2/everyday-types.html#primitive-types)
+ */
+export type Primitive = string | number | bigint | boolean | null | undefined;
+
+/**
+ * @summary Accurately represents {@linkcode NumberConstants.NAN NaN}, {@linkcode NumberConstants.INFINITY Infinity},
+ * and {@linkcode NumberConstants.NEGATIVE_INFINITY -Infinity} values.
+ * @description Note that these are only accessible via a enum, since {@linkcode NaN}
+ * and {@linkcode Infinity} are both typed as {@linkcode number}, and so using `typeof NaN` or `typeof Infinity` will return `number`,
+ * instead of the actual value as desired.
+ * ---
+ * ## Motivation
+ *
+ * The following:
+ * ```ts
+ * type e = NaN;
+ * ```
+ *
+ * is disallowed in TypeScript, and gives the following error:
+ * `'NaN' refers to a value, but is being used as a type here. Did you mean 'typeof NaN'?`
+ *
+ * ---
+ *
+ * However, when using
+ *
+ * ```ts
+ * type e = typeof NaN;
+ * ```
+ *
+ * ...the type `e` is actually the type `number`, not `NaN`,
+ * since the built-in constant `NaN` is {@link NaN declared as a `number`}!
+ *
+ * ---
+ *
+ * Using an enum is the only way to actually obtain the value `NaN` **_as a type_**.
+ * The same applies to `Infinity` and `-Infinity`.
+ *
+ * ---
+ *
+ * Note that these values are **_not inlined_**, so will show up as `NumberConstants.NAN` instead of `NaN`
+ * even though they both represent the same value.
+ *
+ * ---
+ * @since v0.0.0
+ * @version 1.0.0
+ * @see
+ * - [NaN - MDN Web Docs](https://developer.mozilla.org/docs/Glossary/NaN)
+ * - [Infinity - MDN Web Docs](https://developer.mozilla.org/docs/Glossary/Infinity)
+ * - [Negative Infinity - MDN Web Docs](https://developer.mozilla.org/docs/Glossary/Negative_infinity)
+ */
+export enum NumberConstants {
+  INFINITY = Infinity,
+  NAN = NaN,
+  NEGATIVE_INFINITY = -Infinity,
+}
+
+/**
+ * @summary Accurate repesentation of all falsy values.
+ * @description
+ * __From the MDN Web Docs:__
+ * >
+ * > The following table provides a complete list of JavaScript falsy values:
+ * Value  | Type  | Description
+ * -|-|-
+ * [`null`](https://developer.mozilla.org/docs/Glossary/Null)                 | `Null`              | The keyword `null` — the absence of any value.
+ * [`undefined`](https://developer.mozilla.org/docs/Glossary/Undefined)       | `Undefined`         | {@linkcode undefined} — the primitive value.
+ * `false`                                                                    | {@linkcode Boolean} | The keyword [`false`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Lexical_grammar#reserved_words).
+ * [`NaN`](https://developer.mozilla.org/docs/Glossary/NaN)                   | {@linkcode Number}  | [`NaN`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/NaN) — not a number.
+ * `0`                                                                        | {@linkcode Number}  | The {@linkcode Number} zero, also including `0.0`, `0x0`, etc.
+ * `-0`                                                                       | {@linkcode Number}  | The {@linkcode Number} negative zero, also including `-0.0`, `-0x0`, etc.
+ * `0n`                                                                       | {@linkcode BigInt}  | The {@linkcode BigInt} zero, also including `0x0n`, etc. Note that there is no `BigInt` negative zero — the negation of `0n` is `0n`.
+ * `""`                                                                       | {@linkcode String}  | Empty string value, also including `''` and ``.
+ * [`document.all`](https://developer.mozilla.org/docs/Web/API/Document/all)  | {@linkcode Object}  | The only falsy object in JavaScript is the built-in {@linkcode document.all}.
+ *
+ * The `Falsy` type is a union of ALL the above falsy values, including `NaN` and `document.all`.
+ * ---
+ * @since v0.0.0
+ * @version 1.0.0
+ * @see
+ * - [Falsy - MDN Web Docs](https://developer.mozilla.org/docs/Glossary/Falsy)
+ * - [Null - MDN Web Docs](https://developer.mozilla.org/docs/Glossary/Null)
+ * - [Undefined - MDN Web Docs](https://developer.mozilla.org/docs/Glossary/Undefined)
+ * - [`document.all` - MDN Web Docs](https://developer.mozilla.org/docs/Web/API/Document/all)
+ * - {@linkcode NumberConstants} - Accurately represents {@linkcode NumberConstants.NAN NaN}, {@linkcode NumberConstants.INFINITY Infinity},
+ * and {@linkcode NumberConstants.NEGATIVE_INFINITY -Infinity} values. Note that these are only accessible via a enum, since {@linkcode NaN}
+ * and {@linkcode Infinity} are both typed as {@linkcode number}, and so using `typeof NaN` or `typeof Infinity` will return `number`,
+ * instead of the actual value as desired.
+ */
+export type Falsy<IncludeNaN = 0> =
+  | null
+  | undefined
+  | false
+  | 0
+  | -0
+  | 0n
+  | ""
+  | HTMLAllCollection
+  | (IncludeNaN extends true | 1 ? NumberConstants.NAN : never);
+
+/**
+ * @summary - A type utility for determining if a value is truthy.
+ * This is to be used in place of the {@linkcode Boolean} constructor,
+ * or a double negation (`!!v`) operator.
+ * @alias {@linkcode Boolean}
+ *
+ * @description
+ * - Returns `true` if the input is truthy, otherwise `false`.
+ * - Internally this is an alias for {@linkcode Boolean}, but with better typings.
+ * - The typings for this are compeletely accurate with Falsy values.
+ * ---
+ * ## Typings
+ *
+ * Falsy values are:
+ * - `null`
+ * - `undefined`
+ * - `false`
+ * - {@linkcode NaN} - Repesented using the {@linkcode NumberConstants.NAN} constant,
+ * since `NaN` is internally types as a `number`.
+ * - `0`
+ * - `-0`
+ * - `0n` ({@linkcode BigInt} 0)
+ * - `""` (Empty string)
+ * - `HTMLAllCollection` (return type of {@linkcode document.all}).
+ *
+ * {@linkcode truthy()} will account for all of these falsy values, both at runtime and also at the type-level.
+ * &nbsp;
+ * ---
+ * ## Examples
+ * @example
+ * const a = truthy(true); // true
+ * const b = truthy(false); // false
+ * const c = truthy(0); // false
+ * const d = truthy(1); // true
+ * const e = truthy(NaN); // true
+ * const f = truthy(Infinity); // true
+ * const g = truthy(null); // false
+ * const h = truthy(undefined); // false
+ * const i = truthy(""); // false
+ *
+ * // Each method will behave roughly the same at runtime.
+ * myArray.filter(v => !!v); // Normal predicate
+ * myArray.filter(Boolean); // At runtime, this is equivalent, but unfortunately the typings don't work
+ * myArray.filter(truthy); // At runtime, this is equivalent AND the typings work
+ * @endexample
+ * &nbsp;
+ * ---
+ * @template T - The type to be checked.
+ * @param value - The value to be checked.
+ * @returns `true` if the input is considered truthy, otherwise `false`.
+ * This has the same behaviour as the {@linkcode Boolean} constructor,
+ * but with better typings.
+ *
+ * ---
+ * @since 0.0.0
+ * @version 1.0.0
+ * @see
+ * - {@linkcode Boolean} - The underlying constructor for this type utility.
+ * - {@linkcode Falsy} - A type representing a falsy value.
+ * - {@linkcode NumberConstants} - An enum representing the numeric constants
+ *   {@linkcode NumberConstants.NAN NaN},
+ *   {@linkcode NumberConstants.INFINITY Infinity}, and
+ *   {@linkcode NumberConstants.NEGATIVE_INFINITY -Infinity}. {@linkcode NumberConstants} also represents them at the type-level.
+ */
+export const truthy = Boolean as unknown as <T>(value: T | Falsy) => value is T;
+
+/** Performs a deep check to check whether the type `X` is EXACTLY equal to the type `Y` */
+export type TEq<X, Y> =
+  (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2
+    ? (<T>() => T extends Y ? 1 : 2) extends <T>() => T extends X ? 1 : 2
+      ? true
+      : false
+    : false;
+
+/** Performs a deep check to check whether the type `X` is not EXACTLY equal to the type `Y` */
+export type TNe<X, Y> =
+  (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2
+    ? (<T>() => T extends Y ? 1 : 2) extends <T>() => T extends X ? 1 : 2
+      ? false
+      : true
+    : true;

@@ -12,29 +12,32 @@ export default function AnimationInfoDisplay(props: Partial<AnimationInfo> & { f
   return (
     <div class="text-gray-300">
       <div class="flex items-center justify-between">
-        <Show when={props.width && props.height}>
-          <div class="flex gap-3 items-center">
-            <div>
-              <span class="font-semibold">{props.outDim[0]}</span> x <span class="font-semibold">{props.outDim[1]}</span> px
-            </div>
-            <div class="flex items-center h-6!">
-              <div class="font-mono text-gray-100 text-sm self-end">
-                (<span style={{ color: ratioColor() }}>{(ratio() * 100.0).toFixed(1)}%</span>)
-              </div>
-            </div>
-          </div>
-        </Show>
-        <Show when={props.duration}>
+        <div class="flex gap-3 items-center">
           <div>
-            Length: <span class="font-semibold">{formatDuration(props.duration!, { format: "hms" })}</span>
+            <span class="font-semibold">{props.outDim[0]}</span> x <span class="font-semibold">{props.outDim[1]}</span> px
           </div>
+          <div class="flex items-center h-6!">
+            <div class="font-mono text-gray-100 text-sm self-end mb-[--spacing(0.4)]">
+              (<span style={{ color: ratioColor() }}>{(ratio() * 100.0).toFixed(1)}%</span>)
+            </div>
+          </div>
+        </div>
+
+        <Show when={props.duration}>
+          {(duration) => (
+            <div>
+              Length: <span class="font-semibold">{formatDuration(duration(), { format: "hms" })}</span>
+            </div>
+          )}
         </Show>
       </div>
       <div class="flex items-center justify-between">
         <Show when={props.file}>
-          <div>
-            <span>{formatFileSize(props.file!.size)}</span>
-          </div>
+          {(file) => (
+            <div>
+              <span>{formatFileSize(file().size)}</span>
+            </div>
+          )}
         </Show>
         <Show when={props.frames && props.duration}>
           <div>

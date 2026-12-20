@@ -27,7 +27,7 @@ export interface SignalData {
 export interface SignalPreset extends SignalData {
   description: string;
 }
-const SIGNAL_DATA_SCHEMA = {
+const SIGNAL_DATA_SCHEMA = Object.freeze({
   type: "object",
   properties: {
     signals: {
@@ -70,7 +70,7 @@ const SIGNAL_DATA_SCHEMA = {
     },
   },
   required: ["signals", "qualities", "electric_poles"],
-} satisfies JSONSchemaType<SignalData>;
+} satisfies JSONSchemaType<SignalData>);
 
 export function setInitialValues(values: object) {
   setInitialValuesJSON(JSON.stringify(values));

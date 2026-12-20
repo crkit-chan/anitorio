@@ -1,6 +1,6 @@
+import { ArrayBufferCls, isInstanceOf } from "@/utils.ts";
 import type { UVec2 } from "@anitorio_wasm";
 import type { InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
-import { ArrayBufferCls, isInstanceOf } from "./utils.ts";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const DEFAULT_MAX_BUFFERED_FRAMES = 4;

@@ -1,11 +1,11 @@
+import FactorioSelect, { type SelectOption } from "@/components/FactorioSelect.tsx";
+import FactorioSlider, { type FactorioSliderProps } from "@/components/FactorioSlider.tsx";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
+import { FormDataContext } from "@/components/FormElementsDisplay.tsx";
 import type { FormArgs } from "@/data.ts";
 import type { FormElementValue } from "@/types.ts";
 import { toAria } from "@/utils.ts";
 import { useContext } from "solid-js";
-import FactorioSelect, { type SelectOption } from "./FactorioSelect.tsx";
-import FactorioSlider, { type FactorioSliderProps } from "./FactorioSlider.tsx";
-import FactorioTooltip from "./FactorioTooltip.tsx";
-import { FormDataContext } from "./FormElementsDisplay.tsx";
 
 interface FormElementProps {
   key: keyof FormArgs;
@@ -18,7 +18,7 @@ export default function FormElement(props: FormElementProps) {
 
   if (type === "checkbox") {
     return (
-      <div class="mb-1 flex factorio-form-element" aria-disabled={toAria(props.value.disabled)}>
+      <div class="flex factorio-form-element" aria-disabled={toAria(props.value.disabled)}>
         <label class="checkbox-label">
           <input
             type="checkbox"
@@ -50,7 +50,7 @@ export default function FormElement(props: FormElementProps) {
 
     return (
       <div
-        class={["mb-1 factorio-form-element", { flex: sliderProps.value.compact ?? false }]}
+        class={["factorio-form-element", { flex: sliderProps.value.compact ?? false }]}
         aria-disabled={toAria(sliderProps.value.disabled)}
       >
         <label class="block text-white-500 mb-0 w-full">
@@ -59,18 +59,13 @@ export default function FormElement(props: FormElementProps) {
         </label>
         <div class="items-center gap-3 w-full">
           <FactorioSlider
-            compact={sliderProps.value.compact}
+            {...sliderProps.value}
             ref={ctx.formRefs[props.key] as any}
             id={props.key}
             disabled={disabled}
             value={+ctx.formData[props.key]!}
-            setValue={(v) => ctx.setFormData((s) => Object.assign(s, { [props.key]: v }))}
+            onChange={(v) => ctx.setFormData((s) => Object.assign(s, { [props.key]: v }))}
             onSubmit={(v) => ctx.setFormData((s) => Object.assign(s, { [props.key]: v }))}
-            values={sliderProps.value.values}
-            step={sliderProps.value.step}
-            max={sliderProps.value.max}
-            min={sliderProps.value.min}
-            scale={sliderProps.value.scale}
           />
         </div>
       </div>

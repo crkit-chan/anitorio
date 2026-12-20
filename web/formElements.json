@@ -2,9 +2,14 @@
   "maxSize": {
     "name": "Max Size",
     "type": "number",
-    "scale": "ln10",
+    "values": [
+      10, 15, 20, 25, 30, 32, 40, 50, 60, 64, 70, 80, 90, 100, 120, 128, 140, 144, 150, 175, 200, 250, 256, 300, 360, 400, 480, 500, 512,
+      600, 720, 800, 1000, 1024, 1200, 1440, 1920, 3840, 5120, 7680
+    ],
+    "wide": true,
     "min": 1,
     "max": 8000,
+    "allowCustomValues": true,
     "tooltip": "Maximum size of the longest side (length or width) of the output image in tiles. Larger values create higher resolution blueprints but take longer to generate and import, and negatively impact game performance.",
     "splash": "Blueprint size increases x4 for a x2 increase in max size."
   },
@@ -165,6 +170,7 @@
     "min": 0,
     "max": 10,
     "step": 1,
+    "names": { "0": "Auto" },
     "tooltip": "Large image / videos will be split into detached groups, with each group using their own signals. This setting sets a custom maximum size for groups. Lowering this setting can help increase compression value, but requires more space to physically place the blueprint.",
     "splash": "If set to '0', auto-infers the maximum possible group size."
   },

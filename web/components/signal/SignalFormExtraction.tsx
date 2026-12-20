@@ -5,7 +5,7 @@ import FactorioTooltip from "@/components/FactorioTooltip.tsx";
 import KeyboardListener from "@/components/KeyboardListener.tsx";
 import { SignalData, SignalPreset, validateSignalData } from "@/data.ts";
 import { formatJson } from "@/jsonUtil.ts";
-import { BASE_URL, createValue, nullify, onRefSettled, useErrM } from "@/utils.ts";
+import { BASE_URL, createValue, nullify, omitIfEmpty, onRefSettled, useErrM } from "@/utils.ts";
 import { createMemo, createStore, Loading, Match, Show, Switch, type Ref } from "solid-js";
 
 const codeCommandPromise = fetch(`${BASE_URL}assets/data/generate-signals.lua`).then((response) => {
@@ -108,18 +108,26 @@ export default function SignalFormExtraction(props: SignalFormExtractionProps) {
                       </div>
                       <div>
                         <span class="text-tan-500 font-semibold">Qualities:</span>{" "}
-                        <Show when={quals.length} fallback={<span class="text-white font-light italic">(No qualities)</span>}>
-                          <span class="text-white font-light">
-                            {quals.length} ({quals.join(", ")})
-                          </span>
+                        <Show when={omitIfEmpty(quals)} fallback={<span class="text-white font-light italic">(No qualities)</span>}>
+                          {(quals) => (
+                            <span class="text-white font-light">
+                              {quals().length} ({quals().join(", ")})
+                            </span>
+                          )}
                         </Show>
                       </div>
                       <div>
                         <span class="text-tan-500 font-semibold">Power Poles:</span>{" "}
-                        <Show when={poles?.length} fallback={<span class="text-white font-light italic">(No power poles)</span>}>
-                          <span class="text-white font-light">
-                            {poles.length} ({poles.map((v) => v.name).join(", ")})
-                          </span>
+                        <Show when={omitIfEmpty(poles)} fallback={<span class="text-white font-light italic">(No power poles)</span>}>
+                          {(poles) => (
+                            <span class="text-white font-light">
+                              {poles().length} (
+                              {poles()
+                                .map((v) => v.name)
+                                .join(", ")}
+                              )
+                            </span>
+                          )}
                         </Show>
                       </div>
                     </div>

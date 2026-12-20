@@ -1,29 +1,51 @@
 import { onRefSettled, toAria } from "@/utils.ts";
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 
 export interface FactorioSliderProps {
+  /** When enabled, allows values other than the ones specified in `values` to be used. */
+  allowCustomValues?: boolean;
   compact?: boolean;
-  value: number;
   disabled?: boolean;
-  values?: number[];
   id?: string;
-  min?: number;
   max?: number;
+  min?: number;
+  names?: Record<number | `${number}`, string> | Record<string, number | number[]>;
   scale?: "linear" | "ln10";
   step?: number;
+  value: number;
+  values?: number[];
+  /** If enabled (default false), the number input will be wider than normal */
+  wide?: boolean;
 
-  setValue(value: number): void;
+  onChange(value: number): void;
   onSubmit?(value: number): void;
   ref?(el: HTMLInputElement): void;
 }
 
 export default function FactorioSlider(props: FactorioSliderProps) {
-  const min = () => props.min ?? 0;
-  const max = () => props.max ?? Infinity;
-  const step = () => (values() ? undefined : props.step);
+  const [isDragging, setIsDragging] = createSignal(false);
 
-  const hasCustomValues = () => !!props.values?.length;
+  const names = createMemo(() => {
+    if (!props.names) return;
 
+    const names: Record<number, string> = {};
+
+    for (const [k, v] of Object.entries(props.names)) {
+      if (typeof v === "string" && !Number.isNaN(+k)) {
+        names[+k] = v;
+        continue;
+      }
+      for (const value of Array.isArray(v) ? v : [v]) {
+        names[+value] = k;
+      }
+    }
+
+    return names;
+  });
+  const currValueName = createMemo(() => names()?.[props.value]);
+  const min = createMemo(() => props.min ?? 0);
+  const max = createMemo(() => props.max ?? Infinity);
+  const hasCustomValues = createMemo(() => !!props.values?.length);
   const values = createMemo(() => {
     if (props.values) return props.values;
     if (props.scale !== "ln10" || !Number.isFinite(max())) return undefined;
@@ -47,6 +69,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
 
     return [...new Set(result)].sort((a, b) => a - b);
   });
+  const step = createMemo(() => (values() && !props.allowCustomValues ? 1 : props.step));
 
   function valueToPosition(value: number) {
     const v = values();
@@ -87,13 +110,12 @@ export default function FactorioSlider(props: FactorioSliderProps) {
   function getProgress() {
     const v = valueToPosition(props.value);
     const currentValues = values();
-
     return currentValues?.length ? v / (currentValues.length - 1) : (v - min()) / (max() - min());
   }
 
   function handleRangeInput(e: InputEvent & { currentTarget: HTMLInputElement }) {
     const value = positionToValue(+e.currentTarget.value);
-    props.setValue(value);
+    props.onChange(value);
   }
 
   function handleNumberInput(e: InputEvent & { currentTarget: HTMLInputElement }) {
@@ -103,7 +125,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
 
     let errMsg: string | null = null;
 
-    if (currentValues?.length && hasCustomValues()) {
+    if (currentValues?.length && hasCustomValues() && !props.allowCustomValues) {
       if (!currentValues.includes(value)) {
         errMsg = `Value must be one of: ${currentValues.join(", ")}`;
       }
@@ -126,7 +148,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
     input.setCustomValidity("");
     input.setAttribute("aria-invalid", "false");
 
-    props.setValue(value);
+    props.onChange(value);
     props.onSubmit?.(value);
   }
 
@@ -158,6 +180,8 @@ export default function FactorioSlider(props: FactorioSliderProps) {
             type="range"
             id={props.id}
             class="factorio-slider"
+            onPointerDown={() => setIsDragging(true)}
+            onPointerUp={() => setIsDragging(false)}
             value={valueToPosition(props.value)}
             min={values()?.length ? 0 : min()}
             max={values()?.length ? values()!.length - 1 : max()}
@@ -168,18 +192,23 @@ export default function FactorioSlider(props: FactorioSliderProps) {
       </div>
 
       <input
-        ref={onRefSettled((ref) => {
-          props.ref?.(ref());
-        })}
+        ref={onRefSettled((ref) => props.ref?.(ref()))}
         disabled={props.disabled}
         type="number"
-        class="bg-gray-100 focus:bg-tan-500 w-16 px-3 py-2 border rounded focus:outline-none focus:ring"
-        value={props.value}
+        class={[
+          "bg-gray-100 focus:bg-tan-500 w-16 px-3 py-2 border rounded focus:outline-none focus:ring",
+          { "w-24": props.wide },
+          { "placeholder:text-current": !!currValueName() },
+          { "font-semibold": isDragging() },
+        ]}
+        value={currValueName() ? undefined : props.value}
         min={values()?.length ? values()![0] : min()}
         max={values()?.length ? values()![values()!.length - 1] : max()}
         step={step()}
         onInput={handleNumberInput}
-        placeholder={`${values()?.length ? values()![0] : min()}-${values()?.length ? values()![values()!.length - 1] : max()}`}
+        placeholder={
+          currValueName() ?? `${values()?.length ? values()![0] : min()}-${values()?.length ? values()![values()!.length - 1] : max()}`
+        }
       />
     </div>
   );

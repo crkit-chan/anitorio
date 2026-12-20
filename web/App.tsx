@@ -5,6 +5,8 @@ import DraggableContainer from "@/components/DraggableContainer.tsx";
 import FactorioDialog, { type FactorioDialogApi } from "@/components/FactorioDialog.tsx";
 import FactorioDialogDelete, { type FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete.tsx";
 import FactorioDraggableHeader from "@/components/FactorioDraggableHeader.tsx";
+import FactorioQualitySelector from "@/components/FactorioQualitySelector.tsx";
+import FactorioQualitySVG from "@/components/FactorioQualitySVG.tsx";
 import FactorioSelect from "@/components/FactorioSelect.tsx";
 import FactorioToasts, { type FactorioToastsApi } from "@/components/FactorioToasts.tsx";
 import FormElement from "@/components/FormElement.tsx";
@@ -543,11 +545,8 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           })}
         />
       </div>
-
       <KeyboardListener keys={["e", "E"]} onKeyDown={() => formRefs.submitButton.click()} />
-
       <Background ref={refBackground} />
-
       <div class={{ hidden: !isGenerating() || !showPreview() }}>
         <div class="fixed inset-0 bg-black w-full h-full" />
 
@@ -588,7 +587,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           <h2 class="fixed bottom-[20%] left-1/2 -translate-x-1/2 [text-shadow:1px_1px_2px_black]">Live Preview</h2>
         </Show>
       </div>
-
       <div class="fixed inset-0 w-full h-full opacity-30 pointer-events-none" inert>
         <video
           ref={refVideo}
@@ -600,7 +598,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           playsinline
         />
       </div>
-
       <div class="fixed top-0 left-0 right-0 font-semibold">
         <Show when={isMobile()}>
           <div class="anitorio-warning">
@@ -640,17 +637,20 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           onCancel={() => window.location.reload()}
         >
           <Show when={currFile()}>
-            <h2>Large file warning ({formatFileSize(currFile()!.size)})!</h2>
-            <div class="text-white-500">
-              <div class="text-start">
-                <div>Importing large compressed blueprint strings into Factorio is buggy.</div>
-                <div>If the blueprint errors whilst importing, try using the "Raw JSON" format instead.</div>
-              </div>
-            </div>
+            {(currFile) => (
+              <>
+                <h2>Large file warning ({formatFileSize(currFile().size)})!</h2>
+                <div class="text-white-500">
+                  <div class="text-start">
+                    <div>Importing large compressed blueprint strings into Factorio is buggy.</div>
+                    <div>If the blueprint errors whilst importing, try using the "Raw JSON" format instead.</div>
+                  </div>
+                </div>
+              </>
+            )}
           </Show>
         </FactorioDialogDelete>
       </div>
-
       <div class="flex flex-col items-center justify-start min-h-screen">
         <Show when={!isMobile() && colorCounts()}>
           <div
@@ -672,7 +672,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                       const rgba = [(color >>> 24) & 0xff, (color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff];
                       const hexStr = "#" + (isFullOpacity ? color >>> 8 : color).toString(16).padStart(isFullOpacity ? 6 : 8, "0");
 
-                      const pct = Number((count * BigInt(10000)) / totalCount) / 100;
+                      const pct = Number((count * 10000n) / totalCount) / 100;
 
                       if (pct < 0.01) return;
 
@@ -714,56 +714,68 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                 </Loading>
 
                 <Loading>
-                  <Show when={signalPreset()}>
-                    <FactorioSelect
-                      name="Pole Quality"
-                      key="powerPoleQuality"
-                      title="The quality level of the power poles."
-                      disabled={!formData.includePowerPoles}
-                      options={
-                        (signalPreset()!.qualities.length && [
-                          ["<default>", { name: "(Default)", tooltip: `Alias for "${signalPreset()!.qualities[0]}"` }],
-                          ...signalPreset()!.qualities.map((q) => {
-                            const poleData = signalPreset()!.electric_poles;
-                            const targetName = formData.powerPoleName;
-                            const { supply_area_distance: dist } = (
-                              poleData.find((d) => d.name === targetName) ?? poleData[0]!
-                            ).supply_area_distances.find((v) => v.quality === q)!;
+                  <Show when={signalPreset()?.electric_poles}>
+                    {(poles) => (
+                      <div class="flex justify-between items-center gap-1">
+                        <div class="w-full">
+                          <FactorioSelect
+                            name="Pole"
+                            key="powerPoleName"
+                            disabled={!formData.includePowerPoles}
+                            options={poles().map(({ name, supply_area_distances: dists, ...p }) => {
+                              const targetQual = formData.powerPoleQuality;
+                              const dist = (dists.find((d) => !targetQual || d.quality === targetQual) ?? dists[0])?.supply_area_distance;
+                              const tooltip = `${dist * 2}x${dist * 2} Supply area, ${p.tile_width}x${p.tile_height} Footprint`;
+                              return [name, { name: kebabCaseToSentenceCase(name), tooltip }] as const;
+                            })}
+                            tooltip="The name of the electric pole entity to use to power the blueprint."
+                            splash={
+                              <Show when={poles().length} fallback="Irrelevant for current signal preset.">
+                                <Show when={formData.powerPoleQuality} keyed>
+                                  {(q) => (
+                                    <>
+                                      Above values are for the <FactorioQualitySVG inline class="w-5" value={q} />"<code>{q}</code>"
+                                      quality.
+                                    </>
+                                  )}
+                                </Show>
+                              </Show>
+                            }
+                            initialValue={formData.powerPoleName}
+                            onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleName: v }))}
+                          />
+                        </div>
 
-                            const tooltip = `${dist * 2}x${dist * 2} Supply area`;
-                            return [q, { name: kebabCaseToSentenceCase(q), tooltip }] as const;
-                          }),
-                        ]) ||
-                        []
-                      }
-                      tooltip="The quality level of the power poles."
-                      splash={
-                        signalPreset()!.qualities.length === 0
-                          ? "Irrelevant for the current signal preset."
-                          : `Above values are for the ${kebabCaseToSentenceCase(formData.powerPoleName)}.`
-                      }
-                      initialValue={formData.powerPoleQuality ?? "<default>"}
-                      onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleQuality: v }))}
-                    />
-                    <FactorioSelect
-                      name="Pole Type"
-                      key="powerPoleName"
-                      disabled={!formData.includePowerPoles}
-                      options={signalPreset()!.electric_poles.map(({ name, supply_area_distances: dists, ...p }) => {
-                        const targetQual = formData.powerPoleQuality;
-                        const dist = (dists.find((d) => !targetQual || d.quality === targetQual) ?? dists[0])?.supply_area_distance;
-                        const tooltip = `${dist * 2}x${dist * 2} Supply area, ${p.tile_width}x${p.tile_height} Footprint`;
-                        return [name, { name: kebabCaseToSentenceCase(name), tooltip }] as const;
-                      })}
-                      tooltip="The name of the electric pole entity to use to power the blueprint."
-                      splash={
-                        signalPreset()!.electric_poles.length === 0
-                          ? "Irrelevant for current signal preset."
-                          : `Above values are for the "${kebabCaseToSentenceCase(formData.powerPoleQuality!)}" quality.`
-                      }
-                      initialValue={formData.powerPoleName}
-                      onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleName: v }))}
-                    />
+                        <div class="flex-shrink-0">
+                          <FactorioQualitySelector
+                            onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleQuality: v }))}
+                            options={signalPreset()!.qualities}
+                            tooltip={(() => {
+                              const name = formData.powerPoleName;
+                              const q = formData.powerPoleQuality;
+                              const { supply_area_distances: dists, ...p } = signalPreset()!.electric_poles.find((v) => v.name === name)!;
+                              const dist = (dists.find((d) => !q || d.quality === q) ?? dists[0])?.supply_area_distance;
+
+                              return (
+                                <div>
+                                  Stats for <code>{name}</code> of quality <FactorioQualitySVG inline class="w-5" value={q ?? ""} />
+                                  <code>{q}</code>:
+                                  <br />
+                                  <br />
+                                  <div>
+                                    <span class="h5">Footprint:</span> {p.tile_width}x{p.tile_height} tiles
+                                  </div>
+                                  <div>
+                                    <span class="h5">Supply Area:</span> {dist * 2}x{dist * 2} tiles
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                            value={() => formData.powerPoleQuality ?? signalPreset()!.electric_poles[0].supply_area_distances[0].quality}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </Show>
                 </Loading>
 
@@ -776,7 +788,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
                 <Loading>
                   <Show when={signalPreset()}>
-                    <SignalSelectors values={timingSignals()} signalData={signalPreset()!} setValues={setTimingSignals} />
+                    {(signalPreset) => <SignalSelectors value={timingSignals()} signalData={signalPreset()} onChange={setTimingSignals} />}
                   </Show>
                 </Loading>
 
@@ -860,9 +872,11 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               </div>
 
               <Show when={currFile()} fallback={<div class="text-gray-300">Please select a file.</div>}>
-                <Show when={animationInfo()} fallback={"Loading..."}>
-                  <AnimationInfoDisplay {...animationInfo()!} file={currFile()} outDim={outDim()!} />
-                </Show>
+                {(currFile) => (
+                  <Show when={animationInfo()} fallback="Loading...">
+                    {(animationInfo) => <AnimationInfoDisplay {...animationInfo()} file={currFile()} outDim={outDim()!} />}
+                  </Show>
+                )}
               </Show>
 
               {/* Max Size Input */}
@@ -1021,13 +1035,15 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             </Show>
           </div>
 
-          <Show when={wasmMemoryUsage()} keyed>
-            <div class="z-50000 fixed bottom-0 right-0 text-tan-500 m-1 text-xs opacity-40">
-              <Show when={wasmMemoryUsage().bytes}>
-                WASM memory: Reserved: {formatFileSize(wasmMemoryUsage().bytes)}
-                <Show when={wasmMemoryUsage().commited}> | Used: {formatFileSize(wasmMemoryUsage().commited)}</Show>
-              </Show>
-            </div>
+          <Show when={wasmMemoryUsage()}>
+            {(wasmMemoryUsage) => (
+              <div class="z-50000 fixed bottom-0 right-0 text-tan-500 m-1 text-xs opacity-40">
+                <Show when={wasmMemoryUsage().bytes}>
+                  WASM memory: Reserved: {formatFileSize(wasmMemoryUsage().bytes)}
+                  <Show when={wasmMemoryUsage().commited}> | Used: {formatFileSize(wasmMemoryUsage().commited)}</Show>
+                </Show>
+              </div>
+            )}
           </Show>
         </footer>
 

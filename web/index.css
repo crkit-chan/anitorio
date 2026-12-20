@@ -339,6 +339,8 @@ textarea {
 .button {
   @apply bg-gray-100 font-bold  text-xl border-none whitespace-nowrap cursor-pointer select-none text-center;
 
+  --hover-color: #e39827;
+
   &:not(.icon-button) {
     @apply min-w-[128px] h-9;
   }
@@ -359,10 +361,15 @@ textarea {
       color: #000;
       text-decoration: none;
       outline: 0;
-      filter: drop-shadow(0 0 2px #e39827);
-      background: #e39827;
+      filter: drop-shadow(0 0 2px var(--hover-color));
+      background: var(--hover-color);
     }
   }
+}
+
+h5,
+.h5 {
+  @apply text-tan-500 font-semibold;
 }
 
 .button[disabled] {

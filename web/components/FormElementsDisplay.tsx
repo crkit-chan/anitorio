@@ -1,7 +1,7 @@
+import FormElement from "@/components/FormElement.tsx";
 import { FORM_ELEMENTS, type FormArgs } from "@/data.ts";
 import { keyIn } from "@/utils.ts";
 import { createContext, createMemo, For, useContext, type StoreSetter } from "solid-js";
-import FormElement from "./FormElement.tsx";
 
 interface FormDataContextValue {
   formData: FormArgs;
@@ -17,7 +17,7 @@ interface FormElementsDisplayProps {
 export default function FormElementsDisplay(props: FormElementsDisplayProps) {
   type FormElementKey = keyof typeof FORM_ELEMENTS;
 
-  const ALWAYS_DISALLOWED_KEYS: FormElementKey[] = [
+  const ALWAYS_DISALLOWED_KEYS: readonly FormElementKey[] = Object.freeze([
     "colorFormat",
     "customHeight",
     "customWidth",
@@ -25,16 +25,16 @@ export default function FormElementsDisplay(props: FormElementsDisplayProps) {
     "maxSize",
     "mode",
     "outputFormat",
-  ];
-  const LAMP_MODE_DISABLED_KEYS: FormElementKey[] = [
+  ]);
+  const LAMP_MODE_DISABLED_KEYS: readonly FormElementKey[] = Object.freeze([
     //
     "colorFormat",
     "connectionDirection",
     "maxGroupSize",
     "signalSorting",
     "wireColor",
-  ];
-  const NON_FULL_MODE_ALLOWED_KEYS: FormElementKey[] = [
+  ]);
+  const NON_FULL_MODE_ALLOWED_KEYS: readonly FormElementKey[] = Object.freeze([
     "colorFormat",
     "connectionDirection",
     "flippedAxes",
@@ -43,14 +43,14 @@ export default function FormElementsDisplay(props: FormElementsDisplayProps) {
     "outputFormat",
     "signalSorting",
     "wireColor",
-  ];
-  const STATIC_IMAGE_DISALLOWED_KEYS: FormElementKey[] = [
+  ]);
+  const STATIC_IMAGE_DISALLOWED_KEYS: readonly FormElementKey[] = Object.freeze([
     //
     "mode",
     "signalCompressionType",
     "temporalCompressionWindow",
     "targetFps",
-  ];
+  ]);
 
   const ctx = useContext(FormDataContext)!;
   const visibleFormElements = createMemo(() => {
@@ -73,6 +73,10 @@ export default function FormElementsDisplay(props: FormElementsDisplayProps) {
     });
   });
 
-  return <For each={visibleFormElements().filter((v) => !!v)}>{([key, value]) => <FormElement {...{ key, value }} />}</For>;
+  return (
+    <div class="flex flex-col">
+      <For each={visibleFormElements().filter((v) => !!v)}>{([key, value]) => <FormElement {...{ key, value }} />}</For>
+    </div>
+  );
 }
 export { FormElementsDisplay };

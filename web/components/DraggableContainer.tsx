@@ -1,6 +1,6 @@
+import { FactorioDialogContext } from "@/components/FactorioDialog.tsx";
 import type { JSX } from "@solidjs/web/jsx-runtime";
 import { createContext, createEffect, createSignal, onSettled, useContext } from "solid-js";
-import { FactorioDialogContext } from "./FactorioDialog.tsx";
 
 interface DragContextValue {
   onPointerDown: JSX.EventHandler<HTMLElement, PointerEvent>;
