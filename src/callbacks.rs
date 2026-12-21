@@ -110,8 +110,8 @@ pub fn set_color_counts(
     let (colors, counts): (Vec<_>, Vec<_>) = counts.into_iter().unzip();
     let js_args = ts::TsIntoRust::new(&SetColorCountsArgs {
         //
-        colors: wasm_data_view(&colors), // Little endian
-        counts: wasm_data_view(&counts), // Little endian
+        colors: wasm_slice(colors), // Little endian
+        counts: wasm_slice(counts), // Little endian
         is_final,
         total_count: itoa::Buffer::new().format(total).to_owned(), // pass as string, converted to BigInt in JS
     })?;

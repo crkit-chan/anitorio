@@ -7,11 +7,19 @@ extern "C" {
     fn new_data_view(buffer: &JsValue, offset: usize, length: usize) -> js_sys::DataView;
 }
 
+#[inline]
 #[must_use]
-pub fn wasm_data_view<T>(data: &[T]) -> js_sys::DataView {
+pub fn wasm_memory_buffer() -> JsValue {
     let mem: js_sys::WebAssembly::Memory = wasm_bindgen::memory().unchecked_into();
-    let len = core::mem::size_of_val(data);
-    new_data_view(&mem.buffer(), data.as_ptr() as usize, len)
+    mem.buffer()
+}
+
+#[inline]
+#[must_use]
+pub fn wasm_slice<T>(data: impl AsRef<[T]>) -> js_sys::DataView {
+    let data = data.as_ref();
+    // SAFETY: Safe if slice is safe
+    unsafe { wasm_slice_raw(data.as_ptr(), size_of_val(data)) }
 }
 
 /// Creates a [`DataView`][`js_sys::DataView`] over [`WebAssembly`][`js_sys::WebAssembly`] linear memory.
@@ -21,10 +29,10 @@ pub fn wasm_data_view<T>(data: &[T]) -> js_sys::DataView {
 /// - `len` bytes starting at `ptr` must be within the allocated memory.
 /// - The caller must ensure accesses through the returned [`DataView`][`js_sys::DataView`]
 ///   do not violate Rust's aliasing or memory validity requirements.
+#[inline]
 #[must_use]
-pub unsafe fn wasm_data_view_raw<T>(ptr: *const T, len: usize) -> js_sys::DataView {
-    let mem: js_sys::WebAssembly::Memory = wasm_bindgen::memory().unchecked_into();
-    new_data_view(&mem.buffer(), ptr as usize, len)
+pub unsafe fn wasm_slice_raw<T>(ptr: *const T, len: usize) -> js_sys::DataView {
+    new_data_view(&wasm_memory_buffer(), ptr as usize, len)
 }
 
 pub fn bounding_box_midpoints(min: DVec2, max: DVec2) -> impl Iterator<Item = DVec2> {

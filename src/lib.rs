@@ -84,38 +84,6 @@ mod prelude;
 mod ts;
 mod util;
 
-/// .
-///
-/// # Errors
-///
-/// This function will return an error if [`rayon`] fails to initialize.
-#[wasm_bindgen]
-#[allow(
-    clippy::unused_async,
-    unused,
-    reason = "n_threads only used when threads feature is enabled"
-)]
-pub async fn init_rayon(n_threads: Option<usize>) -> Result<bool, JsError> {
-    #[cfg(feature = "threads")]
-    {
-        use crate::prelude::*;
-        wasm_bindgen_rayon::init_thread_pool(n_threads.unwrap_or(4))
-            .await
-            .map_js_err("Could not init thread pool")?;
-        Ok(true)
-    }
-
-    #[cfg(not(feature = "threads"))]
-    {
-        Ok(false)
-    }
-}
-
-#[wasm_bindgen]
-pub fn init() {
-    console_error_panic_hook::set_once();
-}
-
 #[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GetNextFrameArgs {
@@ -154,6 +122,74 @@ pub struct RunBlueprintCallbacks {
     pub reset_generator: ts::TsFn<fn() -> ts::TsFut>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     pub should_preview:  ts::TsFn<fn() -> ts::TsBool>,
+}
+
+/// .
+///
+/// # Errors
+///
+/// This function will return an error if [`rayon`] fails to initialize.
+#[wasm_bindgen]
+#[allow(
+    clippy::unused_async,
+    unused,
+    reason = "n_threads only used when threads feature is enabled"
+)]
+pub async fn init_rayon(n_threads: Option<usize>) -> Result<bool, JsError> {
+    #[cfg(feature = "threads")]
+    {
+        use crate::prelude::*;
+        wasm_bindgen_rayon::init_thread_pool(n_threads.unwrap_or(4))
+            .await
+            .map_js_err("Could not init thread pool")?;
+        Ok(true)
+    }
+
+    #[cfg(not(feature = "threads"))]
+    {
+        Ok(false)
+    }
+}
+
+#[wasm_bindgen]
+pub fn init() {
+    console_error_panic_hook::set_once();
+}
+
+#[wasm_bindgen]
+pub fn set_signal_data_args(
+    args: &tsify::Ts<blueprint::data::SignalDataCacheArgs>,
+) -> Result<(), JsError> {
+    blueprint::data::init_signal_data(args.to_rust()?)
+}
+
+/// Sets the list of signals and qualities available for use in the blueprint.
+///
+/// # Arguments
+///
+/// * `data_json` - The raw JSON data as a [`Uint8Array`][`js_sys::Uint8Array`].
+///
+/// # Returns
+/// Nothing.
+///
+/// # Errors
+///
+/// [`JsError`] if any error occurs.
+#[wasm_bindgen]
+pub fn set_signal_data(data_json: &[u8]) -> Result<(), JsError> {
+    blueprint::data::load_data(data_json)?;
+    Ok(())
+}
+
+///
+///
+/// # Errors
+///
+/// [`JsError`] if any error occurs.
+#[wasm_bindgen]
+pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
+    blueprint::combinator::load_comb_pos_json(data_json)?;
+    Ok(())
 }
 
 /// Public entry point for WebAssembly.
@@ -394,35 +430,6 @@ pub async fn run_blueprint(
     obj.reflect_set("downloadSize", downloaded_size)?;
     obj.reflect_set("hash", hash.as_str())?;
     Ok(JsValue::from(obj))
-}
-
-/// Sets the list of signals and qualities available for use in the blueprint.
-///
-/// # Arguments
-///
-/// * `data_json` - The raw JSON data as a [`Uint8Array`][`js_sys::Uint8Array`].
-///
-/// # Returns
-/// Nothing.
-///
-/// # Errors
-///
-/// [`JsError`] if any error occurs.
-#[wasm_bindgen]
-pub fn set_signal_data(data_json: &[u8]) -> Result<(), JsError> {
-    blueprint::data::load_data(data_json)?;
-    Ok(())
-}
-
-///
-///
-/// # Errors
-///
-/// [`JsError`] if any error occurs.
-#[wasm_bindgen]
-pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
-    blueprint::combinator::load_comb_pos_json(data_json)?;
-    Ok(())
 }
 
 #[derive(tsify::Tsify, serde::Deserialize)]

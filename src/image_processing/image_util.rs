@@ -155,7 +155,7 @@ pub async fn encode_gif(
     loop {
         let info: JsVideoFrameData = serde_wasm_bindgen::from_value({
             let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
-                in_buffer:               wasm_data_view(&in_buf),
+                in_buffer:               wasm_slice(in_buf.as_slice()),
                 dimensions:              None,
                 high_quality_resampling: None,
                 target_fps:              None,

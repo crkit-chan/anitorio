@@ -2,35 +2,32 @@ import FactorioDialogDelete, { type FactorioDialogDeleteApi } from "@/components
 import FactorioSelect from "@/components/FactorioSelect.tsx";
 import type { FactorioToastsApi } from "@/components/FactorioToasts.tsx";
 import FactorioTooltip from "@/components/FactorioTooltip.tsx";
-import { CURR_SIGNAL_PRESET_KEY, SignalPreset } from "@/data.ts";
+import { CURR_SIGNAL_PRESET_KEY, type SignalPresetBundle } from "@/data.ts";
 import { addSignalPreset, DEFAULT_SIGNAL_PRESET_KEYS, getSignalPreset, getSignalPresetNames, removeSignalPreset } from "@/db.ts";
-import { createValue } from "@/utils.ts";
 import { Portal } from "@solidjs/web";
-import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { SignalFormExtractionApi } from "./SignalFormExtraction.tsx";
 import SignalFormExtraction from "./SignalFormExtraction.tsx";
 
 export interface SignalPresetSelectProps {
-  setSignalPreset(v: SignalPreset): void;
-  setSignalPresetRaw(v: Uint8Array): void;
+  onSignalPresetChange(preset: SignalPresetBundle): void;
   showToast: FactorioToastsApi["showToast"];
 }
 export default function SignalPresetSelect(props: SignalPresetSelectProps) {
   const PREFIX = "signal-preset-";
 
-  const presetKeysVersion = createValue(0);
-  const currPresetKey = createValue<string | null>(null);
+  const [presetKeysVersion, setPresetKeysVersion] = createSignal(0);
+  const [currPresetKey, setCurrPresetKey] = createSignal(
+    () => localStorage.getItem(CURR_SIGNAL_PRESET_KEY) ?? DEFAULT_SIGNAL_PRESET_KEYS[0],
+  );
   const currPresetData = createMemo(async () => {
     const k = currPresetKey();
     if (!k) return null;
-    return getSignalPreset(k);
+    return await getSignalPreset(k);
   });
 
   const currPreset = createMemo(() => currPresetData()?.preset ?? null);
-  const signalPresetKeys = createMemo(() => {
-    presetKeysVersion();
-    return getSignalPresetNames();
-  });
+  const signalPresetKeys = createMemo(() => (presetKeysVersion(), getSignalPresetNames()));
   const getAllSignalPresetKeys = createMemo(() => [...(signalPresetKeys() ?? []), ...DEFAULT_SIGNAL_PRESET_KEYS]);
 
   const refs = {
@@ -38,18 +35,11 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
     formExtraction: null! as SignalFormExtractionApi,
   };
 
-  onSettled(() => {
-    currPresetKey.set(localStorage.getItem(CURR_SIGNAL_PRESET_KEY) ?? DEFAULT_SIGNAL_PRESET_KEYS[0]);
-  });
-
   createEffect(currPresetKey, (key) => {
     key && localStorage.setItem(CURR_SIGNAL_PRESET_KEY, key);
   });
   createEffect(currPresetData, (preset) => {
-    if (preset) {
-      props.setSignalPreset(preset.preset);
-      props.setSignalPresetRaw(preset.raw);
-    }
+    preset && props.onSignalPresetChange(preset);
   });
 
   return (
@@ -57,9 +47,9 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
       <FactorioDialogDelete
         ref={refs.dialogDelete}
         onConfirm={() => {
-          removeSignalPreset(currPresetKey()!).then(async () => {
+          removeSignalPreset(currPresetKey()!).then(() => {
             const deletedKey = currPresetKey()!;
-            currPresetKey.set(DEFAULT_SIGNAL_PRESET_KEYS[0]);
+            setCurrPresetKey(DEFAULT_SIGNAL_PRESET_KEYS[0]);
             props.showToast(`Preset "${deletedKey}" removed!`);
           });
         }}
@@ -68,10 +58,25 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
         <p class="text-white text-center ">This will permanently delete the configuration "{currPresetKey()}". This cannot be undone.</p>
       </FactorioDialogDelete>
 
+      <Portal>
+        <SignalFormExtraction
+          ref={refs.formExtraction}
+          onSubmit={(key, preset) => {
+            addSignalPreset(key, preset).then(() => {
+              setCurrPresetKey(key);
+              props.showToast(`Preset "${key}" created!`);
+              refs.formExtraction.hide();
+            });
+          }}
+          showToast={props.showToast}
+          signalPresetKeys={getAllSignalPresetKeys()}
+        />
+      </Portal>
+
       <div class="flex items-center factorio-form-element justify-between w-full">
         <label class="text-white-500" for="signalPreset">
           Signal Preset
-          <Show when={currPreset()}>
+          <Show when={currPreset()} fallback={<FactorioTooltip name="Signal Preset: Loading..." />}>
             {(currPreset) => (
               <FactorioTooltip
                 tooltip={(() => {
@@ -106,6 +111,7 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
             )}
           </Show>
         </label>
+
         <Show
           when={currPreset()}
           fallback={
@@ -115,87 +121,71 @@ export default function SignalPresetSelect(props: SignalPresetSelectProps) {
           }
         >
           {(currPreset) => (
-            <>
-              <Portal>
-                <SignalFormExtraction
-                  ref={refs.formExtraction}
-                  onSubmit={(key, preset) => {
-                    addSignalPreset(key, preset).then(() => {
-                      currPresetKey.set(key);
-                      props.showToast(`Preset "${key}" created!`);
-                      refs.formExtraction.hide();
-                    });
-                  }}
-                  showToast={props.showToast}
-                  signalPresetKeys={getAllSignalPresetKeys()}
-                />
-              </Portal>
-              <div class="flex gap-1">
-                <div class="flex factorio-select-container">
-                  <select
-                    id="signalPreset"
-                    name="signalPreset"
-                    value={PREFIX + currPresetKey()}
-                    onChange={(e) => {
-                      const presetKey = e.currentTarget.value.replace(PREFIX, "");
-                      if (presetKey === "add-preset") {
-                        refs.formExtraction.show();
-                        e.currentTarget.value = PREFIX + currPresetKey()!;
-                      } else {
-                        currPresetKey.set(presetKey);
-                      }
-
-                      presetKeysVersion.set((v) => v++);
-                    }}
-                    title={currPreset().description}
-                  >
-                    <For each={DEFAULT_SIGNAL_PRESET_KEYS}>{(k) => <option value={PREFIX + k}>{k}</option>}</For>
-                    <For each={signalPresetKeys()}>{(k) => <option value={PREFIX + k}>{k}</option>}</For>
-                    <option class="italic" value="add-preset" title="Add a new preset">
-                      New preset...
-                    </option>
-                  </select>
-                </div>
-
-                <FactorioSelect
-                  name="Preset"
-                  key="signal-preset"
-                  customTitle={
-                    <button type="button" class="button icon-button w-8 h-8 [-webkit-text-stroke:1px_black]" title="More options">
-                      ⋮
-                    </button>
-                  }
-                  options={(() => {
-                    const disabled = DEFAULT_SIGNAL_PRESET_KEYS.includes(currPresetKey() ?? "");
-                    return {
-                      copy: {
-                        name: "⧉ Copy signals",
-                        tooltip: `Copy signal data JSON for the preset "${currPresetKey()}"`,
-                      },
-                      edit: {
-                        name: "✎ Edit preset",
-                        tooltip: disabled ? "Cannot edit built-in presets" : `Edit preset "${currPresetKey()}"`,
-                        disabled,
-                      },
-                      delete: {
-                        name: "✕ Delete preset",
-                        tooltip: disabled ? "Cannot delete built-in presets" : `Delete preset "${currPresetKey()}"`,
-                        disabled,
-                      },
-                    };
-                  })()}
-                  onChange={(v) => {
-                    if (v === "copy") {
-                      refs.formExtraction.show(currPreset(), { kind: "copy", name: currPresetKey()! });
-                    } else if (v === "edit") {
-                      refs.formExtraction.show(currPreset(), { kind: "edit", name: currPresetKey()! });
-                    } else if (v === "delete") {
-                      refs.dialogDelete.show();
+            <div class="flex gap-1">
+              <div class="flex factorio-select-container">
+                <select
+                  id="signalPreset"
+                  name="signalPreset"
+                  value={PREFIX + currPresetKey()}
+                  onChange={(e) => {
+                    const presetKey = e.currentTarget.value.replace(PREFIX, "");
+                    if (presetKey === "add-preset") {
+                      refs.formExtraction.show();
+                      e.currentTarget.value = PREFIX + currPresetKey()!;
+                    } else {
+                      setCurrPresetKey(presetKey);
                     }
+
+                    setPresetKeysVersion((v) => v + 1);
                   }}
-                />
+                  title={currPreset().description}
+                >
+                  <For each={DEFAULT_SIGNAL_PRESET_KEYS}>{(k) => <option value={PREFIX + k}>{k}</option>}</For>
+                  <For each={signalPresetKeys()}>{(k) => <option value={PREFIX + k}>{k}</option>}</For>
+                  <option class="italic" value="add-preset" title="Add a new preset">
+                    New preset...
+                  </option>
+                </select>
               </div>
-            </>
+
+              <FactorioSelect
+                name="Preset"
+                key="signal-preset"
+                customTitle={
+                  <button type="button" class="button icon-button w-8 h-8 [-webkit-text-stroke:1px_black]" title="More options">
+                    ⋮
+                  </button>
+                }
+                options={(() => {
+                  const disabled = DEFAULT_SIGNAL_PRESET_KEYS.includes(currPresetKey() ?? "");
+                  return {
+                    copy: {
+                      name: "⧉ Copy signals",
+                      tooltip: `Copy signal data JSON for the preset "${currPresetKey()}"`,
+                    },
+                    edit: {
+                      name: "✎ Edit preset",
+                      tooltip: disabled ? "Cannot edit built-in presets" : `Edit preset "${currPresetKey()}"`,
+                      disabled,
+                    },
+                    delete: {
+                      name: "✕ Delete preset",
+                      tooltip: disabled ? "Cannot delete built-in presets" : `Delete preset "${currPresetKey()}"`,
+                      disabled,
+                    },
+                  };
+                })()}
+                onChange={(v) => {
+                  if (v === "copy") {
+                    refs.formExtraction.show(currPreset(), { kind: "copy", name: currPresetKey()! });
+                  } else if (v === "edit") {
+                    refs.formExtraction.show(currPreset(), { kind: "edit", name: currPresetKey()! });
+                  } else if (v === "delete") {
+                    refs.dialogDelete.show();
+                  }
+                }}
+              />
+            </div>
           )}
         </Show>
       </div>

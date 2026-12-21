@@ -1,3 +1,4 @@
+import { createImperative } from "@/utils.ts";
 import { createSignal, For, onSettled, type Ref } from "solid-js";
 
 export interface FactorioToastArgs {
@@ -49,7 +50,7 @@ export default function FactorioToasts(props: FactorioToastsProps) {
     };
   });
 
-  (props.ref as Function)?.({ showToast });
+  createImperative(props, { showToast });
 
   return (
     <div ref={container} popover="manual" class="fixed select-none">

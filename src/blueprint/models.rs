@@ -197,7 +197,6 @@ pub struct BlueprintDeciderCombinatorEntity {
     pub position:      DVec2,
     pub conditions:    Box<[DeciderCombinatorCondition]>,
     pub indices:       Box<[(usize, i32)]>,
-    pub signal_list:   RC<[Box<[u8]>]>,
 }
 impl BlueprintDeciderCombinatorEntity {
     #[inline]
@@ -207,7 +206,7 @@ impl BlueprintDeciderCombinatorEntity {
 
     #[inline]
     #[allow(clippy::unwrap_used, reason = "Convenience")]
-    pub fn serialize_to_json_bytes(&self, buffer: &mut Vec<u8>) {
+    pub fn serialize_to_json_bytes(&self, buffer: &mut Vec<u8>, signal_data: &SignalData) {
         let mut itoa_buf = itoa::Buffer::new();
         let mut ryu_buf = ryu::Buffer::new();
 
@@ -244,7 +243,7 @@ impl BlueprintDeciderCombinatorEntity {
                     buffer.extend_from_slice(b"{\"signal\":");
                 }
 
-                buffer.extend_from_slice(&self.signal_list[indice]);
+                buffer.extend_from_slice(signal_data[indice].json.as_bytes());
                 buffer.extend_from_slice(br#","copy_count_from_input":false,"constant":"#);
                 buffer.extend_from_slice(itoa_buf.format(constant).as_bytes());
             }

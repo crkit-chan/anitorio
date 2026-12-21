@@ -1,5 +1,5 @@
 import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify } from "@/utils.ts";
-import type { VideoWorkerResponse } from "@/videoWorker.ts";
+import type { VideoWorkerResponse } from "@/workers/videoWorker";
 import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -14,6 +14,10 @@ let writerPort: MessagePort;
 export interface ColorCounts extends Omit<SetColorCountsArgs, "colors" | "counts"> {
   colorCounts: { color: number; count: bigint }[];
 }
+
+/**
+ * Deserializes binary color count data from Rust.
+ */
 function restoreColorCounts({ colors, counts, ...rest }: SetColorCountsArgs): ColorCounts {
   if (colors.byteLength / 4 !== counts.byteLength / 16) throw new RangeError("Mismatched color and count lengths");
 
@@ -24,8 +28,8 @@ function restoreColorCounts({ colors, counts, ...rest }: SetColorCountsArgs): Co
     const countOffset = i * 16;
 
     colorCounts.push({
-      color: colors.getUint32(colorOffset),
-      count: (counts.getBigUint64(countOffset + 8, true) << 64n) | counts.getBigUint64(countOffset, true),
+      color: colors.getUint32(colorOffset), // u32
+      count: (counts.getBigUint64(countOffset + 8, true) << 64n) | counts.getBigUint64(countOffset, true), // u128
     });
   }
 
@@ -35,6 +39,7 @@ function restoreColorCounts({ colors, counts, ...rest }: SetColorCountsArgs): Co
 let nextRequestId = 0;
 const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
 
+/** Utility function for communicating with the video worker */
 function videoRequest<T = any>(type: string, data?: unknown, transfer: Transferable[] = []): Promise<[T, Transferable[]]> {
   const id = nextRequestId++;
   return new Promise((resolve, reject) => {
@@ -43,11 +48,13 @@ function videoRequest<T = any>(type: string, data?: unknown, transfer: Transfera
   });
 }
 
+// Initialise listners
 scope.onmessage = (evt) => {
   if (evt.data.ports) ({ appPort, videoPort, writerPort } = evt.data.ports);
   else if (evt.data === "start") main();
 };
 
+/** Dev-mode Abort flag that stops the previous generation request on a HMR (hot module reload) code change */
 let __ABORT__: any = null;
 
 async function main() {
@@ -62,13 +69,12 @@ async function main() {
   wasmReadyPromises.init = (async () => {
     if (wasm) return;
 
-    setInterval(() => {
+    // Update the WASM memory usage
+    requestAnimationFrame(() => {
       const bytes = wasm?.memory.buffer.byteLength ?? 0;
-      const wasmMemoryUsage = { bytes };
-
+      prevMemoryUsage !== bytes && appPort.postMessage({ wasmMemoryUsage: { bytes } });
       prevMemoryUsage = bytes;
-      appPort.postMessage({ wasmMemoryUsage });
-    }, 50);
+    });
 
     const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@anitorio_wasm");
 
@@ -153,7 +159,7 @@ async function main() {
   appPort.onmessage = async (evt) => {
     await wasmReadyPromises.init;
 
-    const { init_rayon, run_blueprint, set_signal_data } = await import("@anitorio_wasm");
+    const { init_rayon, run_blueprint, set_signal_data, set_signal_data_args } = await import("@anitorio_wasm");
 
     if (evt.data.nThreads) {
       wasmReadyPromises.initThreads ??= (async () => {
@@ -323,7 +329,13 @@ async function main() {
               targetFps = currFps;
             }
 
-            const buf = isInstanceOf(inBuffer.buffer, SharedArrayBuffer) ? inBuffer : new Uint8Array(inBuffer.byteLength);
+            // If the WASM memory is not a SharedArrayBuffer, we will need a temporary intermediate buffer
+            // We'll send that buffer to the video worker, and then we'll write from that buffer into WASM memory.
+            // Otherwise the video worker can directly write into the SharedArrayBuffer
+            const useProxyBuf = !isInstanceOf(inBuffer.buffer, () => SharedArrayBuffer);
+            const buf = useProxyBuf ? new Uint8Array(inBuffer.byteLength) : inBuffer;
+
+            // Request the next frame from the video worker.
             const [result, transfer] = await videoRequest<{ isFinished: boolean; timestamp?: number; duration?: number }>(
               "get-frame",
               {
@@ -335,15 +347,12 @@ async function main() {
                 len: buf.byteLength,
                 dimensions,
               },
-              isInstanceOf(buf.buffer, SharedArrayBuffer) ? [] : [buf.buffer],
+              useProxyBuf ? [buf.buffer] : [],
             );
 
-            if (!isInstanceOf(buf.buffer, SharedArrayBuffer)) {
-              // throw new TypeError(`Expected transfer to be ArrayBuffer, got "${transfer[0]}"`);
-
-              if (transfer[0] instanceof ArrayBuffer) {
-                new Uint8Array(inBuffer.buffer, inBuffer.byteOffset, inBuffer.byteLength).set(new Uint8Array(transfer[0]));
-              }
+            if (useProxyBuf && transfer[0] instanceof ArrayBuffer) {
+              // Set the target slice of WASM linear memory to the image data buffer
+              new Uint8Array(inBuffer.buffer, inBuffer.byteOffset, inBuffer.byteLength).set(new Uint8Array(transfer[0]));
             }
 
             if (result.isFinished) return { isFinished: true };
@@ -382,8 +391,10 @@ async function main() {
       } finally {
         await videoRequest("dispose");
       }
-    } else if (evt.data.signalPresetRaw) {
-      set_signal_data(evt.data.signalPresetRaw);
+    } else if (evt.data.signalPreset) {
+      const { args, raw } = evt.data.signalPreset;
+      raw && set_signal_data(raw);
+      args && set_signal_data_args(args);
     } else if (evt.data === "app-reload") {
       __ABORT__ = true;
     } else {

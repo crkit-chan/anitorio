@@ -1,4 +1,4 @@
-import { type ComputeFunction, createEffect, createSignal, type MemoOptions, onSettled, type Signal, type SignalOptions } from "solid-js";
+import { createEffect, createSignal, onSettled, type Ref } from "solid-js";
 
 export const ArrayBufferCls = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? SharedArrayBuffer : ArrayBuffer;
 export type ArrayBufferCls = ArrayBuffer | SharedArrayBuffer;
@@ -7,8 +7,29 @@ export type ArrayBufferCls = ArrayBuffer | SharedArrayBuffer;
  *
  * Use with caution, may not always hold true at runtime.
  */
-export function keyIn<T>(key: any, obj: T): key is keyof T {
-  return key in (obj as any);
+export function keyIn<T extends object>(key: string | number | symbol, obj: T): key is keyof T {
+  return key in obj;
+}
+
+/** Performs a shallow check on every item in the array. */
+export function arraysEqual<T>(a: readonly T[], b: readonly T[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export function createImperative<T>(props: { ref?: Ref<T> }, value: T) {
+  assignRef(props.ref, value);
+}
+
+export function assignRef<T>(ref: Ref<T>, value: T) {
+  if (Array.isArray(ref)) {
+    for (const r of ref) assignRef(r, value);
+  } else if (typeof ref === "function") {
+    (ref as (val: T) => void)(value);
+  }
 }
 
 type OmitIfEmptyResult<T> = T extends unknown
@@ -64,7 +85,7 @@ type OmitIfEmptyResult<T> = T extends unknown
  * ```
  */
 export function omitIfEmpty<T>(x: T): OmitIfEmptyResult<T> {
-  return ((x as any)?.length ? x : undefined) as any;
+  return ((x as { length?: unknown })?.length ? x : undefined) as OmitIfEmptyResult<T>;
 }
 
 /**
@@ -88,16 +109,29 @@ export type IsTruthy<T> =
           ? true
           : TNe<T, NumberConstants.NAN>;
 
-export function preventDefault<T extends Event>(fn: (e: T) => void) {
+/**
+ * Returns a function that calls `preventDefault()` on the given `Event`, then invokes the given function with the event.
+ */
+export function preventDefault<T extends Event>(fn: (e: T) => void, stopPropagation = false) {
   return (e: T) => {
     e.preventDefault();
+    stopPropagation && e.stopPropagation();
     return fn(e);
   };
 }
 
-export function isInstanceOf<T extends abstract new (...args: any[]) => any>(obj: unknown, cls: T | undefined): obj is InstanceType<T> {
-  return typeof cls !== "undefined" && obj instanceof cls;
+export function isInstanceOf<T extends abstract new (...args: any[]) => any>(
+  obj: unknown,
+  cls: () => T | undefined,
+): obj is InstanceType<T> {
+  try {
+    const c = cls();
+    return typeof c !== "undefined" && obj instanceof c;
+  } catch {
+    return false;
+  }
 }
+
 export function formatDuration(totalMs: number, { format = "number" }: { format?: "number" | "hms" } = {}): string {
   const totalSeconds = Math.floor(totalMs / 1000);
 
@@ -255,11 +289,11 @@ export function maybeToEntries<T>(
 }
 
 export function useLocalStorageJSON<T>(key: string, initialValue: Exclude<T, Function>) {
-  const value = createValue(initialValue);
+  const [value, setValue] = createSignal(initialValue);
 
   onSettled(() => {
     const item = localStorage.getItem(key);
-    item && value.set(JSON.parse(item));
+    item && setValue(JSON.parse(item));
   });
   createEffect(
     () => JSON.stringify(value()),
@@ -268,20 +302,8 @@ export function useLocalStorageJSON<T>(key: string, initialValue: Exclude<T, Fun
     },
   );
 
-  return value;
+  return [value, setValue];
 }
-
-type CreateValueResult<T> = Signal<T>[0] & { set: Signal<T>[1] };
-
-export const createValue = ((...args: unknown[]) => {
-  const [get, set] = (createSignal as (...args: any[]) => Signal<any>)(...args);
-  return Object.assign(get, { set });
-}) as {
-  <T>(): CreateValueResult<T | undefined>;
-  <T>(value: Exclude<T, Function>, options?: SignalOptions<T>): CreateValueResult<T>;
-  <T>(fn: ComputeFunction<NoInfer<T>, T>, options: SignalOptions<T> & MemoOptions<T> & { loadingValue: T }): CreateValueResult<T>;
-  <T>(fn: ComputeFunction<undefined | NoInfer<T>, T>, options?: SignalOptions<T> & MemoOptions<T>): CreateValueResult<T>;
-};
 
 export function resizeDimensions<T extends number[]>(
   dim: T,

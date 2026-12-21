@@ -36,13 +36,15 @@ pub struct BlueprintArgs {
     pub signal_sorting:          SignalSorting,
     pub streaming_download:      bool,
     #[tsify(type = "Record<string, SignalID>")]
-    pub timing_signals:          BTreeMap<String, RC<SignalID>>,
+    pub timing_signals:          TimingSignals,
 }
 impl BlueprintArgs {
     pub const fn uses_threads(&self) -> bool {
         self.n_threads > 1
     }
 }
+
+pub type TimingSignals = BTreeMap<String, RC<SignalID>>;
 
 #[derive(Tsify, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

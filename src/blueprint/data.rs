@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::str;
 
 use indexmap::IndexSet;
 use json_cursor::{Cursor, opts};
@@ -9,9 +10,18 @@ use crate::prelude::*;
 
 const OPTS: u128 = opts::NO_CHECK | opts::NO_WHITESPACE;
 
+pub type SignalData = Box<[SignalDataEntry]>;
+pub struct SignalDataEntry {
+    pub json:   Box<str>,
+    pub signal: RC<SignalID>,
+}
+
 type FixedState = foldhash::fast::FixedState;
 type InternedStrings = HashSet<RC<str>, FixedState>;
 type SignalRepr = (RC<str>, RC<str>);
+
+#[thread_local]
+static SIGNAL_DATA: RefCell<Option<SignalDataCache>> = RefCell::new(None);
 
 #[thread_local]
 static PROTOTYPE_DATA: RefCell<PrototypeData> = RefCell::new(PrototypeData {
@@ -19,6 +29,19 @@ static PROTOTYPE_DATA: RefCell<PrototypeData> = RefCell::new(PrototypeData {
     electric_poles:    Vec::new(),
     signals:           IndexSet::with_hasher(FixedState::with_seed(0)),
 });
+
+struct SignalDataCache {
+    prev_args:   SignalDataCacheArgs,
+    signal_data: SignalData,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, tsify::Tsify, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignalDataCacheArgs {
+    mode:           Mode,
+    signal_sorting: SignalSorting,
+    timing_signals: TimingSignals,
+}
 
 #[derive(Clone)]
 pub struct ElectricPoleSupplyAreaDistancePrototypeData {
@@ -186,6 +209,8 @@ unsafe fn parse_electric_pole(
 
 #[crate::perf("Populate prototype data")]
 pub fn load_data(data_json: &[u8]) -> Result<(), JsError> {
+    SIGNAL_DATA.replace(None); // Clear previous signal data
+
     let mut data = PROTOTYPE_DATA.borrow_mut();
 
     data.blacklist_signals.clear();
@@ -292,4 +317,63 @@ pub fn load_data(data_json: &[u8]) -> Result<(), JsError> {
 pub fn with_prototype_data<R>(f: impl FnOnce(&PrototypeData) -> R) -> R {
     let data = PROTOTYPE_DATA.borrow();
     f(&data)
+}
+
+#[inline]
+#[allow(clippy::expect_used, reason = "Utility, should throw")]
+pub fn with_signal_data<R>(f: impl FnOnce(&SignalData) -> R) -> R {
+    let data = SIGNAL_DATA.borrow();
+    f(&data.as_ref().expect("No signal data!").signal_data)
+}
+
+pub fn init_signal_data(args: SignalDataCacheArgs) -> Result<(), JsError> {
+    if SIGNAL_DATA.borrow().as_ref().is_some_and(|v| v.prev_args == args) {
+        return Ok(());
+    }
+
+    let SignalDataCacheArgs { mode, signal_sorting, timing_signals } = args.clone();
+    let mut signals: Box<_> = with_prototype_data(|data| {
+        let mut blacklisted_sigs = data.blacklist_signals.clone();
+
+        if !matches!(
+            mode,
+            Mode::LampGrid | Mode::Lamps | Mode::Static { timer: false, .. }
+        ) {
+            blacklisted_sigs.extend(timing_signals.into_values());
+        }
+
+        let filtered = data.signals.iter().filter(|&v| !blacklisted_sigs.contains(v));
+        Ok::<_, JsError>(filtered.cloned().collect())
+    })?;
+
+    match signal_sorting {
+        // Only sort by name (compressor really likes this)
+        SignalSorting::Compression => {
+            signals.sort_by(|a, b| a.type_.cmp(&b.type_).then_with(|| a.name.cmp(&b.name)));
+            signals.sort_by_key(|s| s.type_.len());
+        },
+        // Sort by total length of the type + name + quality (actual smallest JSON)
+        SignalSorting::Json => signals.sort_by_key(|s| {
+            (match s.quality.as_ref() {
+                DEFAULT_QUALITY => 0,
+                q => q.len() + const { r#""quality":"","#.len() },
+            }) + (match s.type_.as_ref() {
+                DEFAULT_SIGNAL_TYPE => 0,
+                t => t.len() + const { r#""type":"","#.len() },
+            }) + s.name.len()
+        }),
+        _ => {},
+    }
+    signals.sort_by_key(|s| s.name.contains("parameter")); // Push "parameter" signals to end
+
+    let signal_data = (signals.into_iter().map(|signal| SignalDataEntry {
+        // SAFETY: Valid JSON = Valid UTF8
+        json: unsafe { str::from_boxed_utf8_unchecked(signal.serialize_to_json_bytes().into()) },
+        signal,
+    }))
+    .collect();
+
+    SIGNAL_DATA.replace(Some(SignalDataCache { signal_data, prev_args: args }));
+
+    Ok(())
 }

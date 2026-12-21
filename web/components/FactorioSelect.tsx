@@ -2,7 +2,7 @@ import FactorioTooltip from "@/components/FactorioTooltip.tsx";
 import type { FormElementValue } from "@/types.ts";
 import { maybeToEntries, toAria } from "@/utils.ts";
 import type { JSX } from "@solidjs/web/jsx-runtime";
-import { createEffect, createMemo, createSignal, For, Loading, Show } from "solid-js";
+import { createEffect, createMemo, For, Loading, Show } from "solid-js";
 
 export type SelectOption = { name: string; disabled?: boolean; tooltip?: string };
 export interface FactorioSelectProps extends Omit<JSX.SelectHTMLAttributes<HTMLSelectElement>, "onChange"> {
@@ -23,8 +23,14 @@ export default function FactorioSelect(props: FactorioSelectProps) {
     const { formArgs, key, name, disabled, onChange, options, tooltip, splash, ref, ...rest } = props;
     return rest;
   });
-  const currValue = () => (props.customTitle ? null : props.initialValue);
-  const [selectTitle, setSelectTitle] = createSignal<string>();
+  const currValue = createMemo(() => (props.customTitle ? null : props.initialValue));
+  const selectTitle = createMemo(() => {
+    const option = maybeToEntries(props.options).find(([k]) => k === currValue());
+    if (!option) return;
+
+    const [, info] = option;
+    return typeof info === "string" ? props.tooltip : `${props.tooltip}\n\n${info.name}: ${info.tooltip}`;
+  });
 
   function handleChange(e: Event & { currentTarget: HTMLSelectElement }) {
     props.onChange(e.currentTarget.value);
@@ -33,22 +39,6 @@ export default function FactorioSelect(props: FactorioSelectProps) {
       e.currentTarget.value = ""; // Reset to allow clicking on same button
     }
   }
-
-  createEffect(
-    () => ({ currValue: currValue(), options: props.options, tooltip: props.tooltip }),
-    ({ currValue, options, tooltip }) => {
-      const option = maybeToEntries(options).find(([k]) => k === currValue);
-      if (!option) return;
-
-      const [, info] = option;
-
-      if (typeof info === "string") {
-        setSelectTitle(tooltip);
-      } else {
-        setSelectTitle(`${tooltip}\n\n${info.name}: ${info.tooltip}`);
-      }
-    },
-  );
 
   createEffect(
     () => props.customTitle,

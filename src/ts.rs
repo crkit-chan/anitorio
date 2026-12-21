@@ -41,7 +41,7 @@ impl<T: DeserializeOwned> TsIntoRust<T> {
 
     pub fn new(value: &T) -> Result<Self, JsError>
     where T: tsify::Tsify + Serialize {
-        let value = value.into_js()?.into();
+        let value = serde_wasm_bindgen::to_value(value)?;
         Ok(Self { value, _marker: std::marker::PhantomData })
     }
 }

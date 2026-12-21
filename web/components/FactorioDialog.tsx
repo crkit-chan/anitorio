@@ -1,3 +1,4 @@
+import { createImperative } from "@/utils.ts";
 import type { JSX } from "@solidjs/web/jsx-runtime";
 import { createContext, createEffect, createSignal } from "solid-js";
 
@@ -34,16 +35,18 @@ export default function FactorioDialog(props: FactorioDialogProps) {
   function show() {
     setIsOpen(true);
   }
-
   function hide() {
     setIsOpen(false);
   }
-
   function toggle() {
     setIsOpen((v) => !v);
   }
+  function handleClose() {
+    setIsOpen(false);
+    props.onClose?.();
+  }
 
-  (props.ref as (api: FactorioDialogApi) => void)?.({ hide, isOpen, setIsOpen, show, toggle });
+  createImperative(props, { hide, isOpen, setIsOpen, show, toggle });
 
   createEffect(isOpen, (open) => {
     if (open) {
@@ -54,15 +57,10 @@ export default function FactorioDialog(props: FactorioDialogProps) {
     }
   });
 
-  function handleClose() {
-    setIsOpen(false);
-    props.onClose?.();
-  }
-
   createEffect(
     () => props.open,
     (open) => {
-      open === !!open && setIsOpen(open);
+      open !== undefined && setIsOpen(open);
     },
   );
 

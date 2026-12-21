@@ -1,15 +1,41 @@
-import { ArrayBufferCls, isInstanceOf } from "@/utils.ts";
+import { isInstanceOf, type ArrayBufferCls } from "@/utils.ts";
 import type { UVec2 } from "@anitorio_wasm";
 import type { InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
 
-const scope = self as unknown as DedicatedWorkerGlobalScope;
+const scope = self as DedicatedWorkerGlobalScope;
 const DEFAULT_MAX_BUFFERED_FRAMES = 4;
+const RESIZE_WORKER_COUNT = 2;
 
 let hasHevcDecoder = false;
 let wasmPort: MessagePort;
 
-let resizeCanvas: OffscreenCanvas | null = null;
-let resizeContext: OffscreenCanvasRenderingContext2D | null = null;
+const timings: Record<string, Timing> = {};
+
+const resizeSlots: ResizeSlot[] = [];
+const resizeQueue: ResizeTask[] = [];
+const resizePromises = new Map<number, Promise<ArrayBuffer>>();
+
+let resizeConfig: ResizeConfig | null = null;
+let resizeGeneration = 0;
+
+type ResizeConfig = {
+  width: number;
+  height: number;
+  highQuality: boolean;
+};
+
+type ResizeTask = {
+  index: number;
+  generation: number;
+  frame: VideoFrame;
+  resolve(pixels: ArrayBuffer): void;
+  reject(error: Error): void;
+};
+
+type ResizeSlot = {
+  worker: Worker;
+  task: ResizeTask | null;
+};
 
 export type VideoWorkerInitRequest = {
   dimensions: UVec2;
@@ -64,25 +90,153 @@ type Timing = {
   total: number;
 };
 
-const timings: Record<string, Timing> = {};
+function ensureResizeWorkers() {
+  while (resizeSlots.length < RESIZE_WORKER_COUNT) {
+    const slot: ResizeSlot = {
+      worker: new Worker(new URL("./resizeWorker.ts", import.meta.url), { type: "module" }),
+      task: null,
+    };
 
-function recordTiming(name: string, start: number) {
-  const elapsed = performance.now() - start;
-  const timing = (timings[name] ??= { count: 0, total: 0, max: 0 });
+    slot.worker.onmessage = ({ data }) => {
+      const task = slot.task;
+      if (!task) return;
 
-  timing.count++;
-  timing.total += elapsed;
-  timing.max = Math.max(timing.max, elapsed);
+      slot.task = null;
+
+      if (task.generation !== resizeGeneration) {
+        pumpResizeQueue();
+        return;
+      }
+
+      data.error ? task.reject(new Error(data.error)) : task.resolve(data.pixels);
+      pumpResizeQueue();
+    };
+
+    slot.worker.onerror = (event) => {
+      const task = slot.task;
+      slot.task = null;
+
+      console.warn(event);
+
+      task?.reject(new Error(event.message || "Resize worker failed"));
+
+      pumpResizeQueue();
+    };
+
+    resizeSlots.push(slot);
+  }
 }
+
+function pumpResizeQueue() {
+  for (const slot of resizeSlots) {
+    if (slot.task || resizeQueue.length === 0) continue;
+
+    const task = resizeQueue.shift()!;
+
+    if (task.generation !== resizeGeneration) {
+      task.frame.close();
+      task.reject(new Error("Resize task cancelled"));
+      continue;
+    }
+
+    const taskConfig = (() => {
+      const { frame, generation, index } = task;
+      return { frame, generation, index };
+    })();
+
+    slot.task = task;
+    slot.worker.postMessage({ ...resizeConfig!, ...taskConfig, type: "resize" }, [task.frame]);
+  }
+}
+
+function enqueueResize(index: number) {
+  if (!resizeConfig || resizePromises.has(index)) return;
+
+  const cached = frames.get(index);
+  if (!cached) return;
+
+  ensureResizeWorkers();
+
+  const frame = cached.sample.toVideoFrame();
+
+  let resolve!: (pixels: ArrayBuffer) => void;
+  let reject!: (error: Error) => void;
+
+  const promise = new Promise<ArrayBuffer>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  // Prefetched jobs can fail before getFrame awaits them.
+  void promise.catch(() => {});
+  resizePromises.set(index, promise);
+  resizeQueue.push({ index, generation: resizeGeneration, frame, resolve, reject });
+
+  pumpResizeQueue();
+}
+
+async function getResizedPixels(index: number): Promise<ArrayBuffer> {
+  enqueueResize(index);
+
+  const promise = resizePromises.get(index);
+  if (!promise) throw new Error(`Could not queue resize for frame ${index}`);
+  return promise;
+}
+
+function configureResizePool(config: ResizeConfig) {
+  if (resizeConfig?.width === config.width && resizeConfig?.height === config.height && resizeConfig?.highQuality === config.highQuality)
+    return;
+
+  clearResizeTasks();
+  resizeConfig = config;
+
+  // Frames may already have been produced before configuration.
+  for (const index of frames.keys()) {
+    enqueueResize(index);
+  }
+}
+
+function clearResizeTasks() {
+  resizeGeneration++;
+
+  for (const task of resizeQueue.splice(0)) {
+    task.frame.close();
+    task.reject(new Error("Resize task cancelled"));
+  }
+
+  for (const slot of resizeSlots) {
+    // In-flight frames have been transferred. The worker owns them.
+    slot.task?.reject(new Error("Resize task cancelled"));
+  }
+  resizePromises.clear();
+}
+
+function disposeResizePool() {
+  clearResizeTasks();
+
+  for (const slot of resizeSlots) {
+    slot.worker.terminate();
+  }
+
+  resizeSlots.length = 0;
+  resizeConfig = null;
+}
+
+const recordTiming = import.meta.env.DEV
+  ? (name: string, start: number) => {
+      const elapsed = performance.now() - start;
+      const timing = (timings[name] ??= { count: 0, total: 0, max: 0 });
+
+      timing.count++;
+      timing.total += elapsed;
+      timing.max = Math.max(timing.max, elapsed);
+    }
+  : () => {};
 
 function setTargetFps(targetFps: number) {
   if (!state) throw new Error("Video worker is not initialized");
-  if (!Number.isFinite(targetFps) || targetFps <= 0) {
-    throw new Error("Invalid target FPS");
-  }
-
+  if (!Number.isFinite(targetFps) || targetFps <= 0) throw new Error("Invalid target FPS");
   state.targetFps = targetFps;
-
   return { targetFps };
 }
 
@@ -145,7 +299,6 @@ async function advanceSample(samples: AsyncGenerator<VideoSample>): Promise<bool
       finished = true;
       return false;
     }
-
     return true;
   } finally {
     recordTiming("samples.next()", start);
@@ -170,7 +323,6 @@ export async function getVideoTrack(file: Blob): Promise<InputVideoTrack> {
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error("No video track found");
-
     return { input, track };
   }
 
@@ -230,7 +382,9 @@ async function initialize(data: VideoWorkerInitRequest) {
 
   // Start decoding immediately, without blocking initialization.
   void produceFrames();
-  return { duration, dimensions, targetFps, maxBufferedFrames: state.maxBufferedFrames, totalFrames: Math.ceil(duration * targetFps) };
+
+  const totalFrames = Math.ceil(duration * targetFps);
+  return { duration, dimensions, targetFps, maxBufferedFrames: state.maxBufferedFrames, totalFrames };
 }
 
 /**
@@ -258,9 +412,10 @@ async function produceFrames() {
 
       if (finished || !currentSample) break;
 
+      const index = nextFrameIdx;
       const cloneStart = performance.now();
 
-      frames.set(nextFrameIdx, {
+      frames.set(index, {
         sample: currentSample.clone(),
         timestamp: targetTimestamp,
         duration: Math.min(1 / state.targetFps, duration - targetTimestamp),
@@ -269,6 +424,8 @@ async function produceFrames() {
       recordTiming("sample.clone()", cloneStart);
 
       nextFrameIdx++;
+
+      enqueueResize(index); // Start resizing without waiting for it to finish.
       notifyWaiters();
     }
   } catch (error) {
@@ -322,47 +479,16 @@ async function getFrame(data: VideoWorkerGetFrameRequest) {
     const [width, height] = data.dimensions;
     const requiredBytes = width * height * 4;
     if (data.len < requiredBytes) throw new RangeError(`Input buffer too small: ${data.len} < ${requiredBytes}`);
-    if (!resizeCanvas || !resizeContext) throw new Error("Resize canvas is not initialized");
-    if (isInstanceOf(data.memory, SharedArrayBuffer) && (data.ptr < 0 || data.ptr + requiredBytes > data.memory.byteLength))
-      throw new RangeError("Input buffer is outside WASM memory");
 
-    // Allow dimensions to differ between requests.
-    if (resizeCanvas.width !== width || resizeCanvas.height !== height) {
-      resizeCanvas.width = width;
-      resizeCanvas.height = height;
-    }
+    configureResizePool({ width, height, highQuality: data.highQualityResampling === true });
 
-    const frameStart = performance.now();
-    const videoFrame = frame.sample.toVideoFrame();
-    recordTiming("sample.toVideoFrame()", frameStart);
+    const pixels = await getResizedPixels(data.index);
+    new Uint8Array(data.memory, data.ptr, requiredBytes).set(new Uint8Array(pixels));
 
-    try {
-      const drawStart = performance.now();
+    resizePromises.delete(data.index);
 
-      if (data.highQualityResampling !== null || data.highQualityResampling !== undefined) {
-        const { highQualityResampling: imageSmoothingEnabled } = data;
-        if (resizeContext.imageSmoothingEnabled !== imageSmoothingEnabled) {
-          Object.assign(resizeContext, { imageSmoothingEnabled });
-        }
-      }
-      resizeContext.drawImage(videoFrame, 0, 0, width, height);
-
-      recordTiming("Canvas resize", drawStart);
-
-      const readStart = performance.now();
-      const pixels = resizeContext.getImageData(0, 0, width, height, { colorSpace: "srgb", pixelFormat: "rgba-unorm8" }).data;
-      recordTiming("Canvas readback", readStart);
-
-      const copyStart = performance.now();
-      new Uint8Array(data.memory, data.ptr, requiredBytes).set(pixels);
-
-      recordTiming("WASM buffer copy", copyStart);
-    } finally {
-      videoFrame.close();
-
-      if (!isInstanceOf(data.memory, SharedArrayBuffer)) {
-        transfer.push(data.memory);
-      }
+    if (!isInstanceOf(data.memory, () => SharedArrayBuffer)) {
+      transfer.push(data.memory);
     }
 
     outstandingFrameIdx = data.index;
@@ -401,6 +527,7 @@ async function dispose() {
 
   notifyWaiters();
   clearFrames();
+  disposeResizePool();
 
   try {
     await state?.samples.return(undefined);
@@ -430,6 +557,7 @@ async function reset() {
 
   // Release all existing samples.
   clearFrames();
+  clearResizeTasks();
 
   currentSample?.close();
   currentSample = null;
@@ -461,10 +589,6 @@ async function handleRequest(request: VideoWorkerRequest) {
 
   async function handle() {
     try {
-      if (request.type === "canvas") {
-        resizeCanvas = request.data.canvas;
-        resizeContext = resizeCanvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true });
-      }
       if (request.type === "get-frame") {
         if (request.data.consumedIndex !== undefined) {
           frameConsumed(request.data.consumedIndex);
@@ -483,7 +607,7 @@ async function handleRequest(request: VideoWorkerRequest) {
         recordTiming("get-frame handler", start);
 
         if (request.data.index % 120 === 119) {
-          // logTimings();
+          logTimings();
         }
       }
     }

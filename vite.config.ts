@@ -43,7 +43,13 @@ export default defineConfig(async ({ command }) => {
     plugins: [
       pxToSpacing(),
       tailwindcss(),
-      solid(),
+      solid({
+        solid: {
+          sourceNames: {
+            primitives: true,
+          },
+        },
+      }),
       viteStaticCopy({
         targets: [
           { src: "robots.txt", dest: "." },

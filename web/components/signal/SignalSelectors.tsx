@@ -1,27 +1,26 @@
 import FactorioTooltip from "@/components/FactorioTooltip.tsx";
 import type { SignalData } from "@/data.ts";
-import { formatJson } from "@/jsonUtil.ts";
 import type { SignalID } from "@anitorio_wasm";
-import { createMemo, For, Show, type Signal } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { SignalSelector } from "./SignalSelector.tsx";
 
 export const SIGNAL_SELECTOR_KEYS = Object.freeze(["f", "p", "s", "t"] as const);
 export type TimingSignals = Record<(typeof SIGNAL_SELECTOR_KEYS)[number], SignalID>;
 
 export interface SignalSelectorsProps {
-  onChange: Signal<TimingSignals>[1];
+  onChange(value: TimingSignals): void;
   signalData: SignalData;
   value: TimingSignals;
 }
 export default function SignalSelectors(props: SignalSelectorsProps) {
+  const [showDatalist, setShowDatalist] = createSignal(false);
+
   const allowedTypeMap = createMemo(() => {
-    const sigs = props.signalData.signals;
-    const typeMap = new Map<string, string[]>();
-    for (const s of sigs) {
-      typeMap.set(s.type, typeMap.get(s.type) ?? []);
-      typeMap.get(s.type)!.push(s.name);
+    const typeMap: Record<string, string[]> = Object.create(null);
+    for (const { type, name } of props.signalData.signals) {
+      (typeMap[type] ??= []).push(name);
     }
-    return typeMap;
+    return Object.freeze(typeMap);
   });
 
   function hasSignal(key: string, signal: SignalID) {
@@ -32,12 +31,12 @@ export default function SignalSelectors(props: SignalSelectorsProps) {
   return (
     <Show when={allowedTypeMap()}>
       {(allowedTypeMap) => (
-        <div class="w-full space-evenly flex flex-col gap-1">
-          <datalist id="signals">
-            <For each={Array.from(allowedTypeMap().entries())}>
-              {([k, v]) => <For each={v}>{(v) => <option value={`${k}.${v}`} />}</For>}
-            </For>
-          </datalist>
+        <div class="w-full space-evenly flex flex-col gap-1" onFocusIn={() => setShowDatalist(true)}>
+          <Show when={showDatalist()}>
+            <datalist id="signals">
+              <For each={Object.entries(allowedTypeMap())}>{([k, v]) => <For each={v}>{(v) => <option value={`${k}.${v}`} />}</For>}</For>
+            </datalist>
+          </Show>
 
           <For each={SIGNAL_SELECTOR_KEYS}>
             {(key) => (
@@ -53,7 +52,7 @@ export default function SignalSelectors(props: SignalSelectorsProps) {
                         <div>
                           Used to internally time the blueprint. All timing signals must be unique.
                           <br />
-                          <code>{formatJson(JSON.stringify(props.value[key]))}</code>
+                          <code>{JSON.stringify(props.value[key])}</code>
                         </div>
                       }
                       splash="Reserved for timing wires; data combinators will not use these signals."
@@ -63,7 +62,7 @@ export default function SignalSelectors(props: SignalSelectorsProps) {
 
                 <SignalSelector
                   hasSignal={(signal) => hasSignal(key, signal)}
-                  onChange={(v) => props.onChange((prev) => ({ ...prev, [key]: v }))}
+                  onChange={(v) => props.onChange({ ...props.value, [key]: v })}
                   value={() => props.value[key]}
                   signalData={props.signalData}
                   allowedTypeMap={allowedTypeMap()}

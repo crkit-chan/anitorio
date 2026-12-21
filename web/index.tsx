@@ -7,9 +7,42 @@ import { render } from "@solidjs/web";
 import { inject } from "@vercel/analytics";
 import { Errored, Show } from "solid-js";
 
-if (import.meta.env.DEV && false) {
+if (import.meta.env.DEV) {
   const { attribution } = await import("solid-js/attribution");
-  attribution.enable();
+  attribution.enable({
+    log: false,
+    checks: true,
+    stacks: true,
+
+    historyLimit: 10_000,
+
+    hotRuns: {
+      count: 10,
+      windowMs: 1_000,
+    },
+
+    hotTime: {
+      budgetMs: 1,
+      windowMs: 1_000,
+    },
+
+    wideDeps: 50,
+    fanOut: 50,
+
+    unstableMemos: 2,
+    holds: { infoMs: 10, warnMs: 20 },
+
+    wastedRecompute: {
+      minRuns: 3,
+      ratio: 0.5,
+      budgetMs: 1,
+      windowMs: 1_000,
+    },
+
+    waterfalls: {
+      minFlightMs: 1,
+    },
+  });
 }
 
 inject();
@@ -70,8 +103,8 @@ let state = { ...INITIAL_STATE };
 let downloadFrame!: HTMLIFrameElement;
 let downloadUrl: string | null = null;
 
-const videoWorker = new Worker(new URL("./videoWorker.js", import.meta.url), { type: "module", name: "anitorio-video" });
-const wasmWorker = new Worker(new URL("./wasmWorker.js", import.meta.url), { type: "module", name: "anitorio-wasm" });
+const videoWorker = new Worker(new URL("./workers/videoWorker.js", import.meta.url), { type: "module", name: "anitorio-video" });
+const wasmWorker = new Worker(new URL("./workers/wasmWorker.js", import.meta.url), { type: "module", name: "anitorio-wasm" });
 
 const appWorkerChannel = new MessageChannel();
 const wasmVideoChannel = new MessageChannel();

@@ -1,4 +1,4 @@
-import type { SignalPreset } from "@/data.ts";
+import type { SignalPreset, SignalPresetBundle } from "@/data.ts";
 import { BASE_URL, keyIn } from "@/utils.ts";
 
 const DB_VERSION = 3;
@@ -93,7 +93,7 @@ export async function addSignalPreset(name: string, preset: SignalPreset): Promi
     tx.onerror = () => reject(req.error);
   });
 }
-export async function getSignalPreset(name: string): Promise<{ preset: SignalPreset; raw: Uint8Array }> {
+export async function getSignalPreset(name: string): Promise<SignalPresetBundle> {
   if (keyIn(name, PRESET_MAP)) {
     const req = await fetch(PRESET_MAP[name].url);
     return { preset: await req.clone().json(), raw: await req.bytes() };

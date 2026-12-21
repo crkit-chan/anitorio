@@ -1,5 +1,6 @@
+import { createImperative } from "@/utils.ts";
 import type { JSX } from "@solidjs/web/jsx-runtime";
-import type { Ref } from "solid-js";
+import { type Ref } from "solid-js";
 
 export interface FactorioDialogDeleteApi {
   show(): void;
@@ -28,7 +29,7 @@ export default function FactorioDialogDelete(props: FactorioDialogDeleteProps) {
     refDialog.close();
   }
 
-  (props.ref as Function)?.({ show, hide });
+  createImperative(props, { show, hide });
 
   return (
     <dialog class="panel fixed max-w-100 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 backdrop:bg-black/60" ref={refDialog}>

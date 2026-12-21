@@ -1,3 +1,4 @@
+import { createImperative } from "@/utils.ts";
 import { createSignal, onSettled, type Ref } from "solid-js";
 
 const MEDIA = [
@@ -34,7 +35,8 @@ export default function Background(props: BackgroundProps) {
   const [imageURL, setImageURL] = createSignal<string>();
   const [imageVisible, setImageVisible] = createSignal(false);
 
-  let videos: HTMLVideoElement[] = [];
+  const videos: HTMLVideoElement[] = [];
+
   let currentIndex = -1;
   let currentSlot = 0;
   let busy = false;
@@ -167,11 +169,11 @@ export default function Background(props: BackgroundProps) {
     }
   }
 
-  (props.ref as Function)?.({
+  createImperative(props, {
     setImageURL(url) {
       url ? showCustomImage(url) : clearCustomImage();
     },
-  } satisfies BackgroundApi);
+  });
 
   onSettled(() => {
     const initialIndex = Math.floor(Math.random() * MEDIA.length);

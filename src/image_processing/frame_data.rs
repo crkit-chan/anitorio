@@ -200,7 +200,7 @@ impl<'a> FrameData<'a> {
         self
     }
 
-    #[crate::perf("FrameData::next()")]
+    #[crate::perf("__ FrameData::next()")]
     pub async fn next(&mut self) -> Result<Option<RC<image::DynamicImage>>, JsError> {
         let mut img: Option<RC<image::DynamicImage>> = None;
         let use_js_decode = matches!(self.decoder.state, FrameDecoderState::JsFrames { .. });
@@ -696,7 +696,7 @@ impl<'a> FrameDecoder<'a> {
         self.finished
     }
 
-    #[crate::perf("", false)]
+    #[crate::perf("")]
     async fn next_frame(&mut self) -> Result<Option<FrameWithTime>, JsError> {
         Ok(match self.state {
             FrameDecoderState::Frames(ref mut frames) => {
@@ -750,12 +750,15 @@ impl<'a> FrameDecoder<'a> {
                     high_quality_resampling: self.high_quality_resampling,
                     // SAFETY: Passes uninitialised memory. Safe as long as JS does not read the memory.
                     in_buffer:               unsafe {
-                        wasm_data_view_raw(in_buf.as_mut_ptr(), target_len)
+                        wasm_slice_raw(in_buf.as_mut_ptr(), target_len)
                     },
                     use_sparse_decoding:     self.use_sparse_decoding,
                     target_fps:              self.target_fps,
                 })?;
-                let result = get_next_frame.call_n((&js_args,))?.await?;
+                let result = #[crate::perf("next frame")]
+                {
+                    get_next_frame.call_n((&js_args,))?.await?
+                };
                 let info: JsVideoFrameData = serde_wasm_bindgen::from_value(result)?;
 
                 // SAFETY: Safe, JS has now written to it

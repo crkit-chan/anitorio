@@ -23,11 +23,12 @@ import {
   setInitialValues,
   SHOW_ADVANCED_KEY,
   type FormArgs,
-  type SignalPreset,
+  type SignalPresetBundle,
 } from "@/data.ts";
 import { loadFileDB, saveFileDB } from "@/db.ts";
 import {
   ArrayBufferCls,
+  arraysEqual,
   formatDuration,
   formatFileSize,
   kebabCaseToSentenceCase,
@@ -36,8 +37,8 @@ import {
   useErrM,
   useLocalStorageJSON,
 } from "@/utils.ts";
-import type { ColorCounts } from "@/wasmWorker.ts";
-import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate } from "@anitorio_wasm";
+import type { ColorCounts } from "@/workers/wasmWorker";
+import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show } from "solid-js";
 
 export interface AppApi {
@@ -58,8 +59,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [blueprintMetadata, setBlueprintMetadata] = createSignal<object>();
   const [colorCounts, setColorCounts] = createSignal<ColorCounts>();
   const [currFile, setCurrFile] = createSignal<File>();
-  const [dialogAdvanced, setDialogAdvanced] = createSignal<FactorioDialogApi | null>(null, { ownedWrite: true });
-  const [dimensions, setDimensions] = createSignal([0, 0]);
+  const [dimensions, setDimensions] = createSignal<[number, number]>([0, 0], { equals: arraysEqual });
   const [downloadUrl, setDownloadUrl] = createSignal<string>();
   const [formData, setFormData] = createStore(getInitialValues());
   const [imageData, setImageData] = createSignal<ImageData>();
@@ -71,8 +71,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [isStaticImage, setIsStaticImage] = createSignal(false);
   const [lampProgressPercentage, setLampProgressPercentage] = createSignal(0);
   const [showStreamingWindowWarning, setShowStreamingWindowWarning] = createSignal(false);
-  const [signalPreset, setSignalPreset] = createSignal<SignalPreset>();
-  const [signalPresetRaw, setSignalPresetRaw] = createSignal<Uint8Array>();
+  const [signalPreset, setSignalPreset] = createSignal<SignalPresetBundle>();
   const [supportsThreads, setSupportsThreads] = createSignal(false);
   const [timingSignals, setTimingSignals] = createSignal<TimingSignals>({
     f: { type: "virtual", name: "signal-F", quality: "normal" },
@@ -86,7 +85,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [workerReady, setWorkerReady] = createSignal(false);
   const [workerShouldShowPreview, setWorkerShouldShowPreview] = createSignal(false);
 
-  const showPreview = useLocalStorageJSON("anitorio-show-preview", true);
+  const [showPreview, setShowPreview] = useLocalStorageJSON("anitorio-show-preview", true);
   const streamingAvailable = createMemo(props.streamingAvailable);
 
   const outDim = createMemo(() => {
@@ -96,6 +95,10 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     if (width && height) {
       return resizeDimensions([width, height] as const, { maxSize });
     }
+  });
+  const signalSorting = createMemo(() => {
+    const { signalSorting, outputFormat } = formData;
+    return signalSorting === "auto" ? (outputFormat === "json" ? "json" : "compression") : (signalSorting as SignalSorting);
   });
 
   workerPort.postMessage("app-reload");
@@ -107,13 +110,14 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   }
 
   createEffect(
-    () => autoGenerate && currFile() && signalPresetRaw() && animationInfo() && workerReady() && timingSignals(),
+    () => autoGenerate && currFile() && signalPreset() && animationInfo() && workerReady() && timingSignals(),
     (autoGenerate) => {
       autoGenerate && queueMicrotask(() => (document.querySelector("#submit") as HTMLButtonElement | null)?.click());
     },
   );
 
   let refBackground!: BackgroundApi;
+  let refDialogAdvanced!: FactorioDialogApi;
   let refDialogLargeFile!: FactorioDialogDeleteApi;
   let refToasts!: FactorioToastsApi;
   let refVideo!: HTMLVideoElement;
@@ -431,8 +435,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       signalCompression:
         (formData.signalCompressionType === "delta" && "delta") ||
         (formData.signalCompressionType === "temporal" ? { temporal: { window: +formData.temporalCompressionWindow } } : undefined),
-      signalSorting:
-        formData.signalSorting === "auto" ? (formData.outputFormat === "json" ? "json" : "compression") : `${formData.signalSorting}`,
+      signalSorting: signalSorting(),
       timingSignals: timingSignals()!,
     } satisfies BlueprintArgs;
 
@@ -464,8 +467,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         console.error("Failed to load file:", err);
         showToast(`Failed to load file: ${err}`, { isError: true });
       });
-
-    return () => {};
   });
 
   createEffect(
@@ -487,22 +488,22 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       setInitialThreadCount(nThreads);
       workerPort.postMessage({ nThreads });
     }
-  });
 
-  createEffect(dialogAdvanced, (dialog) => {
-    // Show advanced after first render to preserver original centering
     if (localStorage.getItem(SHOW_ADVANCED_KEY) === "true") {
-      dialogAdvanced()?.show();
+      refDialogAdvanced.show(); // Show advanced after first render to preserver original centering
     }
   });
+
   createEffect(
-    () => dialogAdvanced()?.isOpen(),
+    () => refDialogAdvanced?.isOpen(),
     (isOpen) => {
-      isOpen !== undefined && localStorage.setItem(SHOW_ADVANCED_KEY, isOpen.toString());
+      isOpen === !!isOpen && localStorage.setItem(SHOW_ADVANCED_KEY, isOpen.toString());
     },
   );
-  createEffect(signalPresetRaw, (signalPresetRaw) => {
-    signalPresetRaw && workerPort.postMessage({ signalPresetRaw }, [signalPresetRaw.buffer]);
+  createEffect(signalPreset, (signalPreset) => {
+    const { raw } = signalPreset ?? {};
+    const args: SignalDataCacheArgs = { mode: formData.mode, signalSorting: signalSorting(), timingSignals: timingSignals() };
+    raw && workerPort.postMessage({ signalPreset: { args, raw } }, [raw.buffer]);
   });
   createEffect(showPreview, (showPreview) => {
     workerPort.postMessage({ showPreview: { showPreview } });
@@ -699,7 +700,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           </div>
         </Show>
 
-        <FactorioDialog ref={setDialogAdvanced}>
+        <FactorioDialog ref={refDialogAdvanced}>
           <DraggableContainer class="panel-container flex w-100">
             <div class="panel form flex-shrink-0 w-full">
               <FactorioDraggableHeader title="Advanced Options">
@@ -714,7 +715,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                 </Loading>
 
                 <Loading>
-                  <Show when={signalPreset()?.electric_poles}>
+                  <Show when={signalPreset()?.preset.electric_poles}>
                     {(poles) => (
                       <div class="flex justify-between items-center gap-1">
                         <div class="w-full">
@@ -749,11 +750,11 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                         <div class="flex-shrink-0">
                           <FactorioQualitySelector
                             onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleQuality: v }))}
-                            options={signalPreset()!.qualities}
+                            options={signalPreset()!.preset.qualities}
                             tooltip={(() => {
                               const name = formData.powerPoleName;
                               const q = formData.powerPoleQuality;
-                              const { supply_area_distances: dists, ...p } = signalPreset()!.electric_poles.find((v) => v.name === name)!;
+                              const { supply_area_distances: dists, ...p } = poles().find((v) => v.name === name)!;
                               const dist = (dists.find((d) => !q || d.quality === q) ?? dists[0])?.supply_area_distance;
 
                               return (
@@ -771,7 +772,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                                 </div>
                               );
                             })()}
-                            value={() => formData.powerPoleQuality ?? signalPreset()!.electric_poles[0].supply_area_distances[0].quality}
+                            value={() => formData.powerPoleQuality ?? poles()[0].supply_area_distances[0].quality}
                           />
                         </div>
                       </div>
@@ -787,8 +788,8 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                 <h2>Advanced</h2>
 
                 <Loading>
-                  <Show when={signalPreset()}>
-                    {(signalPreset) => <SignalSelectors value={timingSignals()} signalData={signalPreset()} onChange={setTimingSignals} />}
+                  <Show when={signalPreset()?.preset}>
+                    {(preset) => <SignalSelectors value={timingSignals()} signalData={preset()} onChange={setTimingSignals} />}
                   </Show>
                 </Loading>
 
@@ -803,20 +804,20 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
         <hr class="h-[20vh]" />
 
-        <DraggableContainer class="panel-container flex" center={!!dialogAdvanced()?.isOpen()}>
-          <div class={["panel form flex-shrink-0", { hidden: dialogAdvanced()?.isOpen() || isGenerating() }]}>
+        <DraggableContainer class="panel-container flex" center={!!refDialogAdvanced.isOpen()}>
+          <div class={["panel form flex-shrink-0", { hidden: refDialogAdvanced.isOpen() || isGenerating() }]}>
             <FactorioDraggableHeader title="GIF / video to blueprint">
               <div
                 class={[
                   "w-6 h-6",
                   {
-                    "panel-inset-orange": dialogAdvanced()?.isOpen(),
-                    "text-black": dialogAdvanced()?.isOpen(),
-                    "panel-inset-light": !dialogAdvanced()?.isOpen(),
-                    "text-white": !dialogAdvanced()?.isOpen(),
+                    "panel-inset-orange": refDialogAdvanced.isOpen(),
+                    "text-black": refDialogAdvanced.isOpen(),
+                    "panel-inset-light": !refDialogAdvanced.isOpen(),
+                    "text-white": !refDialogAdvanced.isOpen(),
                   },
                 ]}
-                onClick={() => dialogAdvanced()?.toggle()}
+                onClick={() => refDialogAdvanced.toggle()}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                   <path
@@ -888,7 +889,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               </Show>
 
               <Loading>
-                <SignalPresetSelect setSignalPreset={setSignalPreset} setSignalPresetRaw={setSignalPresetRaw} showToast={showToast} />
+                <SignalPresetSelect onSignalPresetChange={setSignalPreset} showToast={showToast} />
               </Loading>
 
               <For each={["outputFormat"] as const}>{(k) => <FormElement key={k} value={FORM_ELEMENTS[k]} />}</For>
@@ -906,7 +907,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               {/* Advanced Settings and Submit Buttons */}
               <div>
                 <div class="flex items-center justify-between">
-                  <button class="button bg-gray-100 px-4 w-full h-12!" type="button" onClick={() => dialogAdvanced()?.toggle()}>
+                  <button class="button bg-gray-100 px-4 w-full h-12!" type="button" onClick={() => refDialogAdvanced.toggle()}>
                     Settings
                   </button>
                 </div>
@@ -958,7 +959,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                   </div>
 
                   <div class="my-5" />
-                  <button type="button" class="button w-full mb-3" onClick={() => showPreview.set((v) => !v)}>
+                  <button type="button" class="button w-full mb-3" onClick={() => setShowPreview((v) => !v)}>
                     Click to {showPreview() ? "hide" : "show"} preview
                   </button>
                 </div>

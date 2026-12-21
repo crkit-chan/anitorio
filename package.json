@@ -38,6 +38,7 @@
     "ajv": "^8.20.0",
     "clsx": "^2.1.1",
     "mediabunny": "^1.62.1",
+    "pica": "^10.0.3",
     "solid-js": "^2.0.3"
   },
   "allowScripts": {

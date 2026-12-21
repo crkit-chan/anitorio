@@ -1,7 +1,7 @@
 import { keyIn } from "@/utils.ts";
 import { type JSX } from "@solidjs/web";
 import clsx from "clsx";
-import { createMemo, For } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 
 const LEGENDARY_QUALITY_DOTS = [
   [0.0, 0.0],
@@ -33,14 +33,16 @@ interface FactorioQualitySVGProps {
   value: keyof typeof QUALITY_DOTS | string;
 }
 export default function FactorioQualitySVG(props: FactorioQualitySVGProps) {
-  if (!keyIn(props.value, QUALITY_DOTS)) return;
-
-  return props.inline ? (
-    <span class={clsx("inline-flex align-middle", props.class)}>
-      <QualitySVG {...props} value={props.value} />
-    </span>
-  ) : (
-    <QualitySVG {...props} value={props.value} />
+  return (
+    <Show when={keyIn(props.value, QUALITY_DOTS) ? props.value : null}>
+      {(value) => (
+        <Show when={props.inline} fallback={<QualitySVG {...props} value={value()} />}>
+          <span class={clsx("inline-flex align-middle", props.class)}>
+            <QualitySVG {...props} value={value()} />
+          </span>
+        </Show>
+      )}
+    </Show>
   );
 }
 

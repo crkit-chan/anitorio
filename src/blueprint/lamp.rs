@@ -26,9 +26,9 @@ pub struct GenerateLampsOutput {
 /// top-right lamp entity.
 #[crate::perf("")]
 pub fn generate_lamps(
-    signals_json_bytes: RC<[Box<[u8]>]>, grid_dim: UVec2,
-    curr_frame: Option<RC<image::DynamicImage>>, mut occupied: Option<&mut PowerPoleOccupied>,
-    base_ent_n: u32, start_pos: DVec2, args: &BlueprintArgs,
+    signal_data: &SignalData, grid_dim: UVec2, curr_frame: Option<RC<image::DynamicImage>>,
+    mut occupied: Option<&mut PowerPoleOccupied>, base_ent_n: u32, start_pos: DVec2,
+    args: &BlueprintArgs,
 ) -> Result<GenerateLampsOutput, JsError> {
     let mut ents: Vec<BlueprintLampEntity> = Vec::new();
     let mut wires = Wires::new();
@@ -80,7 +80,7 @@ pub fn generate_lamps(
 
                     Color::serialize_rgb8_to_json_bytes([r, g, b]).into_boxed_slice()
                 } else {
-                    signals_json_bytes[index].clone()
+                    signal_data[index].json.as_bytes().into()
                 },
             };
 

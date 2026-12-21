@@ -1,20 +1,17 @@
 import FactorioQualitySelector from "@/components/FactorioQualitySelector.tsx";
 import { SignalData } from "@/data.ts";
-import { useErrM } from "@/utils.ts";
+import { preventDefault, useErrM } from "@/utils.ts";
 import type { SignalID } from "@anitorio_wasm";
+import type { Accessor } from "solid-js";
 
 export interface SignalSelectorProps {
-  allowedTypeMap: Map<string, string[]>;
+  allowedTypeMap: Readonly<Record<string, string[]>>;
   hasSignal(s: SignalID): boolean;
-  onChange(v: SignalID): void;
+  onChange(value: SignalID): void;
   signalData: SignalData;
-  value(): SignalID;
+  value: Accessor<SignalID>;
 }
 export function SignalSelector(props: SignalSelectorProps) {
-  const setValue = (update: (prev: SignalID) => SignalID) => {
-    props.onChange(update(props.value()));
-  };
-
   return (
     <div class="flex gap-1 items-center">
       <div class="factorio-form-element">
@@ -25,9 +22,7 @@ export function SignalSelector(props: SignalSelectorProps) {
           aria-label="name"
           placeholder="<type>.<name>"
           value={`${props.value().type}.${props.value().name}`}
-          onInput={(evt) => {
-            evt.preventDefault();
-
+          onInput={preventDefault((evt) => {
             const el = evt.currentTarget;
             const errM = useErrM(el);
             const parts = el.value.split(".");
@@ -38,27 +33,27 @@ export function SignalSelector(props: SignalSelectorProps) {
             }
             const [type, name] = parts.map((v) => v.trim());
 
-            if (!props.allowedTypeMap.has(type)) {
+            if (!(type in props.allowedTypeMap)) {
               errM.report(
                 `Signal type "${type}" not found.\n\nAvailable types: ` +
-                  [...new Set([...props.allowedTypeMap.keys()].map((t) => `"${t}"`))].join(", "),
+                  [...new Set([...Object.keys(props.allowedTypeMap)].map((t) => `"${t}"`))].join(", "),
               );
-            } else if (!props.allowedTypeMap.get(type)!.includes(name)) {
+            } else if (!props.allowedTypeMap[type]!.includes(name)) {
               errM.report(`Signal "${type}.${name}" does not exist.`);
             } else if (props.hasSignal({ ...props.value(), type, name })) {
               errM.report(`Duplicate signal "${type}.${name} with quality ${props.value().quality}"`);
             }
             if (!errM.test()) return;
 
-            setValue((prev) => ({ ...prev, name, type }));
-          }}
+            props.onChange({ ...props.value(), name, type });
+          })}
         />
       </div>
 
       <FactorioQualitySelector
         options={props.signalData.qualities}
         value={() => props.value().quality}
-        onChange={(quality) => setValue((prev) => ({ ...prev, quality }))}
+        onChange={(quality) => props.onChange({ ...props.value(), quality })}
         tooltip={
           <span>
             Maps to the quality <code>{props.value().quality}</code>.

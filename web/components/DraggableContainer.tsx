@@ -29,7 +29,6 @@ export default function DraggableContainer(props: DraggableContainerProps) {
   const dialog = useContext(FactorioDialogContext);
   const [position, setPosition] = createSignal<{ x: number; y: number }>();
 
-  let originalPos: { x: number; y: number } | undefined = undefined;
   let refContainer!: HTMLDivElement;
   let drag: { pointerId: number; startX: number; startY: number; originX: number; originY: number } | undefined;
 
@@ -64,11 +63,6 @@ export default function DraggableContainer(props: DraggableContainerProps) {
     setPosition({ x: (window.innerWidth - rect.width) / 2, y: (window.innerHeight - rect.height) / 2 });
   }
 
-  function resetPosition() {
-    const rect = refContainer.getBoundingClientRect();
-    return setPosition({ x: rect.left, y: rect.top });
-  }
-
   createEffect(
     () => ({ autoCenter: props.autoCenter, isOpen: dialog?.isOpen() }),
     ({ autoCenter, isOpen }) => {
@@ -76,10 +70,7 @@ export default function DraggableContainer(props: DraggableContainerProps) {
     },
   );
 
-  onSettled(() => {
-    originalPos = resetPosition();
-    return () => (drag = undefined);
-  });
+  onSettled(() => () => (drag = undefined));
 
   return (
     <DragContext value={{ onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp }}>

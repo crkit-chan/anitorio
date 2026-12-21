@@ -6,7 +6,7 @@ use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use super::timer::generate_timer;
 use crate::blueprint::combinator::BlueprintCombinatorEntity;
-use crate::blueprint::data::with_prototype_data;
+use crate::blueprint::data::{with_prototype_data, with_signal_data};
 use crate::blueprint::lamp::GenerateLampsOutput;
 use crate::callbacks::report_lamp_group;
 use crate::image_processing::frame_data::FrameData;
@@ -18,11 +18,6 @@ use crate::{boxed_slice, decider_cond};
 /// How many entities to encode in one go. Encoding more entities at once is
 /// faster, but uses more memory.
 const ENCODE_CHUNK_SIZE: usize = 100;
-
-type SignalDataResult = (Box<[RC<SignalID>]>, RC<[Box<[u8]>]>);
-
-#[thread_local]
-static PREV_ARGS: Option<BlueprintArgs> = None;
 
 /// Precomputed transformation for flipping entities.
 #[derive(Clone, Copy, Default)]
@@ -86,11 +81,6 @@ pub struct BlueprintGenerator<'a> {
     /// request powerage for generated entities.
     occupied:           Option<PowerPoleOccupied>,
     position_transform: PositionTransform,
-    /// List of unique signals to use for the blueprint.
-    signals:            Box<[RC<SignalID>]>,
-    /// Stores the JSON representation of each signal for efficient JSON
-    /// reproduction
-    signals_json_bytes: RC<[Box<[u8]>]>,
     state:              BlueprintState,
 }
 
@@ -137,7 +127,6 @@ impl<'a> BlueprintGenerator<'a> {
     pub async fn new(
         data: Option<FrameData<'a>>, args: &'a BlueprintArgs,
     ) -> Result<Self, JsError> {
-        let (signals, signals_json) = Self::get_signal_data(args)?;
         let comb_comp = args.signal_compression;
         let time_comp_win = match comb_comp {
             Some(SignalCompression::Temporal { window }) => window,
@@ -173,7 +162,7 @@ impl<'a> BlueprintGenerator<'a> {
         let max_lamp_cols_per_grp = match args.image_args.mode {
             Mode::Static { combs: false, .. } => dim.x,
             // Constant combinators can only hold up to 1000 signals
-            _ => ((signals.len() as u32)
+            _ => (with_signal_data(|d| d.len() as u32)
                 .min(if use_const_cbs { 255_000 } else { u32::MAX })
                 .div_euclid(dim.y))
             .min(args.max_group_size.map_or(dim.x, |v| u32::from(v.get()))),
@@ -210,8 +199,6 @@ impl<'a> BlueprintGenerator<'a> {
             n_groups,
             occupied: PowerPoleOccupied::new(args)?,
             position_transform: PositionTransform::new(args),
-            signals,
-            signals_json_bytes: signals_json,
             state: BlueprintState::Start,
         })
     }
@@ -270,47 +257,6 @@ impl<'a> BlueprintGenerator<'a> {
             _ => (),
         }
         en.direction = v.rem_euclid(16);
-    }
-
-    #[crate::perf("")]
-    fn get_signal_data(args: &BlueprintArgs) -> Result<SignalDataResult, JsError> {
-        let mut signals = super::data::with_prototype_data(|data| {
-            let mut blacklisted_sigs = data.blacklist_signals.clone();
-
-            if !matches!(
-                args.image_args.mode,
-                Mode::LampGrid | Mode::Lamps | Mode::Static { timer: false, .. }
-            ) {
-                blacklisted_sigs.extend(args.timing_signals.values().cloned());
-            }
-
-            let filtered = data.signals.iter().filter(|&v| !blacklisted_sigs.contains(v));
-            Ok::<_, JsError>(filtered.cloned().collect::<Box<_>>())
-        })?;
-
-        match args.signal_sorting {
-            // Only sort by name (compressor really likes this)
-            SignalSorting::Compression => {
-                signals.sort_by(|a, b| a.type_.cmp(&b.type_).then_with(|| a.name.cmp(&b.name)));
-                signals.sort_by_key(|s| s.type_.len());
-            },
-            // Sort by total length of the type + name + quality (actual smallest JSON)
-            SignalSorting::Json => signals.sort_by_key(|s| {
-                (match s.quality.as_ref() {
-                    DEFAULT_QUALITY => 0,
-                    q => q.len() + const { r#""quality":"","#.len() },
-                }) + (match s.type_.as_ref() {
-                    DEFAULT_SIGNAL_TYPE => 0,
-                    t => t.len() + const { r#""type":"","#.len() },
-                }) + s.name.len()
-            }),
-            _ => {},
-        }
-        signals.sort_by_key(|s| s.name.contains("parameter")); // Push "parameter" signals to end
-
-        let signals_str = signals.iter().map(|s| s.serialize_to_json_bytes().into()).collect();
-
-        Ok((signals, signals_str))
     }
 
     #[inline]
@@ -545,16 +491,19 @@ impl<'a> BlueprintGenerator<'a> {
                         next_ent_n: new_next_ent_n,
                     },
                 out_ent_ids: io_ents_n,
-            } = generate_lamps(
-                RC::clone(&self.signals_json_bytes),
-                uvec2(grp_width, self.dim.y),
-                matches!(self.args.image_args.mode, Mode::Static { combs: false, .. })
-                    .then(|| RC::clone(curr_frame)), // Pass image data to lamp generation
-                occupied.as_mut(),
-                ent_data.next_ent_n,
-                dvec2(f64::from(grp_left), 0.0),
-                args,
-            )?;
+            } = with_signal_data(|signal_data| {
+                generate_lamps(
+                    signal_data,
+                    uvec2(grp_width, self.dim.y),
+                    matches!(self.args.image_args.mode, Mode::Static { combs: false, .. })
+                        .then(|| RC::clone(curr_frame)), // Pass image data to lamp generation
+                    occupied.as_mut(),
+                    ent_data.next_ent_n,
+                    dvec2(f64::from(grp_left), 0.0),
+                    args,
+                )
+            })?;
+
             let (top_left_lamp_ent_n, top_right_lamp_ent_n) = io_ents_n;
             ent_data.next_ent_n = new_next_ent_n;
 
@@ -652,7 +601,6 @@ impl<'a> BlueprintGenerator<'a> {
 
         let group_data_combs = &mut info.group_data_combs;
         let frame_data = &mut info.frame_data;
-        let signals = &self.signals;
 
         let frames_per_cb = info.frames_per_cb;
         let gray_bits = self.args.image_args.grayscale_bits;
@@ -666,42 +614,41 @@ impl<'a> BlueprintGenerator<'a> {
         let sig_p = RC::clone(&self.args.timing_signals["p"]);
         let mut output_data = Vec::<BlueprintCombinatorEntity>::new();
 
-        let apply_control_behavior =
-            |en: &mut BlueprintCombinatorEntity, range: UVec2, indices: Box<[(usize, i32)]>| {
-                if matches!(mode, Mode::Static { const_cb: true, .. }) {
-                    let sections = (indices.chunks(1000).enumerate().map(|(i, chunk)| {
-                        let filters = (chunk.iter().enumerate().map(|(j, &(sig_i, count))| {
-                            BlueprintLogisticFilter::new(j as u16 + 1, &signals[sig_i], "==", count)
+        let apply_cb = |en: &mut BlueprintCombinatorEntity,
+                        range: UVec2,
+                        indices: Box<[(usize, i32)]>| {
+            if matches!(mode, Mode::Static { const_cb: true, .. }) {
+                let sections = with_signal_data(|data| {
+                    (indices.chunks(1000).enumerate().map(|(i, chunk)| {
+                        let filters = (chunk.iter().enumerate().map(|(j, &(i, count))| {
+                            BlueprintLogisticFilter::new(j as u16 + 1, &data[i].signal, "==", count)
                         }))
                         .collect::<Result<_, JsError>>()?;
                         Ok(LogisticSection { index: i as u8 + 1, filters })
                     }))
-                    .collect::<Result<_, JsError>>()?;
-                    if let BlueprintCombinatorEntity::Other(ref mut en) = *en {
-                        let sections = LogisticSections { sections };
-                        en.set_control_behavior(ControlBehavior::ConstantCombinator { sections });
-                    }
-                } else {
-                    let signal_list = RC::clone(&self.signals_json_bytes);
-                    let conditions = match range.y - range.x {
-                        1 => boxed_slice![
-                            decider_cond!(RC::clone(&sig_p), ==, range.x.cast_signed())
-                        ],
-                        _ => boxed_slice![
-                            decider_cond!(RC::clone(&sig_p), >=, range.x.cast_signed()),
-                            decider_cond!(RC::clone(&sig_p), <, range.y.cast_signed())
-                                .with_compare_type("&"),
-                        ],
-                    };
-                    if let BlueprintCombinatorEntity::DeciderCombinator(ref mut en) = *en {
-                        en.conditions = conditions;
-                        en.indices = indices;
-                        en.signal_list = signal_list;
-                    }
+                    .collect::<Result<_, JsError>>()
+                })?;
+                if let BlueprintCombinatorEntity::Other(ref mut en) = *en {
+                    let sections = LogisticSections { sections };
+                    en.set_control_behavior(ControlBehavior::ConstantCombinator { sections });
                 }
+            } else {
+                let conditions = match range.y - range.x {
+                    1 => boxed_slice![decider_cond!(RC::clone(&sig_p), ==, range.x.cast_signed())],
+                    _ => boxed_slice![
+                        decider_cond!(RC::clone(&sig_p), >=, range.x.cast_signed()),
+                        decider_cond!(RC::clone(&sig_p), <, range.y.cast_signed())
+                            .with_compare_type("&"),
+                    ],
+                };
+                if let BlueprintCombinatorEntity::DeciderCombinator(ref mut en) = *en {
+                    en.conditions = conditions;
+                    en.indices = indices;
+                }
+            }
 
-                Ok::<_, JsError>(())
-            };
+            Ok::<_, JsError>(())
+        };
 
         loop {
             info.next_frame = frame_data.next().await?;
@@ -811,7 +758,7 @@ impl<'a> BlueprintGenerator<'a> {
                         self.entity_data.next_ent_n = next_ent_n;
 
                         let range = uvec2(1, 2) + (ticks_per_grp * state.chunk_i);
-                        apply_control_behavior(&mut en, range, target_outputs)?;
+                        apply_cb(&mut en, range, target_outputs)?;
                         output_data.push(en);
                         state.sig_buf[0] = frame_sigs; // cache absolute output
                     }
@@ -848,7 +795,7 @@ impl<'a> BlueprintGenerator<'a> {
 
                             let range =
                                 (uvec2(0, 1) + (base_chunk_i + cb_i as u32)) * ticks_per_grp;
-                            apply_control_behavior(&mut en, range, target_outputs)?;
+                            apply_cb(&mut en, range, target_outputs)?;
                             output_data.push(en);
                         }
                     }
@@ -866,7 +813,7 @@ impl<'a> BlueprintGenerator<'a> {
 
                         let range = ticks_per_grp
                             * uvec2(base_chunk_i, base_chunk_i + state.sig_buf.len() as u32);
-                        apply_control_behavior(&mut en, range, target_outputs)?;
+                        apply_cb(&mut en, range, target_outputs)?;
                         output_data.push(en);
                     }
                     state.sig_buf.clear();
@@ -907,16 +854,19 @@ impl<'a> BlueprintGenerator<'a> {
         if !output_data.is_empty() {
             let mut buf = Vec::<u8>::new();
 
-            for en in output_data {
-                buf.extend_from_slice(b","); // Note: we always write a comma even for first
-                match en {
-                    BlueprintCombinatorEntity::DeciderCombinator(en) => {
-                        en.serialize_to_json_bytes(&mut buf);
-                    },
-                    BlueprintCombinatorEntity::Other(en) => serde_json::to_writer(&mut buf, &en)?,
+            with_signal_data(|signal_data| {
+                for en in output_data {
+                    buf.extend_from_slice(b","); // Note: we always write a comma even for first
+                    match en {
+                        BlueprintCombinatorEntity::DeciderCombinator(e) => {
+                            e.serialize_to_json_bytes(&mut buf, signal_data);
+                        },
+                        BlueprintCombinatorEntity::Other(e) => serde_json::to_writer(&mut buf, &e)?,
+                    }
+                    write_to!(writer, &std::mem::take(&mut buf))?;
                 }
-                write_to!(writer, &std::mem::take(&mut buf))?;
-            }
+                Ok::<_, JsError>(())
+            })?;
         }
 
         Ok(())

@@ -27,6 +27,12 @@ export interface SignalData {
 export interface SignalPreset extends SignalData {
   description: string;
 }
+
+export interface SignalPresetBundle {
+  preset: SignalPreset;
+  raw: Uint8Array;
+}
+
 const SIGNAL_DATA_SCHEMA = Object.freeze({
   type: "object",
   properties: {

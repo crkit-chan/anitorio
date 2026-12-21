@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashMap;
 
 use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
@@ -114,7 +114,7 @@ pub fn generate_combinators(
     // Positions for combinators, for different widths.
     // TODO: Don't recalculate this for every group
     let mut best_pos_data: Option<CombinatorPositionData> = None;
-    let mut pos_dict = BTreeMap::<String, BlueprintEntity>::new();
+    let mut pos_dict = HashMap::<String, BlueprintEntity>::new();
     let use_compact_layout = max_cols_per_grp < 2;
     let use_delta_comp = args.signal_compression == Some(SignalCompression::Delta);
     let bits = args.image_args.bits();
@@ -135,8 +135,8 @@ pub fn generate_combinators(
         best_pos_data = best_data.cloned();
     };
 
-    if let Some(d) = best_pos_data {
-        for en in d.blueprint.blueprint.entities {
+    if let Some(best_pos_data) = best_pos_data {
+        for en in best_pos_data.blueprint.blueprint.entities {
             if let Some(tag) = en.player_description() {
                 pos_dict.insert(tag.to_owned(), en);
             }
