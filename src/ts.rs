@@ -1,7 +1,8 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tsify::Tsify;
 use wasm_bindgen::ErasableGeneric;
-use wasm_bindgen::convert::{FromWasmAbi, IntoWasmAbi, UpcastFrom};
+use wasm_bindgen::convert::UpcastFrom;
 use wasm_bindgen::describe::WasmDescribe;
 use wasm_bindgen::prelude::*;
 
@@ -20,47 +21,44 @@ pub type TsNum = js_sys::Number;
 /// Typed as `string` in TypeScript
 pub type TsStr = js_sys::JsString;
 
-/// Typed as a `Uint8ClampedArray<ArrayBuffer>` in TypeScript.
-/// Note that this should be used to represent a buffer whose memory is backed
-/// in Rust.
-pub type TsUint8ClampedArrayBacked = js_sys::Uint8ClampedArray;
-
 /// Typed as `void` in TypeScript.
 pub type TsVoid = js_sys::Undefined;
 
 #[repr(transparent)]
 pub struct TsIntoRust<T: DeserializeOwned> {
     value:   JsValue,
-    _marker: std::marker::PhantomData<fn() -> T>,
+    _marker: core::marker::PhantomData<fn() -> T>,
 }
 impl<T: DeserializeOwned> TsIntoRust<T> {
+    #[inline]
+    #[must_use]
+    pub fn new(value: JsValue) -> Self {
+        Self { value, _marker: core::marker::PhantomData }
+    }
+
+    #[inline]
     #[expect(clippy::wrong_self_convention, reason = "Matches `tsify` API")]
     pub fn to_rust(self) -> Result<T, serde_wasm_bindgen::Error> {
         serde_wasm_bindgen::from_value(self.value)
     }
 
-    pub fn new(value: &T) -> Result<Self, JsError>
-    where T: tsify::Tsify + Serialize {
-        let value = serde_wasm_bindgen::to_value(value)?;
-        Ok(Self { value, _marker: std::marker::PhantomData })
+    #[inline]
+    pub fn try_from_rust(value: &(impl Tsify + Serialize)) -> Result<Self, JsError> {
+        Ok(Self::new(serde_wasm_bindgen::to_value(value)?))
     }
 }
-const impl<T: DeserializeOwned> From<JsValue> for TsIntoRust<T> {
-    fn from(value: JsValue) -> Self {
-        Self { value, _marker: std::marker::PhantomData }
+
+#[allow(clippy::unwrap_used, reason = "Util")]
+#[allow(clippy::fallible_impl_from, reason = "Cannot implement TryFrom")]
+impl<T: DeserializeOwned + Tsify + Serialize> From<T> for TsIntoRust<T> {
+    #[inline]
+    fn from(value: T) -> Self {
+        Self::try_from_rust(&value).unwrap()
     }
 }
 impl<T: DeserializeOwned> From<TsIntoRust<T>> for JsValue {
     fn from(value: TsIntoRust<T>) -> Self {
         value.value
-    }
-}
-impl<T: DeserializeOwned> FromWasmAbi for TsIntoRust<T> {
-    type Abi = <JsValue as FromWasmAbi>::Abi;
-    unsafe fn from_abi(js: Self::Abi) -> Self {
-        // SAFETY: `TsIntoRust<T>` uses the same ABI representation as `JsValue`.
-        // The incoming ABI value is therefore valid to reconstruct as a `JsValue`.
-        Self::from(unsafe { JsValue::from_abi(js) })
     }
 }
 impl<T: DeserializeOwned> WasmDescribe for TsIntoRust<T> {
@@ -69,17 +67,9 @@ impl<T: DeserializeOwned> WasmDescribe for TsIntoRust<T> {
     }
 }
 // SAFETY: `TsIntoRust<T>` is `#[repr(transparent)]` over `JsValue`.
-// Its only additional field is `PhantomData`, which has no runtime
-// representation.
+// Its only additional field is `PhantomData`, which has no runtime representation.
 unsafe impl<T: DeserializeOwned> ErasableGeneric for TsIntoRust<T> {
     type Repr = JsValue;
-}
-impl<T: DeserializeOwned> IntoWasmAbi for TsIntoRust<T> {
-    type Abi = <JsValue as IntoWasmAbi>::Abi;
-
-    fn into_abi(self) -> Self::Abi {
-        self.value.into_abi()
-    }
 }
 
 #[allow(clippy::use_self, reason = "clippy bug")]
@@ -100,7 +90,7 @@ impl<T: DeserializeOwned> JsCast for TsIntoRust<T> {
     }
 
     fn unchecked_from_js(val: JsValue) -> Self {
-        Self::from(val)
+        Self { value: val, _marker: core::marker::PhantomData }
     }
 
     fn unchecked_from_js_ref(val: &JsValue) -> &Self {
@@ -108,7 +98,7 @@ impl<T: DeserializeOwned> JsCast for TsIntoRust<T> {
         // The `PhantomData` field has no runtime representation, so both types
         // have identical layouts and alignment. The returned reference cannot
         // outlive the input reference.
-        unsafe { &*std::ptr::from_ref::<JsValue>(val).cast::<Self>() }
+        unsafe { &*core::ptr::from_ref::<JsValue>(val).cast::<Self>() }
     }
 }
 
@@ -120,6 +110,5 @@ export type TsFut<Ret = void, Err = any> = Promise<Ret>;
 export type TsIntoRust<T> = T;
 export type TsNum = number;
 export type TsStr = string;
-export type TsUint8ClampedArrayBacked = Uint8ClampedArray<ArrayBuffer>;
 export type TsVoid = void;
 "#;

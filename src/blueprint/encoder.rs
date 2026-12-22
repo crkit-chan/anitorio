@@ -1,5 +1,3 @@
-use std::io::{self, Write};
-
 #[cfg(feature = "threads")]
 use async_channel::{Receiver, Sender};
 use base64::engine::GeneralPurpose;
@@ -13,8 +11,6 @@ use gzp::ZWriter as _;
 use gzp::deflate::Zlib;
 #[cfg(feature = "threads")]
 use gzp::par::compress::ParCompressBuilder;
-// let mut output = Vec::new();
-// let mut encoder = ParCompressBuilder::<Zlib>::new().num_threads(4)?.from_writer(output);
 #[cfg(feature = "threads")]
 use rayon::spawn;
 
@@ -33,7 +29,7 @@ struct ChannelWriter {
     tx: Sender<Result<bytes::Bytes, String>>,
 }
 #[cfg(feature = "threads")]
-impl Write for ChannelWriter {
+impl io::Write for ChannelWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if !buf.is_empty() {
             let chunk = bytes::Bytes::copy_from_slice(buf);
@@ -125,7 +121,7 @@ impl Compressor {
     }
 }
 #[cfg(feature = "threads")]
-impl Write for Compressor {
+impl io::Write for Compressor {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if !buf.is_empty() {
             let input = (self.input.as_ref())
@@ -141,7 +137,7 @@ impl Write for Compressor {
     }
 }
 
-enum OutputWriter<'a, W: Write> {
+enum OutputWriter<'a, W: io::Write> {
     Blueprint(Box<ZlibEncoder<EncoderWriter<'a, GeneralPurpose, W>>>),
     RawCompressed(ZlibEncoder<W>),
     #[cfg(feature = "threads")]
@@ -151,7 +147,7 @@ enum OutputWriter<'a, W: Write> {
     },
     Json(W),
 }
-impl<W: Write> io::Write for OutputWriter<'_, W> {
+impl<W: io::Write> io::Write for OutputWriter<'_, W> {
     #[inline]
     fn flush(&mut self) -> io::Result<()> {
         match *self {
@@ -173,7 +169,7 @@ impl<W: Write> io::Write for OutputWriter<'_, W> {
         }
     }
 }
-impl<W: Write> OutputWriter<'_, W> {
+impl<W: io::Write> OutputWriter<'_, W> {
     #[cfg(feature = "threads")]
     pub fn new_threaded(mode: CompressionMode, writer: W, n_threads: u8) -> Self {
         let compressor = Compressor::new(mode, n_threads);
@@ -215,11 +211,11 @@ impl<W: Write> OutputWriter<'_, W> {
     }
 }
 
-pub struct BlueprintEncoder<'a, W: Write> {
+pub struct BlueprintEncoder<'a, W: io::Write> {
     generator: BlueprintGenerator<'a>,
     writer:    OutputWriter<'a, W>,
 }
-impl<'a, W: Write> BlueprintEncoder<'a, W> {
+impl<'a, W: io::Write> BlueprintEncoder<'a, W> {
     pub fn new(
         generator: BlueprintGenerator<'a>, args: &BlueprintArgs, mut writer: W,
     ) -> Result<Self, JsError> {
@@ -250,7 +246,7 @@ impl<'a, W: Write> BlueprintEncoder<'a, W> {
 
     #[inline]
     pub async fn next(&mut self) -> Result<Option<()>, JsError> {
-        if std::hint::unlikely(self.generator.done()) {
+        if core::hint::unlikely(self.generator.done()) {
             return Ok(None);
         }
         self.generator.next_chunk(&mut self.writer).await?;
@@ -265,7 +261,7 @@ impl<'a, W: Write> BlueprintEncoder<'a, W> {
 
     #[allow(clippy::unused_async, unused_mut, reason = "Only enabled with threads")]
     pub async fn finish(mut self) -> Result<W, JsError> {
-        report_progress(1.0, "Finishing...");
+        report_progress(1.0, "Finishing...")?;
 
         #[cfg(feature = "threads")]
         {

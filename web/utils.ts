@@ -289,12 +289,11 @@ export function maybeToEntries<T>(
 }
 
 export function useLocalStorageJSON<T>(key: string, initialValue: Exclude<T, Function>) {
-  const [value, setValue] = createSignal(initialValue);
-
-  onSettled(() => {
+  const [value, setValue] = createSignal(() => {
     const item = localStorage.getItem(key);
-    item && setValue(JSON.parse(item));
+    return item ? (JSON.parse(item) as T) : initialValue;
   });
+
   createEffect(
     () => JSON.stringify(value()),
     (json) => {

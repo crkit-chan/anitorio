@@ -1,4 +1,5 @@
 #![feature(
+    alloc_io,
     const_cmp,
     const_convert,
     const_default,
@@ -6,6 +7,7 @@
     const_index,
     const_trait_impl,
     likely_unlikely,
+    once_cell_try,
     proc_macro_hygiene,
     stmt_expr_attributes,
     thread_local
@@ -22,6 +24,8 @@
 #![allow(clippy::missing_errors_doc, reason = "util")]
 #![allow(clippy::redundant_closure_for_method_calls, reason = "Annoying")]
 #![allow(clippy::too_many_lines, reason = "Ya")]
+// General Warnings
+#![warn(clippy::alloc_instead_of_core, reason = "Util")]
 #![warn(clippy::allow_attributes_without_reason)]
 #![warn(clippy::big_endian_bytes)]
 #![warn(clippy::bool_to_int_with_if, reason = "More concise")]
@@ -55,6 +59,8 @@
 #![warn(clippy::renamed_function_params)]
 #![warn(clippy::return_and_then, reason = "Cool")]
 #![warn(clippy::semicolon_outside_block, reason = "Allows more compact code")]
+#![warn(clippy::std_instead_of_alloc, reason = "Util")]
+#![warn(clippy::std_instead_of_core, reason = "Util")]
 #![warn(clippy::str_to_string, reason = "I prefer String::to_owned()")]
 #![warn(clippy::string_lit_chars_any, reason = "Stylistic preference")]
 #![warn(clippy::todo, reason = "Utility")]
@@ -65,6 +71,9 @@
 #![warn(clippy::unseparated_literal_suffix, reason = "Readability")]
 #![warn(clippy::unused_trait_names, reason = "Clarify intent")]
 #![warn(clippy::unwrap_used, reason = "WE WANT ERRORS")]
+#![cfg_attr(feature = "no_std", no_std)]
+
+extern crate alloc;
 
 pub use anitorio_macros::{json_literal, perf};
 #[cfg(feature = "perf_timing")]
@@ -100,7 +109,7 @@ pub struct GetNextFrameArgs {
 pub struct OnFrameArgs {
     dimensions: glam::UVec2,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    frame:      ts::TsUint8ClampedArrayBacked,
+    frame:      js_sys::DataView,
 }
 
 #[derive(tsify::Tsify, serde::Deserialize)]
@@ -113,15 +122,13 @@ pub struct RunBlueprintCallbacks {
     #[serde(with = "serde_wasm_bindgen::preserve")]
     pub get_next_frame:  ts::TsFn<fn(ts::TsIntoRust<GetNextFrameArgs>) -> ts::TsFut<JsValue>>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub js_yield:        ts::TsFn<fn() -> ts::TsFut>,
-    #[serde(with = "serde_wasm_bindgen::preserve")]
     pub on_chunk:        ts::TsFn<fn(js_sys::Uint8Array) -> ts::TsFut>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     pub on_frame:        ts::TsFn<fn(ts::TsIntoRust<OnFrameArgs>) -> ts::TsFut>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     pub reset_generator: ts::TsFn<fn() -> ts::TsFut>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub should_preview:  ts::TsFn<fn() -> ts::TsBool>,
+    pub should_preview:  ts::TsFn<fn() -> ts::TsFut<ts::TsBool>>,
 }
 
 /// .
@@ -197,8 +204,8 @@ pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
 /// # Parameters
 ///
 /// - `options`: Options dict passed in
-/// - `image_data`: A [`Uint8Array`][`js_sys::Uint8Array`] passed in from JS.
-///   May be empty if `mode` (specified in ``options``) is not `"full"`.
+/// - `image_data`: A [`Uint8Array`][`js_sys::Uint8Array`] passed in from JS. May be empty if `mode`
+///   (specified in ``options``) is not `"full"`.
 ///
 /// # Returns
 ///
@@ -215,8 +222,8 @@ pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
 pub async fn run_blueprint(
     args: tsify::Ts<models::BlueprintArgs>, callbacks: tsify::Ts<RunBlueprintCallbacks>,
 ) -> Result<JsValue, JsError> {
-    use std::cell::{Cell, RefCell};
-    use std::rc::Rc;
+    use alloc::rc::Rc;
+    use core::cell::RefCell;
 
     use blueprint::encoder::BlueprintEncoder;
     use blueprint::generator::BlueprintGenerator;
@@ -234,7 +241,6 @@ pub async fn run_blueprint(
     let cbs: RunBlueprintCallbacks = callbacks.to_rust().map_js_err("Could not callbacks")?;
     let on_frame = Rc::new(cbs.on_frame);
     let should_show_preview = Rc::new(cbs.should_preview);
-    let yield_to_js = Rc::new(cbs.js_yield);
 
     args.timing_signals = (args.timing_signals.into_iter())
         .map(|(k, sig)| Ok((k, SignalID::intern(sig.type_.as_ref(), sig.name.as_ref())?)))
@@ -251,7 +257,6 @@ pub async fn run_blueprint(
     let mut frame_data: Option<FrameData> = None;
     let promises = Rc::new(const { RefCell::new(Vec::<ts::TsFut>::new()) });
     let promise_q = Rc::clone(&promises);
-    let next_yield_time = Rc::new(Cell::new(now_ms() + SYNC_TIME_MS));
 
     if matches!(args.image_args.mode, Mode::Static { .. }) {
         args.signal_compression = None;
@@ -261,40 +266,19 @@ pub async fn run_blueprint(
         let on_frame: Option<Rc<FrameCallback>> = Some(Rc::new(move |img| {
             let on_frame = Rc::clone(&on_frame);
             let should_show_preview = Rc::clone(&should_show_preview);
-            let yield_to_js = Rc::clone(&yield_to_js);
-            let next_yield_time = Rc::clone(&next_yield_time);
 
             Box::pin(async move {
-                let show_preview = should_show_preview.call_n(())?;
-                let show_preview = show_preview.as_bool() == Some(true);
-                let now = now_ms();
+                use alloc::borrow::Cow;
 
-                // yield to js so preview can be updated
-                if show_preview || (now > next_yield_time.get()) {
-                    next_yield_time.set(now + SYNC_TIME_MS);
-                    yield_to_js.call_n(())?.await?;
-                }
-                if !show_preview {
+                if should_show_preview.call_n(())?.await?.as_bool() != Some(true) {
                     return Ok(());
                 }
 
-                #[expect(
-                    clippy::option_if_let_else,
-                    reason = "Cannot return reference to a local value"
-                )]
-                let rgba = match img.as_rgba8() {
-                    Some(rgba) => rgba,
-                    _ => &img.to_rgba8(),
-                };
-                let js_args = &ts::TsIntoRust::new(&OnFrameArgs {
-                    dimensions: rgba.dimensions().into(),
-                    frame:      js_sys::Uint8ClampedArray::new_with_byte_offset_and_length(
-                        &wasm_memory().buffer(),
-                        rgba.as_ptr() as u32,
-                        rgba.len() as u32,
-                    ),
-                })?;
-                on_frame.call_n((js_args,))?.await?;
+                let dimensions = img.dimensions().into();
+                let rgba = img.as_rgba8().map_or_else(|| Cow::Owned(img.to_rgba8()), Cow::Borrowed);
+                let frame = wasm_slice(rgba.as_raw());
+                let js_args = OnFrameArgs { dimensions, frame };
+                on_frame.call_n((&js_args.into(),))?.await?;
 
                 Ok(())
             })
@@ -306,21 +290,19 @@ pub async fn run_blueprint(
 
         let data_len = {
             let l = cbs.get_data_len.call_n(())?;
-            l.as_f64().ok_or_else(|| {
-                js_err!("getDataLen() did not return a value parsable as a f64: '{l}'")
-            })?
+            l.as_f64().ok_or_else(|| js_err!("getDataLen() did not return a f64: '{l}'"))?
         };
         let get_next_frame = (args.image_args.mime_type)
             .starts_with("video/")
             .then(|| cbs.get_next_frame.clone());
-        let data_len = data_len as u32;
 
+        let data_len = data_len as u32;
         let chunk_size = (1 << (usize::BITS - 1 - data_len.max(1).leading_zeros()))
             // Set chunk size to the largest power of 2 <= data_len, clamped between 16 KiB - 1 MiB
             .clamp(16 * 1024, 16 * 1024 * 1024);
 
         if palette_size > 0 {
-            callbacks::set_is_preview(true);
+            callbacks::set_is_preview(true)?;
 
             // GIFs are stored with each pixel in a frame referring to an index in a 8-bit
             // list of colors. Using indexed decode will always be faster, since
@@ -331,9 +313,7 @@ pub async fn run_blueprint(
 
             if !args.image_args.full_quality_scan {
                 if let Some(duration) = image_args.duration {
-                    /// Above this number of seconds, we'll start reducing
-                    /// the FPS we sample at for
-                    /// performance.
+                    /// Above this number of seconds, start reducing FPS for performance.
                     const SECS_THRESHOLD: f64 = 5.0;
 
                     let fps = f64::from(image_args.target_fps);
@@ -354,7 +334,7 @@ pub async fn run_blueprint(
             }
 
             let reader = JsFileReader::new(cbs.get_data.clone(), u64::from(data_len));
-            let reader = std::io::BufReader::with_capacity(chunk_size, reader);
+            let reader = io::BufReader::with_capacity(chunk_size, reader);
             let generator = FrameData::new(
                 reader,
                 &image_args,
@@ -370,7 +350,7 @@ pub async fn run_blueprint(
         }
 
         let reader = JsFileReader::new(cbs.get_data.clone(), u64::from(data_len));
-        let reader = std::io::BufReader::with_capacity(chunk_size, reader);
+        let reader = io::BufReader::with_capacity(chunk_size, reader);
         let generator = FrameData::new(
             reader,
             &args.image_args,
@@ -383,7 +363,7 @@ pub async fn run_blueprint(
         frame_data = Some(generator.with_palette(palette));
     }
 
-    callbacks::set_is_preview(false);
+    callbacks::set_is_preview(false)?;
 
     // Custom writer that invokes a callback whenever chunk size is reached.
     let hasher_clone = Rc::clone(&download_hasher);
@@ -391,7 +371,7 @@ pub async fn run_blueprint(
         // Update hash
         let mut hasher = hasher_clone.borrow_mut();
         hasher.update(&chunk);
-        callbacks::set_download_size(hasher.count() as u32);
+        callbacks::set_download_size(hasher.count() as u32)?;
 
         // Add chunk to buffer
         let promise = cbs.on_chunk.call_n((&(&*chunk).into(),))?;
@@ -424,7 +404,7 @@ pub async fn run_blueprint(
         let hasher = download_hasher.borrow();
         (hasher.count(), hasher.finalize().to_hex())
     };
-    callbacks::set_download_size(downloaded_size as u32);
+    callbacks::set_download_size(downloaded_size as u32)?;
 
     let obj = js_sys::Object::new();
     obj.reflect_set("downloadSize", downloaded_size)?;
@@ -459,10 +439,4 @@ pub async fn encode_gif(
     image_processing::image_util::encode_gif(get_next_frame, on_chunk, &args).await?;
 
     Ok(())
-}
-
-#[wasm_bindgen]
-#[must_use]
-pub fn wasm_memory() -> js_sys::WebAssembly::Memory {
-    wasm_bindgen::memory().unchecked_into::<js_sys::WebAssembly::Memory>()
 }

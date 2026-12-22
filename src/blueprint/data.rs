@@ -1,6 +1,4 @@
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::str;
+use core::cell::RefCell;
 
 use indexmap::IndexSet;
 use json_cursor::{Cursor, opts};
@@ -41,6 +39,15 @@ pub struct SignalDataCacheArgs {
     mode:           Mode,
     signal_sorting: SignalSorting,
     timing_signals: TimingSignals,
+}
+impl From<&BlueprintArgs> for SignalDataCacheArgs {
+    fn from(value: &BlueprintArgs) -> Self {
+        Self {
+            mode:           value.image_args.mode,
+            signal_sorting: value.signal_sorting,
+            timing_signals: value.timing_signals.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -326,6 +333,7 @@ pub fn with_signal_data<R>(f: impl FnOnce(&SignalData) -> R) -> R {
     f(&data.as_ref().expect("No signal data!").signal_data)
 }
 
+#[crate::perf("")]
 pub fn init_signal_data(args: SignalDataCacheArgs) -> Result<(), JsError> {
     if SIGNAL_DATA.borrow().as_ref().is_some_and(|v| v.prev_args == args) {
         return Ok(());

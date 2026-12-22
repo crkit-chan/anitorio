@@ -34,6 +34,7 @@ gzp = { version = "2.0.4", optional = true, default-features = false, features =
     "any_zlib",
     "deflate_rust",
 ] }
+hashbrown = { version = "0.17.2", optional = true, features = ["serde"] }
 image = { version = "0.25.10", default-features = false, features = [
     "gif",
     "webp",
@@ -110,8 +111,9 @@ demangle-name-section = true
 
 [features]
 arc_blueprint_generator = []
-default = []
+default = ["unsafe"]
 kiddo = ["dep:kiddo"]
+no_std = ["dep:hashbrown"]
 perf_timing = [
     "web-sys/Performance",
     "web-sys/Window",
@@ -128,6 +130,7 @@ threads = [
     "imagequant/threads",
     "kiddo/multi-threaded",
 ]
+unsafe = []
 __ = [] # Utility, this should never be enabled.
 
 [workspace]

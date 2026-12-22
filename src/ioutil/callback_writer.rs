@@ -1,6 +1,6 @@
-use std::io::{self, Write};
-
 use wasm_bindgen::prelude::*;
+
+use crate::prelude::*;
 
 /// Custom writer that invokes a callback on every write
 pub struct CallbackWriter<F: FnMut(Vec<u8>) -> Result<(), JsValue>> {
@@ -12,7 +12,7 @@ impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> CallbackWriter<F> {
     }
 }
 
-impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> Write for CallbackWriter<F> {
+impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> io::Write for CallbackWriter<F> {
     #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         (self.on_chunk)(buf.to_vec())

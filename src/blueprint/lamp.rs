@@ -84,22 +84,22 @@ pub fn generate_lamps(
                 },
             };
 
-            if std::hint::unlikely(top_right_ent_n.is_none()) {
+            if core::hint::unlikely(top_right_ent_n.is_none()) {
                 top_right_ent_n = Some(curr_ent_n); // Handle case of only one column
             }
 
             if !matches!(mode, Mode::Static { combs: false, .. }) {
-                let is_top = std::hint::unlikely(prev_ent_ns[c].is_none());
+                let is_top = core::hint::unlikely(prev_ent_ns[c].is_none());
 
                 // prev_ents_n tracks the entity numbers for the rows above
                 // if it's none then we never connected the top row
                 if !matches!(mode, Mode::LampGrid | Mode::Static { timer: false, .. })
-                    && (is_top && (r == 0 || std::hint::unlikely(top_left_ent_n.is_none())))
+                    && (is_top && (r == 0 || core::hint::unlikely(top_left_ent_n.is_none())))
                     && let Some(prev) = prev_ent_n
                 {
                     wires.push([curr_ent_n, WIRE_R, prev, WIRE_R]); // horizontal timing wire
                 }
-                if (is_top || prefer_horizontal_wires || std::hint::unlikely(was_top))
+                if (is_top || prefer_horizontal_wires || core::hint::unlikely(was_top))
                     && let Some(prev) = prev_ent_n
                 {
                     wires.push([curr_ent_n, WIRE_G, prev, WIRE_G]); // horizontal data wire
@@ -118,7 +118,7 @@ pub fn generate_lamps(
             prev_ent_ns[c] = prev_ent_n;
         }
 
-        if std::hint::unlikely(top_left_ent_n.is_none()) {
+        if core::hint::unlikely(top_left_ent_n.is_none()) {
             top_left_ent_n = prev_ent_n;
         }
     }

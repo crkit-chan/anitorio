@@ -7,6 +7,21 @@ extern "C" {
     fn new_data_view(buffer: &JsValue, offset: usize, length: usize) -> js_sys::DataView;
 }
 
+#[wasm_bindgen(inline_js = "export const perf_now = performance.now")]
+extern "C" {
+    pub fn perf_now() -> f64;
+}
+
+#[wasm_bindgen(inline_js = "
+const ch = new MessageChannel();
+const q = [];
+ch.port1.onmessage = () => q.shift()?.();
+export const js_yield = () => new Promise((res) => (q.push(res), ch.port2.postMessage(null)));
+")]
+extern "C" {
+    pub async fn js_yield();
+}
+
 #[inline]
 #[must_use]
 pub fn wasm_memory_buffer() -> JsValue {
@@ -22,23 +37,18 @@ pub fn wasm_slice<T>(data: impl AsRef<[T]>) -> js_sys::DataView {
     unsafe { wasm_slice_raw(data.as_ptr(), size_of_val(data)) }
 }
 
-/// Creates a [`DataView`][`js_sys::DataView`] over [`WebAssembly`][`js_sys::WebAssembly`] linear memory.
+/// Creates a [`DataView`][`js_sys::DataView`] over [`WebAssembly`][`js_sys::WebAssembly`] linear
+/// memory.
 ///
 /// # Safety
 /// - `ptr` must point into the current [`WebAssembly`][`js_sys::WebAssembly`] memory allocation.
 /// - `len` bytes starting at `ptr` must be within the allocated memory.
-/// - The caller must ensure accesses through the returned [`DataView`][`js_sys::DataView`]
-///   do not violate Rust's aliasing or memory validity requirements.
+/// - The caller must ensure accesses through the returned [`DataView`][`js_sys::DataView`] do not
+///   violate Rust's aliasing or memory validity requirements.
 #[inline]
 #[must_use]
 pub unsafe fn wasm_slice_raw<T>(ptr: *const T, len: usize) -> js_sys::DataView {
     new_data_view(&wasm_memory_buffer(), ptr as usize, len)
-}
-
-pub fn bounding_box_midpoints(min: DVec2, max: DVec2) -> impl Iterator<Item = DVec2> {
-    (min.y as i32..max.y as i32).flat_map(move |y| {
-        (min.x as i32..max.x as i32).map(move |x| dvec2(x.into(), y.into()) + DVec2::splat(0.5))
-    })
 }
 
 #[must_use]
@@ -61,7 +71,7 @@ pub fn format_duration<T: Into<u128>>(ms: T) -> String {
 #[inline]
 #[must_use]
 pub const fn is_default<T>(value: &T) -> bool
-where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
+where T: [const] Default + [const] PartialEq + [const] core::marker::Destruct {
     value == &T::default()
 }
 
@@ -70,7 +80,7 @@ where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
 #[must_use]
 #[allow(clippy::ref_option, reason = "serde")]
 pub const fn is_none_or_default<T>(value: &Option<T>) -> bool
-where T: [const] Default + [const] PartialEq + [const] std::marker::Destruct {
+where T: [const] Default + [const] PartialEq + [const] core::marker::Destruct {
     if let Some(value) = value.as_ref() {
         return value == &T::default();
     }
@@ -83,31 +93,54 @@ pub fn now_ms() -> f64 {
     js_sys::Date::now()
 }
 
-#[derive(serde::Deserialize)]
+/// Utility that allows parsing either one value or a list of values.
+#[derive(
+    Clone, Debug, Hash, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
 #[serde(untagged)]
 pub enum OneOrMany<T> {
     One(T),
-    Many(Vec<T>),
+    Many(Box<[T]>),
 }
 impl<T> OneOrMany<T> {
-    #[must_use]
+    /// Consumes the value, returning a new [`Box`].
+    ///
+    /// If the input was originally a single value, wraps it in a box.
     #[inline]
-    pub fn into_vec(self) -> Vec<T> {
+    #[must_use]
+    pub fn into_box(self) -> Box<[T]> {
         match self {
-            Self::One(v) => vec![v],
+            Self::One(v) => Box::new([v]),
             Self::Many(v) => v,
         }
     }
-
-    /// Returns a new clone of the contained value.
-    #[must_use]
+}
+const impl<T> AsRef<[T]> for OneOrMany<T> {
     #[inline]
-    pub fn to_vec(&self) -> Vec<T>
-    where T: Clone {
+    fn as_ref(&self) -> &[T] {
         match *self {
-            Self::One(ref v) => vec![v.clone()],
-            Self::Many(ref v) => v.clone(),
+            Self::One(ref value) => core::slice::from_ref(value),
+            Self::Many(ref values) => values,
         }
+    }
+}
+const impl<T> core::ops::Deref for OneOrMany<T> {
+    type Target = [T];
+    fn deref(&self) -> &Self::Target {
+        self.as_ref()
+    }
+}
+impl<T> Default for OneOrMany<T> {
+    fn default() -> Self {
+        Self::Many(Box::default())
+    }
+}
+impl<T> IntoIterator for OneOrMany<T> {
+    type Item = T;
+    type IntoIter = alloc::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.into_box().into_iter()
     }
 }
 
@@ -147,10 +180,131 @@ impl<T> OptionJsExt<T> for Option<T> {
     }
 }
 
+pub trait RangeExt<T> {
+    /// Expands the range so it fits inside other
+    fn expand(&mut self, other: &Self) -> &mut Self;
+
+    /// Returns a new Range that includes both `self` and `other`.
+    #[must_use]
+    fn expanded(&self, other: &Self) -> Self;
+
+    /// Shrinks the range so it fits inside other
+    fn shrink(&mut self, other: &Self) -> &mut Self;
+
+    /// Returns a new Range such that both `self` and `other` include it.
+    #[must_use]
+    fn shrunk(&self, other: &Self) -> Self;
+}
+impl<T: PartialOrd + Copy> RangeExt<T> for core::ops::Range<T> {
+    #[inline]
+    fn expand(&mut self, &Self { start, end }: &Self) -> &mut Self {
+        if start < self.start {
+            self.start = start;
+        }
+        if end > self.end {
+            self.end = end;
+        }
+        self
+    }
+
+    #[inline]
+    fn expanded(&self, &Self { start, end }: &Self) -> Self {
+        let start = if start < self.start { start } else { self.start };
+        let end = if end > self.end { end } else { self.end };
+        start..end
+    }
+
+    #[inline]
+    fn shrink(&mut self, &Self { start, end }: &Self) -> &mut Self {
+        if start > self.start {
+            self.start = start;
+        }
+        if end < self.end {
+            self.end = end;
+        }
+        self
+    }
+
+    #[inline]
+    fn shrunk(&self, &Self { start, end }: &Self) -> Self {
+        let start = if start > self.start { start } else { self.start };
+        let end = if end < self.end { end } else { self.end };
+        start..end
+    }
+}
+
+#[allow(unused, reason = "api")]
+pub trait RangeGlamExt<T> {
+    /// Expands the range so it fits inside other
+    fn expand(&mut self, other: &Self) -> &mut Self;
+
+    /// Returns a new Range that includes both `self` and `other`.
+    #[must_use]
+    fn expanded(&self, other: &Self) -> Self;
+
+    /// Shrinks the range so it fits inside other
+    fn shrink(&mut self, other: &Self) -> &mut Self;
+
+    /// Returns a new Range such that both `self` and `other` include it.
+    #[must_use]
+    fn shrunk(&self, other: &Self) -> Self;
+}
+
+macro_rules! range_glam_ext_impl {
+    ($typ:ty) => {
+        impl $crate::util::RangeGlamExt<$typ> for ::core::ops::Range<$typ> {
+            #[inline]
+            fn expand(&mut self, &Self { start, end }: &Self) -> &mut Self {
+                self.start = self.start.min(start);
+                self.end = self.end.max(end);
+                self
+            }
+
+            #[inline]
+            fn expanded(&self, &Self { start, end }: &Self) -> Self {
+                self.start.min(start)..self.end.max(end)
+            }
+
+            #[inline]
+            fn shrink(&mut self, &Self { start, end }: &Self) -> &mut Self {
+                self.start = self.start.max(start);
+                self.end = self.end.min(end);
+                self
+            }
+
+            #[inline]
+            fn shrunk(&self, &Self { start, end }: &Self) -> Self {
+                self.start.max(start)..self.end.min(end)
+            }
+        }
+    };
+}
+macro_rules! range_glam_ext_impls {
+    ($typ:ident) => {
+        ::paste::paste! {
+            range_glam_ext_impl!([<$typ 2>]);
+            range_glam_ext_impl!([<$typ 3>]);
+            range_glam_ext_impl!([<$typ 4>]);
+        }
+    };
+}
+
+range_glam_ext_impls!(DVec);
+range_glam_ext_impls!(I16Vec);
+range_glam_ext_impls!(I64Vec);
+range_glam_ext_impls!(I8Vec);
+range_glam_ext_impls!(ISizeVec);
+range_glam_ext_impls!(UVec);
+range_glam_ext_impls!(U16Vec);
+range_glam_ext_impls!(U64Vec);
+range_glam_ext_impls!(U8Vec);
+range_glam_ext_impls!(USizeVec);
+range_glam_ext_impls!(Vec);
+
 pub trait ResultJsExt<T, E> {
     fn map_js_err(self, prefix: &str) -> Result<T, JsError>;
 }
-impl<T, E: std::fmt::Debug> ResultJsExt<T, E> for Result<T, E> {
+impl<T, E: core::fmt::Debug> ResultJsExt<T, E> for Result<T, E> {
     #[inline]
     fn map_js_err(self, prefix: &str) -> Result<T, JsError> {
         self.map_err(|e| JsError::new(&format!("{prefix}: {e:?}")))
@@ -158,8 +312,8 @@ impl<T, E: std::fmt::Debug> ResultJsExt<T, E> for Result<T, E> {
 }
 
 #[inline]
-pub fn hash_f64<H: std::hash::Hasher>(value: f64, state: &mut H) {
-    use std::hash::Hash as _;
+pub fn hash_f64<H: core::hash::Hasher>(value: f64, state: &mut H) {
+    use core::hash::Hash as _;
 
     let bits = if value.is_nan() {
         const { f64::NAN.to_bits() }
@@ -184,10 +338,10 @@ pub const unsafe fn raw_value_from_buf(buf: &[u8]) -> &serde_json::value::RawVal
     // SAFETY:
     // - buf contains valid UTF-8.
     // - buf contains exactly one valid JSON value.
-    let json = unsafe { std::str::from_utf8_unchecked(buf) };
+    let json = unsafe { str::from_utf8_unchecked(buf) };
 
     // SAFETY: RawValue is #[repr(transparent)] over str.
-    unsafe { &*(std::ptr::from_ref::<str>(json) as *const serde_json::value::RawValue) }
+    unsafe { &*(core::ptr::from_ref::<str>(json) as *const serde_json::value::RawValue) }
 }
 
 #[inline]

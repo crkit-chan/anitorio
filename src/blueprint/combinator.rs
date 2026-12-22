@@ -1,45 +1,71 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
+use core::cell::RefCell;
 
 use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
+use crate::hash::U64Hasher;
 use crate::palette::ColorPalettePixelSlice;
 use crate::prelude::*;
-use crate::util::bounding_box_midpoints;
 use crate::{arithmetic_conds, decider_cond, mkwires};
 
+/// Tracks the combinator position data.
+///
+/// This is used for optimal layout packing based on the max group size. E.g. for group size 1, all
+/// combinators are laid out vertically. For larger group sizes, prefers horizontal layouts where
+/// possible.
+///
+/// This is loaded in from JS once. In the future this allows support for user-defined combinator
+/// position data.
+///
+/// Combinators use their [`BlueprintEntity::player_description()`] property to identify
+/// combinators. This also contains the wires for the combinators.
 #[thread_local]
-static COMB_POS_DATA: RefCell<Vec<CombinatorPositionData>> = RefCell::new(Vec::new());
+static COMB_POS_DATA: RefCell<Vec<CombinatorPositionData>> = RefCell::default();
 
+/// Representation of a combinator or other blueprint entity from the output of
+/// [`generate_combinators()`].
 pub enum BlueprintCombinatorEntity {
+    /// Specialised decider combinator entity serialisation struct. This bypasses the
+    /// [`BlueprintEntity`] JSON serialisation, and has methods for super-fast optimised direct JSON
+    /// bytes serialisation.
     DeciderCombinator(BlueprintDeciderCombinatorEntity),
+    /// Other entity, that defers to [`BlueprintEntity`].
     Other(BlueprintEntity),
 }
 
+/// An entry of position data for the combinators.
 #[derive(serde::Serialize, Clone)]
 struct CombinatorPositionData {
+    /// The compression mode this entry represents. E.g. for [`Delta`][`SignalCompression::Delta`]
+    /// compression, this [`CombinatorPositionData`] is expected to contain delta combinators.
     compression:    Option<SignalCompression>,
+    /// The dimensions the position data represents
     dim:            DVec2,
+    /// A list of [`ImageArgs::grayscale_bits`] entries this data is valid for
     grayscale_bits: Box<[u32]>,
+    /// The blueprint data containing the combinators + wires.
     blueprint:      Blueprint,
 }
 
+/// Gets the bounding box of the combinator (the range of space it takes up).
 #[inline]
-pub fn get_bounding_box(en: &BlueprintEntity) -> Result<std::ops::Range<DVec2>, JsError> {
-    use super::constants::{ARI_CB, CONSTANT_CB, DEC_CB, DIR_D, DIR_L, DIR_R, DIR_U};
-    let offset = DVec2::from(match en.name().as_ref() {
+pub fn get_bounding_box(en: &BlueprintEntity) -> Result<core::ops::Range<DVec2>, JsError> {
+    // Map the entity name to a known bounding box
+    let half_offset = match en.name().as_ref() {
         ARI_CB | DEC_CB => match en.direction() {
-            None | Some(DIR_U | DIR_D) => const { (1.0, 2.0) },
-            Some(DIR_L | DIR_R) => const { (2.0, 1.0) },
+            None | Some(DIR_U | DIR_D) => const { dvec2(1.0, 2.0) },
+            Some(DIR_L | DIR_R) => const { dvec2(2.0, 1.0) },
             _ => err_js!("Unsupported entity direction"),
         },
-        CONSTANT_CB => const { (1.0, 1.0) },
+        CONSTANT_CB => const { dvec2(1.0, 1.0) },
         v => err_js!("Unsupported entity type '{v}'"),
-    });
-    Ok((en.position - offset / 2.0)..(en.position + offset / 2.0))
+    } / 2.0;
+
+    // Bounds is from the middle of the entity to half its offset both ways
+    Ok((en.position - half_offset)..(en.position + half_offset))
 }
 
-pub fn load_comb_pos_json<R: std::io::Read>(data_json_reader: R) -> Result<(), JsError> {
+/// Loads the JSON combinator data. Called from JS.
+pub fn load_comb_pos_json<R: io::Read>(data_json_reader: R) -> Result<(), JsError> {
     #[derive(serde::Deserialize)]
     struct CombinatorPositionJson {
         compression: Option<SignalCompression>,
@@ -53,32 +79,38 @@ pub fn load_comb_pos_json<R: std::io::Read>(data_json_reader: R) -> Result<(), J
 
     let parsed: Box<[CombinatorPositionJson]> = serde_json::from_reader(data_json_reader)?;
     let data_iter = parsed.into_iter().flat_map(|cb| {
-        cb.blueprints.into_vec().into_iter().map(move |entry| {
+        cb.blueprints.into_iter().map(move |entry| {
             let mut blueprint = Blueprint::from_blueprint(entry.blueprint)?;
             let mut bounds = DVec2::INFINITY..DVec2::NEG_INFINITY;
 
             // Extend bounds to fit all entities
             for en in &blueprint.blueprint.entities {
-                let en_bounds = get_bounding_box(en)?;
-                bounds.start = bounds.start.min(en_bounds.start);
-                bounds.end = bounds.end.max(en_bounds.end);
+                let core::ops::Range { start, end } = get_bounding_box(en)?;
+                bounds.start = bounds.start.min(start);
+                bounds.end = bounds.end.max(end);
             }
+
+            // Apply offsets
             for en in &mut blueprint.blueprint.entities {
                 en.position -= bounds.start;
             }
 
             Ok(CombinatorPositionData {
+                blueprint,
                 compression: cb.compression,
                 dim: bounds.end - bounds.start,
-                grayscale_bits: cb.bits.to_vec().into_boxed_slice(),
-                blueprint,
+                grayscale_bits: cb.bits.as_ref().into(),
             })
         })
     });
+
+    // Cache the results
     COMB_POS_DATA.replace(data_iter.collect::<Result<_, JsError>>()?);
+
     Ok(())
 }
 
+/// Wrapper struct around output from [`generate_combinators()`]
 pub struct GenerateCombinatorsOutput {
     pub data_cbs:   LazyCombinators,
     pub other_ents: Vec<BlueprintEntity>,
@@ -96,13 +128,13 @@ pub struct GenerateCombinatorsOutput {
 /// * `occupied` - Tracks cells occupied by power poles.
 /// * `base_ent_n` - Starting entity number.
 /// * `start_pos` - Starting X and Y coordinates.
-/// * `max_cols_per_grp` - Maximum columns per group. Used to detect if compact
-///   layout should be used.
+/// * `max_cols_per_grp` - Maximum columns per group. Used to detect if compact layout should be
+///   used.
 /// * `args` Blueprint arguments.
 ///
 /// # Returns
 ///
-/// ``ObjectGeneratorOutput`` (containing data comb entities), and
+/// [`GenerateCombinatorsOutput`] (containing data comb entities), and
 /// (``other_entities``, first connection entity, target output entity).
 ///
 /// Does not populate combinators with data.
@@ -113,63 +145,38 @@ pub fn generate_combinators(
 ) -> Result<GenerateCombinatorsOutput, JsError> {
     // Positions for combinators, for different widths.
     // TODO: Don't recalculate this for every group
-    let mut best_pos_data: Option<CombinatorPositionData> = None;
-    let mut pos_dict = HashMap::<String, BlueprintEntity>::new();
-    let use_compact_layout = max_cols_per_grp < 2;
+    let mut pos_map = HashMap::<String, BlueprintEntity>::new();
+    let use_vertical_layout = max_cols_per_grp < 2;
     let use_delta_comp = args.signal_compression == Some(SignalCompression::Delta);
-    let bits = args.image_args.bits();
-
-    {
-        // Find the most suitable combinator position data
-        let data = COMB_POS_DATA.borrow();
-        let mut best_data: Option<&CombinatorPositionData> = None;
-        for d in data.iter() {
-            if d.dim.x <= f64::from(max_cols_per_grp)
-                && use_delta_comp == matches!(d.compression, Some(SignalCompression::Delta))
-                && d.grayscale_bits.contains(&bits)
-                && d.dim.x > best_pos_data.as_ref().map_or(0.0, |v| v.dim.x)
-            {
-                best_data = Some(d);
-            }
-        }
-        best_pos_data = best_data.cloned();
-    };
-
-    if let Some(best_pos_data) = best_pos_data {
-        for en in best_pos_data.blueprint.blueprint.entities {
-            if let Some(tag) = en.player_description() {
-                pos_dict.insert(tag.to_owned(), en);
-            }
-        }
-    }
-    let mut in_ent_n: Option<u32> = None;
-    let mut curr_ent_n = base_ent_n;
-    let mut other_ents: Vec<BlueprintEntity> = Vec::new(); // shifters / etc
-    let mut wires = Wires::new();
-    let mut out_ent_n: Option<u32> = None;
-
     let use_const_cbs = matches!(args.image_args.mode, Mode::Static { const_cb: true, .. });
-    let base_offset = start_pos; // Add a constant offset on dimensions
+    let bits = args.image_args.bits(); // Number of grayscale / palette bits
+
     let cb_midpoint = if use_const_cbs {
         const { dvec2(0.5, -0.5) }
-    } else if use_compact_layout {
+    } else if use_vertical_layout {
         const { dvec2(0.5, -1.0) } // Base position for vertical layout
     } else {
         const { dvec2(1.0, -0.5) } // Base position for horizontal layout
     };
 
+    let mut in_ent_n: Option<u32> = None;
+    let mut curr_ent_n = base_ent_n;
+    let mut other_ents: Vec<BlueprintEntity> = Vec::new(); // shifters / etc
+    let mut wires = Wires::new();
+    let mut out_ent_n: Option<u32> = None;
     let mut palette_cb_height_diff: f64 = 0.0;
     let mut palette_in_ent_n: Option<u32> = None;
     let mut ent_to_palette_ent_n: Option<u32> = None;
+
     let mut data_cbs = LazyCombinators {
         base_pos: start_pos,
         cb_midpoint,
         direction: if use_const_cbs {
-            constants::DIR_D
-        } else if use_compact_layout {
-            constants::DIR_U
+            DIR_D
+        } else if use_vertical_layout {
+            DIR_U
         } else {
-            constants::DIR_R
+            DIR_R
         },
         first_ent_n: (curr_ent_n == base_ent_n).then_some(curr_ent_n),
         // Calculate the offsets to test for collisions. In Factorio, all collision boxes are
@@ -268,51 +275,79 @@ pub fn generate_combinators(
         }
     }
 
-    #[cfg(feature = "__")]
-    if false {
+    // Find the most suitable combinator position data
+    if let Some(best_pos_data) = {
+        let data = COMB_POS_DATA.borrow();
+        let filtered = data.iter().filter(|d| {
+            // Look for a dim that supports the current max col size or smaller
+            // + ensure compression and grayscale parameters match
+            d.dim.x <= f64::from(max_cols_per_grp)
+                && use_delta_comp == matches!(d.compression, Some(SignalCompression::Delta))
+                && d.grayscale_bits.contains(&bits)
+        });
+
+        // We want the entry with the highest col support without overflowing
+        filtered.max_by(|a, b| a.dim.x.total_cmp(&b.dim.x)).cloned()
+    } {
+        for en in best_pos_data.blueprint.blueprint.entities {
+            if let Some(tag) = en.player_description() {
+                pos_map.insert(tag.to_owned(), en);
+            }
+        }
+    }
+
+    if let Some(occupied) = occupied
+        && false
+    {
         const SEARCH_RADIUS: i32 = 10;
 
-        let layout_height = {
-            let mut bounds = DVec2::INFINITY..DVec2::NEG_INFINITY;
+        #[inline]
+        fn hitbox_mids(min: DVec2, max: DVec2) -> impl Iterator<Item = DVec2> {
+            let (min, max) = (min.as_ivec2(), max.as_ivec2());
+            (min.y..max.y).flat_map(move |y| {
+                (min.x..max.x).map(move |x| ivec2(x, y).as_dvec2() + DVec2::splat(0.5))
+            })
+        }
 
-            for en in pos_dict.values() {
-                let en_bounds = get_bounding_box(en)?;
-                bounds.start = bounds.start.min(en_bounds.start);
-                bounds.end = bounds.end.max(en_bounds.end);
-            }
-
-            (bounds.end - bounds.start).y + palette_cb_height_diff
-        };
-
-        let placement_origin = start_pos - dvec2(0.0, layout_height);
+        let placement_origin = start_pos
+            - dvec2(0.0, {
+                let bounds = DVec2::INFINITY..DVec2::NEG_INFINITY;
+                let bounds = pos_map.values().try_fold(bounds, |bounds, en| {
+                    Ok::<_, JsError>(bounds.expanded(&get_bounding_box(en)?))
+                })?;
+                (bounds.end - bounds.start).y + palette_cb_height_diff
+            });
 
         // Find the used entities so we can jiggle around the positions until they fit
         // in between the power poles
         let mut used_tags = Vec::new();
+
         if use_delta_comp {
             used_tags.extend(["delay", "memory"]);
         }
-
         if bits > 0 {
             used_tags.extend([">>", "AND"]);
+
             if palette_colors.is_none() && matches!(bits, 1 | 4) {
                 used_tags.push("*");
             }
         }
 
-        let used_tags_iter = used_tags.iter().map(|&tag| {
-            ensure!(pos_dict.contains_key(tag), "No '{tag}'! ({bits} bits)");
-            tag.to_owned()
-        });
-        let used_tags = used_tags_iter.collect::<Vec<_>>();
-        let original_positions: Vec<_> =
-            used_tags.iter().map(|tag| (tag, pos_dict[tag].position)).collect();
+        let used_tags: Vec<String> = (used_tags.into_iter().map(|tag| {
+            ensure!(pos_map.contains_key(tag), "No '{tag}'! ({bits} bits)");
+            Ok(tag.to_owned())
+        }))
+        .collect::<Result<_, JsError>>()?;
+
+        let orig_positions: Vec<_> =
+            used_tags.iter().map(|tag| (tag, pos_map[tag].position)).collect();
 
         // The leftmost boundary of the original combinator group.
-        let (original_left, original_right) =
-            used_tags.iter().try_fold((f64::INFINITY, f64::NEG_INFINITY), |(l, r), tag| {
-                let bounds = get_bounding_box(&pos_dict[tag])?;
-                Ok::<_, JsError>((l.min(bounds.start.x), r.max(bounds.end.x)))
+        let orig_bounds =
+            used_tags.iter().try_fold(f64::INFINITY..f64::NEG_INFINITY, |bounds, tag| {
+                let core::ops::Range { start, end } = bounds;
+                let bounds = get_bounding_box(&pos_map[tag])?;
+                Ok::<_, JsError>(start.min(bounds.start.x)..end.max(bounds.end.x))
             })?;
 
         let fits = |offset: DVec2| -> Result<bool, JsError> {
@@ -322,74 +357,69 @@ pub fn generate_combinators(
             }
 
             used_tags.iter().try_fold(true, |_, tag| {
-                let bounds = get_bounding_box(&pos_dict[tag])?;
-                let mut midpoints =
-                    bounding_box_midpoints(bounds.start + offset, bounds.end + offset);
+                let bounds = get_bounding_box(&pos_map[tag])?;
+                let mut midpoints = hitbox_mids(bounds.start + offset, bounds.end + offset);
                 Ok(midpoints.all(|pos| occupied.test(placement_origin + pos)))
             })
         };
 
         // Individual placement fallback.
-        let mut placed = HashSet::<(i32, i32), foldhash::fast::FixedState>::new();
+        let mut placed = HashSet::<u64, U64Hasher>::default();
 
-        for &(tag, original_pos) in &original_positions {
-            let en = &pos_dict[tag];
+        for &(tag, orig_pos) in &orig_positions {
+            let en = &pos_map[tag];
             let bounds = get_bounding_box(en)?;
             let new_positions = (-SEARCH_RADIUS..=SEARCH_RADIUS).flat_map(|y| {
-                (-SEARCH_RADIUS..=SEARCH_RADIUS)
-                    .map(move |x| original_pos + dvec2(f64::from(x), f64::from(y)))
+                (-SEARCH_RADIUS..=SEARCH_RADIUS).map(move |x| orig_pos + ivec2(x, y).as_dvec2())
             });
             let new_positions = new_positions.filter(|&pos| {
-                let offset = pos - original_pos;
+                let offset = pos - orig_pos;
 
                 // Do not allow any combinator to extend left of the original group boundary.
-                let new_left = bounds.start.x + offset.x;
-                let new_right = bounds.end.x + offset.x;
+                let new_bounds = bounds.start.x + offset.x..bounds.end.x + offset.x;
 
                 // Keep every combinator within the original group's horizontal bounds.
-                if new_left < original_left || new_right > original_right {
+                if new_bounds.start < orig_bounds.start || new_bounds.end > orig_bounds.end {
                     return false;
                 }
 
-                bounding_box_midpoints(bounds.start + offset, bounds.end + offset).all(|p| {
-                    let tile = (p.x.floor() as i32, p.y.floor() as i32);
-                    occupied.test(placement_origin + p) && !placed.contains(&tile)
+                hitbox_mids(bounds.start + offset, bounds.end + offset).all(|p| {
+                    let tile = ivec2(p.x.floor() as i32, p.y.floor() as i32);
+                    occupied.test(placement_origin + p)
+                        && !placed.contains::<u64>(&bytemuck::cast(tile))
                 })
             });
             let new_pos = new_positions.min_by(|a, b| {
-                a.distance_squared(original_pos).total_cmp(&b.distance_squared(original_pos))
+                a.distance_squared(orig_pos).total_cmp(&b.distance_squared(orig_pos))
             });
 
             if let Some(new_pos) = new_pos {
-                let offset = new_pos - original_pos;
+                let offset = new_pos - orig_pos;
                 let new_bounds = get_bounding_box(en)?;
 
-                for p in bounding_box_midpoints(new_bounds.start + offset, new_bounds.end + offset)
-                {
-                    placed.insert((p.x as i32, p.y as i32));
+                for p in hitbox_mids(new_bounds.start + offset, new_bounds.end + offset) {
+                    placed.insert(bytemuck::cast(ivec2(p.x as i32, p.y as i32)));
                 }
 
-                (pos_dict.get_mut(tag)).ok_or_js_err("No entry for tag '{tag}'")?.position =
-                    new_pos;
+                (pos_map.get_mut(tag))
+                    .ok_or_else(|| js_err!("No entry for tag '{tag}'"))?
+                    .position = new_pos;
             } else {
                 // No valid position found for this combinator.
                 // Handle this case rather than silently accepting an overlap.
-
                 log!("NO PLACE FOUND FOR");
             }
         }
     }
 
-    let height = if pos_dict.is_empty() {
+    let height = if pos_map.is_empty() {
         0.0
     } else {
         let mut bounds = DVec2::INFINITY..DVec2::NEG_INFINITY;
 
         // Extend bounds to fit all entities
-        for en in pos_dict.values() {
-            let en_bounds = get_bounding_box(en)?;
-            bounds.start = bounds.start.min(en_bounds.start);
-            bounds.end = bounds.end.max(en_bounds.end);
+        for en in pos_map.values() {
+            bounds.expand(&get_bounding_box(en)?);
         }
 
         (bounds.end - bounds.start).y
@@ -397,9 +427,8 @@ pub fn generate_combinators(
 
     // Finds the position for the combinator with the given tag, based off the
     // blueprint string we decoded earlier
-    let get_pos =
-        |tag: &str| -> DVec2 { pos_dict[tag].position + base_offset - dvec2(0.0, height) };
-    let get_dir = |tag: &str| -> u8 { pos_dict[tag].direction().unwrap_or_default() };
+    let get_pos = |tag: &str| pos_map[tag].position + start_pos - dvec2(0.0, height);
+    let get_dir = |tag: &str| pos_map[tag].direction().unwrap_or_default();
 
     // Note: signal compression is auto-disabled if generating a static image
     if use_delta_comp {
@@ -539,6 +568,8 @@ pub fn generate_combinators(
     })
 }
 
+/// Temporary object that can be used to incrementally generate combinators (without having to do
+/// them all beforehand)
 #[derive(Default)]
 pub struct LazyCombinators {
     base_pos:         DVec2,

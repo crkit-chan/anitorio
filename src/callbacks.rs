@@ -1,5 +1,4 @@
-use core::cell::RefCell;
-use std::sync::LazyLock;
+use core::cell::{OnceCell, RefCell};
 
 use wasm_bindgen::prelude::*;
 
@@ -36,35 +35,29 @@ pub struct Callbacks {
 }
 
 #[thread_local]
-static INNER_CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
-
-#[thread_local]
-static CALLBACKS: LazyLock<Callbacks> = LazyLock::new(|| {
-    #[allow(clippy::expect_used, reason = "Should throw")]
-    INNER_CALLBACKS.take().expect("Callbacks not initialised yet!!!")
-});
+static CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
 
 #[cfg(feature = "perf_timing")]
 #[thread_local]
-static WEB_SYS_PERFORMANCE: LazyLock<web_sys::Performance> = LazyLock::new(|| {
-    #[expect(clippy::expect_used, reason = "Should throw")]
-    (js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>().ok())
-        .and_then(|g| g.performance())
-        .or_else(|| web_sys::window()?.performance())
-        .expect("Could not find performance() on globalThis or window")
-});
+static WEB_SYS_PERFORMANCE: OnceCell<web_sys::Performance> = OnceCell::new();
 
 /// Sets the static callbacks to be used during blueprint generation.
 ///
 /// # Arguments
 ///
-/// * `callbacks` - An object of JS functions that will be called during the
-///   generation process.
+/// * `callbacks` - An object of JS functions that will be called during the generation process.
 #[wasm_bindgen]
 pub fn set_callbacks(callbacks: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
     let callbacks = callbacks.to_rust().map_js_err("Could not convert to Rust")?;
-    INNER_CALLBACKS.replace(Some(callbacks));
+    CALLBACKS.replace(Some(callbacks));
     Ok(())
+}
+
+#[inline]
+#[allow(clippy::expect_used, reason = "Utility, should throw")]
+pub fn with_callbacks<R>(f: impl FnOnce(&Callbacks) -> R) -> R {
+    let data = CALLBACKS.borrow();
+    f(data.as_ref().expect("Callbacks not initialized yet!"))
 }
 
 /// Reports progress by calling the registered progress callback.
@@ -74,30 +67,38 @@ pub fn set_callbacks(callbacks: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
 /// * `percentage` - A value between 0 and 1 representing the progress.
 /// * `status` - A status message indicating the current stage.
 #[inline]
-pub fn report_progress<P: Into<f64>, S: Into<String>>(percentage: P, status: S) {
+pub fn report_progress<P: Into<f64>, S: Into<String>>(
+    percentage: P, status: S,
+) -> Result<(), JsError> {
     let pct = 100.0 * percentage.into();
-    _ = CALLBACKS.on_progress.call_n((&pct.into(), &status.into().into()));
+    with_callbacks(|cbs| cbs.on_progress.call_n((&pct.into(), &status.into().into())))?;
+    Ok(())
 }
 
 #[inline]
-pub fn report_lamp_group<T: Into<f64>>(percentage: T) {
+pub fn report_lamp_group<T: Into<f64>>(percentage: T) -> Result<(), JsError> {
     let pct = 100.0 * percentage.into();
-    _ = CALLBACKS.on_lamp_group.call_n((&pct.into(),));
+    with_callbacks(|cbs| cbs.on_lamp_group.call_n((&pct.into(),)))?;
+    Ok(())
 }
 
 #[inline]
-pub fn set_is_preview(is_preview: bool) {
-    _ = CALLBACKS.set_is_preview.call_n((&is_preview.into(),));
+pub fn set_is_preview(is_preview: bool) -> Result<(), JsError> {
+    with_callbacks(|cbs| cbs.set_is_preview.call_n((&is_preview.into(),)))?;
+    Ok(())
 }
 
 #[inline]
-pub fn set_download_size(size: u32) {
-    _ = CALLBACKS.set_download_size.call_n((&size.into(),));
+pub fn set_download_size(size: u32) -> Result<(), JsError> {
+    with_callbacks(|cbs| cbs.set_download_size.call_n((&size.into(),)))?;
+    Ok(())
 }
 
 #[inline]
-pub fn set_progress<S: Into<String>>(start: f64, end: f64, progress: f64, msg: S) {
-    report_progress(progress.mul_add(end - start, start), msg);
+pub fn set_progress<S: Into<String>>(
+    start: f64, end: f64, progress: f64, msg: S,
+) -> Result<(), JsError> {
+    report_progress(progress.mul_add(end - start, start), msg)
 }
 
 #[inline]
@@ -108,14 +109,15 @@ pub fn set_color_counts(
     counts.truncate(100); // Keep only first 100 elements
 
     let (colors, counts): (Vec<_>, Vec<_>) = counts.into_iter().unzip();
-    let js_args = ts::TsIntoRust::new(&SetColorCountsArgs {
+    let js_args = SetColorCountsArgs {
         //
         colors: wasm_slice(colors), // Little endian
         counts: wasm_slice(counts), // Little endian
         is_final,
-        total_count: itoa::Buffer::new().format(total).to_owned(), // pass as string, converted to BigInt in JS
-    })?;
-    CALLBACKS.set_color_counts.call_n((&js_args,))?;
+        total_count: itoa::Buffer::new().format(total).to_owned(), /* pass as string, converted
+                                                                    * to BigInt in JS */
+    };
+    with_callbacks(|cbs| cbs.set_color_counts.call_n((&js_args.into(),)))?;
 
     Ok(())
 }
@@ -126,7 +128,14 @@ pub fn set_color_counts(
 pub fn perf_now() -> f64 {
     #[cfg(feature = "perf_timing")]
     {
-        WEB_SYS_PERFORMANCE.now()
+        (WEB_SYS_PERFORMANCE.get_or_try_init(|| {
+            (js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>().ok())
+                .and_then(|g| g.performance())
+                .or_else(|| web_sys::window()?.performance())
+                .ok_or_js_err("Could not find performance() on globalThis or window")
+        }))
+        .ok()
+        .map_or_else(js_sys::Date::now, |p| p.now())
     }
 
     #[cfg(not(feature = "perf_timing"))]

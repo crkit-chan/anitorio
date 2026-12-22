@@ -1,5 +1,5 @@
 import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify } from "@/utils.ts";
-import type { VideoWorkerResponse } from "@/workers/videoWorker";
+import type { VideoWorkerRequest, VideoWorkerResponse } from "@/workers/videoWorker";
 import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -40,8 +40,15 @@ let nextRequestId = 0;
 const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
 
 /** Utility function for communicating with the video worker */
-function videoRequest<T = any>(type: string, data?: unknown, transfer: Transferable[] = []): Promise<[T, Transferable[]]> {
+function videoRequest<T extends VideoWorkerRequest["type"]>(
+  type: T,
+  ...args: Extract<VideoWorkerRequest, { type: T }> extends { data: infer D }
+    ? [data: D, transfer?: Transferable[]]
+    : [data?: never, transfer?: Transferable[]]
+): Promise<[VideoWorkerResponse<T>, Transferable[]]> {
   const id = nextRequestId++;
+  const [data, transfer = []] = args;
+
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
     videoPort.postMessage({ id, type, data }, transfer);
@@ -286,7 +293,20 @@ async function main() {
                 Object.assign(sourceCanvas, { width, height });
               }
 
-              const imageData = new ImageData(new Uint8ClampedArray(frame), width, height);
+              const imageData = (() => {
+                let imageData;
+
+                if (isInstanceOf(frame.buffer, () => SharedArrayBuffer)) {
+                  const buffer = new Uint8ClampedArray(frame.buffer, frame.byteOffset, frame.byteLength);
+                  imageData = new ImageData(width, height);
+                  imageData.data.set(buffer);
+                } else {
+                  const buffer = new Uint8ClampedArray(frame.buffer, frame.byteOffset, frame.byteLength);
+                  imageData = new ImageData(buffer, width, height);
+                }
+                return imageData;
+              })();
+
               sourceCtx.putImageData(imageData, 0, 0);
 
               const rotation = imageArgs.rotate === "none" ? 0 : 360 - parseInt(imageArgs.rotate.match(/\d+/)![0]);
@@ -321,6 +341,8 @@ async function main() {
           },
           async getNextFrame({ inBuffer, dimensions, highQualityResampling, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
             if (__ABORT__) throw "Aborted";
+            if (!targetFps) throw RangeError(`Invalid targetFps: ${targetFps}`);
+            if (!dimensions) throw TypeError(`Invalid dimensions: ${dimensions}`);
 
             await videoInit;
 
@@ -336,16 +358,23 @@ async function main() {
             const buf = useProxyBuf ? new Uint8Array(inBuffer.byteLength) : inBuffer;
 
             // Request the next frame from the video worker.
-            const [result, transfer] = await videoRequest<{ isFinished: boolean; timestamp?: number; duration?: number }>(
+            const [result, transfer] = await videoRequest(
               "get-frame",
               {
-                index: currFrameIdx,
                 consumedIndex: currFrameIdx > 0 ? currFrameIdx - 1 : undefined,
+                dimensions,
                 highQualityResampling,
+                index: currFrameIdx,
+                len: buf.byteLength,
                 memory: buf.buffer,
                 ptr: buf.byteOffset,
-                len: buf.byteLength,
-                dimensions,
+                transform: true
+                  ? undefined
+                  : {
+                      flipX: imageArgs.flip === "x" || imageArgs.flip === "both",
+                      flipY: imageArgs.flip === "y" || imageArgs.flip === "both",
+                      rotation: +imageArgs.rotate.match(/\d+$/)! as 0 | 90 | 180 | 270,
+                    },
               },
               useProxyBuf ? [buf.buffer] : [],
             );
@@ -361,7 +390,7 @@ async function main() {
 
             return { isFinished: false, timestamp: result.timestamp!, duration: result.duration! };
           },
-          shouldPreview() {
+          async shouldPreview() {
             if (__ABORT__) throw "Aborted";
 
             try {
@@ -378,7 +407,6 @@ async function main() {
               await videoRequest("reset");
             }
           },
-          jsYield: () => new Promise((resolve) => (syncQ.push(resolve), syncChannel.port2.postMessage(null))),
         });
 
         appPort.postMessage({ blueprintMetadata });

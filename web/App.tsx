@@ -39,7 +39,7 @@ import {
 } from "@/utils.ts";
 import type { ColorCounts } from "@/workers/wasmWorker";
 import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
-import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show, untrack } from "solid-js";
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -398,6 +398,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       ...inputArgs,
       customDim: [+formData.customWidth, +formData.customHeight],
       imageArgs: {
+        allowJsResize: !!formData.allowJsResize,
         duration: currFile()!.type.startsWith("video")
           ? refVideo.duration
           : animationInfo()
@@ -410,7 +411,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         inDim: [animationInfo()!.width!, animationInfo()!.height!],
         maxSize: +formData.maxSize,
         // Handle incorrect MIME type to fallback to browser-based decoding
-        mimeType: !isGifOrWebp() && ["image/gif", "image/webp"].includes(currFile()!.type) ? "image/x-unknown" : currFile()!.type,
+        mimeType: !isGifOrWebp() && ["image/gif", "image/webp"].includes(currFile()!.type) ? "image/*" : currFile()!.type,
         mode: ((!currFile() || !isStaticImage()) && formData.mode) || {
           staticImage: {
             useConstantCombinators: formData.staticImageMode === "constant",
@@ -502,8 +503,16 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   );
   createEffect(signalPreset, (signalPreset) => {
     const { raw } = signalPreset ?? {};
-    const args: SignalDataCacheArgs = { mode: formData.mode, signalSorting: signalSorting(), timingSignals: timingSignals() };
-    raw && workerPort.postMessage({ signalPreset: { args, raw } }, [raw.buffer]);
+    if (!raw) return;
+
+    // We don't want to force signalPreset reinit on every user change
+    const args: SignalDataCacheArgs = untrack(() => ({
+      mode: formData.mode,
+      signalSorting: signalSorting(),
+      timingSignals: timingSignals(),
+    }));
+
+    workerPort.postMessage({ signalPreset: { args, raw } }, [raw.buffer]);
   });
   createEffect(showPreview, (showPreview) => {
     workerPort.postMessage({ showPreview: { showPreview } });

@@ -2,6 +2,18 @@ import { isInstanceOf, type ArrayBufferCls } from "@/utils.ts";
 import type { UVec2 } from "@anitorio_wasm";
 import type { InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
 
+export type Transform = {
+  flipX: boolean;
+  flipY: boolean;
+  rotation: 0 | 90 | 180 | 270;
+};
+
+const DEFAULT_TRANSFORM: Transform = {
+  flipX: false,
+  flipY: false,
+  rotation: 0,
+};
+
 const scope = self as DedicatedWorkerGlobalScope;
 const DEFAULT_MAX_BUFFERED_FRAMES = 4;
 const RESIZE_WORKER_COUNT = 2;
@@ -19,22 +31,23 @@ let resizeConfig: ResizeConfig | null = null;
 let resizeGeneration = 0;
 
 type ResizeConfig = {
-  width: number;
   height: number;
   highQuality: boolean;
+  transform: Transform;
+  width: number;
 };
 
 type ResizeTask = {
-  index: number;
-  generation: number;
   frame: VideoFrame;
-  resolve(pixels: ArrayBuffer): void;
+  generation: number;
+  index: number;
   reject(error: Error): void;
+  resolve(pixels: ArrayBuffer): void;
 };
 
 type ResizeSlot = {
-  worker: Worker;
   task: ResizeTask | null;
+  worker: Worker;
 };
 
 export type VideoWorkerInitRequest = {
@@ -51,6 +64,14 @@ export type VideoWorkerGetFrameRequest = {
   len: number;
   memory: ArrayBufferCls;
   ptr: number;
+  transform?: Transform;
+};
+
+type VideoWorkerGetFrameResult = {
+  duration?: number;
+  index?: number;
+  isFinished: boolean;
+  timestamp?: number;
 };
 
 export type VideoWorkerRequest = { id: number; type: string } & (
@@ -63,12 +84,19 @@ export type VideoWorkerRequest = { id: number; type: string } & (
   | { type: "set-fps"; data: { targetFps: number } }
 );
 
-export type VideoWorkerResponse = {
+export type VideoWorkerResponse<T extends VideoWorkerRequest["type"] = VideoWorkerRequest["type"]> = {
   error?: string;
   id: number;
   result?: unknown;
   transfer?: Transferable[];
-};
+} & ({
+  "get-frame": VideoWorkerGetFrameResult;
+} extends infer Output
+  ? T extends keyof Output
+    ? Output[T]
+    : {}
+  : never);
+
 type CachedFrame = {
   duration: number;
   sample: VideoSample;
@@ -183,14 +211,23 @@ async function getResizedPixels(index: number): Promise<ArrayBuffer> {
   return promise;
 }
 
-function configureResizePool(config: ResizeConfig) {
-  if (resizeConfig?.width === config.width && resizeConfig?.height === config.height && resizeConfig?.highQuality === config.highQuality)
+function configureResizePool(cfg: ResizeConfig) {
+  const prev = resizeConfig;
+
+  if (
+    prev?.width === cfg.width &&
+    prev?.height === cfg.height &&
+    prev?.highQuality === cfg.highQuality &&
+    prev?.transform.flipX === cfg.transform.flipX &&
+    prev?.transform.flipY === cfg.transform.flipY &&
+    prev?.transform.rotation === cfg.transform.rotation
+  ) {
     return;
+  }
 
   clearResizeTasks();
-  resizeConfig = config;
+  resizeConfig = cfg;
 
-  // Frames may already have been produced before configuration.
   for (const index of frames.keys()) {
     enqueueResize(index);
   }
@@ -461,7 +498,7 @@ async function waitForFrame(index: number): Promise<CachedFrame | null> {
 async function getFrame(data: VideoWorkerGetFrameRequest) {
   const transfer: Transferable[] = [];
 
-  async function handle() {
+  async function handle(): Promise<VideoWorkerGetFrameResult> {
     if (!state) throw new Error("Video worker is not initialized");
 
     if (outstandingFrameIdx !== null) throw new Error(`Frame ${outstandingFrameIdx} has not been consumed`);
@@ -480,7 +517,12 @@ async function getFrame(data: VideoWorkerGetFrameRequest) {
     const requiredBytes = width * height * 4;
     if (data.len < requiredBytes) throw new RangeError(`Input buffer too small: ${data.len} < ${requiredBytes}`);
 
-    configureResizePool({ width, height, highQuality: data.highQualityResampling === true });
+    configureResizePool({
+      height,
+      highQuality: data.highQualityResampling === true,
+      transform: data.transform ?? DEFAULT_TRANSFORM,
+      width,
+    });
 
     const pixels = await getResizedPixels(data.index);
     new Uint8Array(data.memory, data.ptr, requiredBytes).set(new Uint8Array(pixels));
@@ -597,9 +639,9 @@ async function handleRequest(request: VideoWorkerRequest) {
         transfer.push(...newTransfer);
         return result;
       }
-      if (request.type === "init") return initialize(request.data);
-      if (request.type === "frame-consumed") return frameConsumed(request.data.index);
       if (request.type === "dispose") return dispose();
+      if (request.type === "frame-consumed") return frameConsumed(request.data.index);
+      if (request.type === "init") return initialize(request.data);
       if (request.type === "reset") return reset();
       if (request.type === "set-fps") return setTargetFps(request.data.targetFps);
     } finally {

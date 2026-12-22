@@ -281,6 +281,11 @@
     "tooltip": "Set the number of threads to use for compression. Set to '1' to disable multi-threading.",
     "splash": "This feature is experimental and may not always work in all environments."
   },
+  "allowJsResize": {
+    "name": "Fast Resizing",
+    "type": "checkbox",
+    "tooltip": "When enabled, non-GIF / WebP videos will be resized using multiple threads. Note that enabling this will disable resizeFilter."
+  },
   "detailedDescriptions": {
     "name": "Detailed Descriptions",
     "type": "checkbox",

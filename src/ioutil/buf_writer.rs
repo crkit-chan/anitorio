@@ -1,6 +1,6 @@
-use std::io::{self, Write};
-
 use wasm_bindgen::prelude::*;
+
+use crate::prelude::*;
 
 enum BufWriterState<F: FnMut(Vec<u8>) -> Result<(), JsValue>> {
     Callback(io::BufWriter<crate::ioutil::CallbackWriter<F>>),
@@ -27,7 +27,7 @@ impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> BufWriter<F> {
         Ok(())
     }
 }
-impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> Write for BufWriter<F> {
+impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> io::Write for BufWriter<F> {
     #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self.writer {

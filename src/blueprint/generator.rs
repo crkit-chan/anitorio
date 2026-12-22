@@ -1,4 +1,4 @@
-use std::io;
+use alloc::io;
 
 use super::combinator::{GenerateCombinatorsOutput, LazyCombinators, generate_combinators};
 use super::lamp::generate_lamps;
@@ -6,7 +6,9 @@ use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use super::timer::generate_timer;
 use crate::blueprint::combinator::BlueprintCombinatorEntity;
-use crate::blueprint::data::{with_prototype_data, with_signal_data};
+use crate::blueprint::data::{
+    SignalDataCacheArgs, init_signal_data, with_prototype_data, with_signal_data,
+};
 use crate::blueprint::lamp::GenerateLampsOutput;
 use crate::callbacks::report_lamp_group;
 use crate::image_processing::frame_data::FrameData;
@@ -127,6 +129,8 @@ impl<'a> BlueprintGenerator<'a> {
     pub async fn new(
         data: Option<FrameData<'a>>, args: &'a BlueprintArgs,
     ) -> Result<Self, JsError> {
+        init_signal_data(args.into())?;
+
         let comb_comp = args.signal_compression;
         let time_comp_win = match comb_comp {
             Some(SignalCompression::Temporal { window }) => window,
@@ -176,7 +180,7 @@ impl<'a> BlueprintGenerator<'a> {
         let n_groups = dim.x.div_ceil(max_lamp_cols_per_grp);
 
         if let Some(frame_info) = frame_info.as_mut() {
-            let states_iter = std::iter::repeat_with(|| GroupPatchState {
+            let states_iter = core::iter::repeat_with(|| GroupPatchState {
                 chunk_i:   0,
                 frame_buf: Vec::with_capacity(frame_info.frames_per_cb as usize),
                 sig_buf:   Vec::with_capacity(frame_info.n_buf_frames as usize),
@@ -282,10 +286,10 @@ impl<'a> BlueprintGenerator<'a> {
                 let bp = BlueprintInner {
                     description: None,
                     icons:       Some(boxed_slice![Icon {
-                        signal: SignalID::intern("item", constants::LAMP)?,
+                        signal: SignalID::intern("item", LAMP)?,
                         index:  1,
                     }]),
-                    item:        constants::BLUEPRINT.to_owned(),
+                    item:        BLUEPRINT.to_owned(),
                     label:       Some(match self.args.image_args.mode {
                         Mode::Full => name,
                         Mode::Lamps => format!("{}x{} Lamps", self.dim.x, self.dim.y),
@@ -293,7 +297,7 @@ impl<'a> BlueprintGenerator<'a> {
                         Mode::Static { .. } => self.args.name.clone(),
                     }),
                     label_color: Color::from_hex(bp_color),
-                    version:     constants::BLUEPRINT_VERSION,
+                    version:     BLUEPRINT_VERSION,
                     entities:    boxed_slice![],     // don't serialize
                     wires:       Some(Wires::new()), // don't serialize
                 };
@@ -332,7 +336,7 @@ impl<'a> BlueprintGenerator<'a> {
                             occupied.request(en.position); // Request power poles to power entities
                         }
                         let (ents, wires, _) =
-                            occupied.into_power_poles(self.entity_data.next_ent_n, self.args);
+                            occupied.into_power_poles(self.entity_data.next_ent_n, self.args)?;
 
                         self.entity_data.ents.extend(ents);
                         self.entity_data.wires.extend(wires);
@@ -474,8 +478,8 @@ impl<'a> BlueprintGenerator<'a> {
                 thresh,
                 progress,
                 format!("Generating lamps (group {} / {n_groups})", group_i + 1),
-            );
-            report_lamp_group(progress);
+            )?;
+            report_lamp_group(progress)?;
 
             let grp_left = group_i * self.max_cols_per_grp;
             let grp_width = (self.max_cols_per_grp).min(self.dim.x - grp_left);
@@ -524,7 +528,7 @@ impl<'a> BlueprintGenerator<'a> {
                     info.frame_data.get_palette_colors(),
                 )?;
                 ent_data.next_ent_n = new_base_ent_n;
-                if std::hint::unlikely(group_i == 0) {
+                if core::hint::unlikely(group_i == 0) {
                     ent_data.wires.push([3, WIRE_OUT_R, in_ent_n, WIRE_R]); // Connect timer
                 }
                 group_data_combs.push(data_combs);
@@ -665,7 +669,7 @@ impl<'a> BlueprintGenerator<'a> {
                         0.70,
                         f64::from(group_i + 1) / f64::from(n_groups),
                         format!("Generating data (group {} / {n_groups})", group_i + 1),
-                    );
+                    )?;
                 }
                 let state = &mut info.patch_states[group_i as usize]; // Individual state for each group of lamps
                 let data_combs = &mut group_data_combs[group_i as usize];
@@ -702,7 +706,7 @@ impl<'a> BlueprintGenerator<'a> {
                         if state.frame_buf.len() < frames_per_cb as usize && !is_last_frame {
                             continue; // wait until we have a full chunk for this group
                         }
-                        let frames = std::mem::take(&mut state.frame_buf);
+                        let frames = core::mem::take(&mut state.frame_buf);
 
                         frame_sigs = if has_palette {
                             let frames = frames.into_iter().map(|f| {
@@ -843,7 +847,7 @@ impl<'a> BlueprintGenerator<'a> {
                     ); // Translate positions
                 },
                 BlueprintCombinatorEntity::Other(ref mut en) => {
-                    if std::hint::unlikely(en.name().as_ref() == CONSTANT_CB) {
+                    if core::hint::unlikely(en.name().as_ref() == CONSTANT_CB) {
                         en.set_player_description(&self.get_description()?);
                     }
                     Self::transform_entity(self.args, &self.position_transform, en); // Translate positions
@@ -863,7 +867,7 @@ impl<'a> BlueprintGenerator<'a> {
                         },
                         BlueprintCombinatorEntity::Other(e) => serde_json::to_writer(&mut buf, &e)?,
                     }
-                    write_to!(writer, &std::mem::take(&mut buf))?;
+                    write_to!(writer, &core::mem::take(&mut buf))?;
                 }
                 Ok::<_, JsError>(())
             })?;
@@ -875,7 +879,7 @@ impl<'a> BlueprintGenerator<'a> {
     fn make_wires<W: io::Write>(&mut self, writer: &mut W) -> Result<(), JsError> {
         const FLUSH_EVERY: usize = 4096;
 
-        let mut wires = std::mem::take(&mut self.entity_data.wires);
+        let mut wires = core::mem::take(&mut self.entity_data.wires);
 
         if let Some(frame_info) = self.frame_info.take() {
             for cb in frame_info.group_data_combs {
@@ -921,7 +925,7 @@ impl<'a> BlueprintGenerator<'a> {
                         1.00,
                         i as f64 / n_wires as f64,
                         format!("Generating wires ({i} / {n_wires})..."),
-                    );
+                    )?;
                 }
             }
         }

@@ -1,5 +1,4 @@
-use std::io;
-
+use crate::prelude::*;
 use crate::ts;
 use crate::util::JsCallExt as _;
 
@@ -61,8 +60,8 @@ impl io::Seek for JsFileReader {
             io::SeekFrom::End(n) => i128::from(self.size) + i128::from(n),
             io::SeekFrom::Current(n) => i128::from(self.pos) + i128::from(n),
         };
-        if std::hint::unlikely(new_position < 0 || new_position > i128::from(u64::MAX)) {
-            std::hint::cold_path();
+        if core::hint::unlikely(new_position < 0 || new_position > i128::from(u64::MAX)) {
+            core::hint::cold_path();
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Invalid seek position",

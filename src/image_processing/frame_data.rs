@@ -1,8 +1,6 @@
-use std::collections::HashMap;
-use std::io;
-use std::pin::Pin;
-use std::rc::Rc;
-use std::time::Duration;
+use alloc::rc::Rc;
+use core::pin::Pin;
+use core::time::Duration;
 
 use image::imageops;
 use wasm_bindgen::JsValue;
@@ -76,12 +74,11 @@ impl<'a> FrameData<'a> {
             },
             "image/webp" => {
                 struct FramesInner<R: BufReadSeek> {
-                    decoder: image_webp::WebPDecoder<R>,
                     current: u32,
+                    decoder: image_webp::WebPDecoder<R>,
                 }
                 impl<R: BufReadSeek> Iterator for FramesInner<R> {
                     type Item = Result<DynamicFrame, JsError>;
-
                     fn next(&mut self) -> Option<Self::Item> {
                         if self.current >= self.decoder.num_frames() {
                             return None;
@@ -123,7 +120,7 @@ impl<'a> FrameData<'a> {
 
                 let img = image::RgbaImage::from_raw(in_dim.x, in_dim.y, data)
                     .ok_or_js_err("buffer length must be width * height * 4")?;
-                let frames = DynamicFrames::new(Box::new(std::iter::once(Ok(DynamicFrame::new(
+                let frames = DynamicFrames::new(Box::new(core::iter::once(Ok(DynamicFrame::new(
                     image::DynamicImage::ImageRgba8(img),
                     image::Delay::from_numer_denom_ms(0, 1),
                 ))))); // bruh
@@ -138,7 +135,9 @@ impl<'a> FrameData<'a> {
             t => err_js!("Unsupported image type: '{t}'"),
         };
 
-        let mut decoder = FrameDecoder::new(state, in_dim);
+        let out_dim = args.out_dim.ok_or_js_err("Missing 'outDim' in imageArgs")?;
+        let out_dim = if true { out_dim } else { in_dim };
+        let mut decoder = FrameDecoder::new(state, out_dim);
 
         decoder.high_quality_resampling = Some(!for_palette);
         decoder.target_fps = Some(u32::from(args.target_fps));
@@ -155,7 +154,6 @@ impl<'a> FrameData<'a> {
             args,
             decoder,
             for_palette,
-            fps_timer: now_ms(),
             is_first: true,
             on_frame,
             ..Default::default()
@@ -205,7 +203,7 @@ impl<'a> FrameData<'a> {
         let mut img: Option<RC<image::DynamicImage>> = None;
         let use_js_decode = matches!(self.decoder.state, FrameDecoderState::JsFrames { .. });
 
-        if std::hint::unlikely(matches!(self.args.mode, Mode::Static { .. })) {
+        if core::hint::unlikely(matches!(self.args.mode, Mode::Static { .. })) {
             let Some(FrameWithTime(f, timestamp)) = self.decoder.next_frame().await? else {
                 return Ok(None);
             };
@@ -216,8 +214,6 @@ impl<'a> FrameData<'a> {
             }));
 
             self.curr_n_us = timestamp;
-        } else if std::hint::unlikely(self.out_frame_i == 0) {
-            self.fps_timer = now_ms();
         }
 
         loop {
@@ -230,6 +226,10 @@ impl<'a> FrameData<'a> {
 
             // Flush any remaining frames
             if let Some(frame) = img {
+                if core::hint::unlikely(self.fps_timer == 0.0) {
+                    self.fps_timer = now_ms();
+                }
+
                 if let Some(callback) = self.on_frame.clone()
                     && now_ms() - self.last_preview_time >= 1000.0 / MAX_PREVIEW_FPS
                 {
@@ -240,7 +240,7 @@ impl<'a> FrameData<'a> {
                 return Ok(Some(frame));
             } else if self.out_t_us() >= self.curr_n_us {
                 // If decoder is finished, we're done
-                if std::hint::unlikely(self.decoder.is_finished()) {
+                if core::hint::unlikely(self.decoder.is_finished()) {
                     return Ok(None);
                 }
 
@@ -258,7 +258,7 @@ impl<'a> FrameData<'a> {
                 self.in_frame_i += 1;
             }
 
-            if std::hint::unlikely(self.is_first) {
+            if core::hint::unlikely(self.is_first) {
                 self.is_first = false;
             } else {
                 let (duration, progress): (f64, f64);
@@ -272,7 +272,7 @@ impl<'a> FrameData<'a> {
                     progress = self.out_frame_i as f64 / self.out_n_frames as f64;
                 }
 
-                if std::hint::likely(!self.progress_msg.is_empty()) {
+                if core::hint::likely(!self.progress_msg.is_empty()) {
                     set_progress(
                         0.10,
                         0.90,
@@ -285,7 +285,7 @@ impl<'a> FrameData<'a> {
                             format_duration((duration * 1000.0) as u128),
                             1000.0 * self.out_frame_i as f64 / (now_ms() - self.fps_timer)
                         ),
-                    );
+                    )?;
                 }
             }
         }
@@ -313,7 +313,7 @@ impl<'a> FrameData<'a> {
 
     /// Converts the input frame to the target output using the specified
     /// settings.
-    #[crate::perf("", false)]
+    #[crate::perf("")]
     pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
         use image::imageops::colorops as ops;
 
@@ -331,17 +331,22 @@ impl<'a> FrameData<'a> {
         }
 
         // 2. Resample after filters, but before grayscale to preserve detail.
-        *img = match self.args.resampling_filter {
-            ResamplingFilter::Thumbnail => img.thumbnail_exact(out_dim.x, out_dim.y),
-            filter => img.resize_exact(out_dim.x, out_dim.y, match filter {
-                ResamplingFilter::Catrom => image::imageops::CatmullRom,
-                ResamplingFilter::Gaussian => image::imageops::Gaussian,
-                ResamplingFilter::Lanczos3 => image::imageops::Lanczos3,
-                ResamplingFilter::Nearest => image::imageops::Nearest,
-                ResamplingFilter::Triangle => image::imageops::Triangle,
-                _ => err_js!("Invalid image filter '{filter:?}'"),
-            }),
-        };
+        if UVec2::from(img.dimensions()) != out_dim {
+            *img = #[crate::perf("Resize image (Rust)")]
+            {
+                match self.args.resampling_filter {
+                    ResamplingFilter::Thumbnail => img.thumbnail_exact(out_dim.x, out_dim.y),
+                    filter => img.resize_exact(out_dim.x, out_dim.y, match filter {
+                        ResamplingFilter::Catrom => image::imageops::CatmullRom,
+                        ResamplingFilter::Gaussian => image::imageops::Gaussian,
+                        ResamplingFilter::Lanczos3 => image::imageops::Lanczos3,
+                        ResamplingFilter::Nearest => image::imageops::Nearest,
+                        ResamplingFilter::Triangle => image::imageops::Triangle,
+                        _ => err_js!("Invalid image filter '{filter:?}'"),
+                    }),
+                }
+            };
+        }
 
         // 3. Grayscale after resampling
         if self.args.grayscale_bits > 0 {
@@ -364,41 +369,63 @@ impl<'a> FrameData<'a> {
         }
 
         // 4. Lossless operations
-        if self.args.flip.x() {
-            imageops::flip_horizontal_in_place(img);
-        }
-        if self.args.flip.y() {
-            imageops::flip_vertical_in_place(img);
-        }
-        match self.args.rotate as u16 {
-            90 => *img = img.rotate90(),
-            180 => imageops::rotate180_in_place(img),
-            270 => *img = img.rotate270(),
-            _ => {},
+        if true || !self.decoder.uses_js_decode() {
+            if self.args.flip.x() {
+                imageops::flip_horizontal_in_place(img);
+            }
+            if self.args.flip.y() {
+                imageops::flip_vertical_in_place(img);
+            }
+
+            match self.args.rotate as u16 {
+                90 => *img = img.rotate90(),
+                180 => imageops::rotate180_in_place(img),
+                270 => *img = img.rotate270(),
+                _ => {},
+            }
         }
 
         // 5. Palette at the very end
+        #[crate::perf("Palette")]
         if let Some(ref mut palette) = self.palette {
             let indices = palette.quantize_frame(img)?;
-            let colors = palette.get_colors();
+            let colors: Box<[[u8; 4]]> =
+                palette.get_colors().iter().copied().map(bytemuck::cast).collect();
 
             self.latest_indices = Some(indices.iter().copied().collect());
 
             match *img {
                 image::DynamicImage::ImageRgb8(ref mut inner) => {
                     for (pixel, v) in inner.as_chunks_mut::<3>().0.iter_mut().zip(indices) {
-                        let [r, g, b, ..]: [u8; 4] = bytemuck::cast(colors[v as usize]);
+                        // SAFETY: must be a valid palette index
+                        #[cfg(feature = "unsafe")]
+                        unsafe {
+                            core::hint::assert_unchecked((v as usize) < colors.len());
+                        };
+                        let [r, g, b, ..] = colors[v as usize];
                         *pixel = [r, g, b];
                     }
                 },
                 image::DynamicImage::ImageRgba8(ref mut inner) => {
                     for (pixel, v) in inner.as_chunks_mut::<4>().0.iter_mut().zip(indices) {
-                        *pixel = bytemuck::cast(colors[v as usize]);
+                        // SAFETY: must be a valid palette index
+                        #[cfg(feature = "unsafe")]
+                        unsafe {
+                            core::hint::assert_unchecked((v as usize) < colors.len());
+                        };
+                        *pixel = colors[v as usize];
                     }
                 },
                 image::DynamicImage::ImageLuma8(ref mut inner) => {
+                    let colors: Box<[u8]> = colors.into_iter().map(|v| v[0]).collect();
+
                     for (pixel, v) in inner.iter_mut().zip(indices) {
-                        *pixel = bytemuck::cast::<_, [u8; 4]>(colors[v as usize])[0];
+                        // SAFETY: must be a valid palette index
+                        #[cfg(feature = "unsafe")]
+                        unsafe {
+                            core::hint::assert_unchecked((v as usize) < colors.len());
+                        };
+                        *pixel = colors[v as usize];
                     }
                 },
                 _ => err_js!("Expected Rgba8 or Luma8, got '{:?}'", img.color()),
@@ -446,8 +473,8 @@ impl<'a> FrameData<'a> {
     ///
     /// # Arguments
     ///
-    /// * `frames` - The processed frames.
     /// * `size` - Number of palette entries, including black.
+    /// * `speed` - Quality control.
     ///
     /// # Returns
     ///
@@ -473,7 +500,6 @@ impl<'a> FrameData<'a> {
                 let mut image = attr.new_image(pixels, width, height, 0.0)?;
                 image.set_skip_alpha_check(true); // custom function from vendored imagequant
 
-                #[crate::perf("add_image")]
                 hist.add_image(&attr, &mut image)?;
             }
             let mut quant = hist.quantize(&attr)?;
@@ -563,7 +589,7 @@ impl<'a> FrameData<'a> {
                     1.0,
                     curr_total_duration as f64 / (1000.0 * total_duration),
                     "Finding GIF color palette...",
-                );
+                )?;
                 let counts = screen.indices().iter().map(|(&a, &b)| (a, b)).collect();
                 let total = curr_total_duration.div_euclid(10) * count_per_frame;
 
@@ -588,7 +614,7 @@ enum FrameDecoderState<'a> {
 }
 impl Default for FrameDecoderState<'_> {
     fn default() -> Self {
-        Self::Frames(DynamicFrames { iterator: Box::new(std::iter::empty()) })
+        Self::Frames(DynamicFrames { iterator: Box::new(core::iter::empty()) })
     }
 }
 
@@ -632,7 +658,7 @@ impl<'a> DynamicFrames<'a> {
         Self { iterator }
     }
 }
-impl std::iter::Iterator for DynamicFrames<'_> {
+impl core::iter::Iterator for DynamicFrames<'_> {
     type Item = Result<DynamicFrame, JsError>;
 
     #[inline]
@@ -676,8 +702,8 @@ struct FrameDecoder<'a> {
     dim:                     UVec2,
     /// `true` if finished
     finished:                bool,
-    /// (Optional) - For JS frames only - indicates whether to request higher quality for frame resizing.
-    /// E.g. for generating the palette, high quality is unecessary.
+    /// (Optional) - For JS frames only - indicates whether to request higher quality for frame
+    /// resizing. E.g. for generating the palette, high quality is unecessary.
     high_quality_resampling: Option<bool>,
     state:                   FrameDecoderState<'a>,
     target_fps:              Option<u32>,
@@ -696,14 +722,19 @@ impl<'a> FrameDecoder<'a> {
         self.finished
     }
 
-    #[crate::perf("")]
+    #[inline]
+    #[must_use]
+    const fn uses_js_decode(&self) -> bool {
+        matches!(self.state, FrameDecoderState::JsFrames { .. })
+    }
+
     async fn next_frame(&mut self) -> Result<Option<FrameWithTime>, JsError> {
         Ok(match self.state {
             FrameDecoderState::Frames(ref mut frames) => {
                 let frame = frames.next().transpose()?.map(|f| {
                     let delay = f.delay();
                     let output = FrameWithTime(f, self.curr_n_us);
-                    let delay = if std::hint::unlikely(delay.numer_denom_ms().0 == 0) {
+                    let delay = if core::hint::unlikely(delay.numer_denom_ms().0 == 0) {
                         DEFAULT_FRAME_DELAY
                     } else {
                         delay.into()
@@ -723,8 +754,6 @@ impl<'a> FrameDecoder<'a> {
                     return Ok(None);
                 };
 
-                let duration_ms = u32::from(frame.delay) * 10; // frame.delay is in units of 10ms
-                let duration_microseconds = u64::from(duration_ms) * 1000;
                 data.screen.blit_frame(frame)?; // Advance the screen by 1 frame
 
                 let (pixels, width, height) = data.screen.pixels_rgba().to_contiguous_buf();
@@ -732,39 +761,40 @@ impl<'a> FrameDecoder<'a> {
                 let img = image::RgbaImage::from_raw(width as u32, height as u32, bytes.to_vec())
                     .ok_or_js_err("Invalid RGBA frame dimensions")?;
 
-                let img = image::DynamicImage::ImageRgba8(img);
-                let duration = image::Delay::from_numer_denom_ms(duration_ms, 1);
-                let frame = DynamicFrame::new(img, duration);
+                let duration_millis = u32::from(frame.delay) * 10; // frame.delay is in units of 10ms
+                let duration = image::Delay::from_numer_denom_ms(duration_millis, 1);
+                let frame = DynamicFrame::new(image::DynamicImage::ImageRgba8(img), duration);
                 let output = FrameWithTime(frame, self.curr_n_us);
-                self.curr_n_us += duration_microseconds;
+                self.curr_n_us += u64::from(duration_millis) * 1000;
 
                 Some(output)
             },
             FrameDecoderState::JsFrames(ref mut get_next_frame) => {
-                let target_len = self.dim.element_product() as usize * 4;
+                let dim = self.dim;
+                let target_len = dim.element_product() as usize * 4;
 
                 // NOTE: Do not read from this Vec until after the JS write
                 let mut in_buf = Vec::with_capacity(target_len);
-                let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
-                    dimensions:              Some(self.dim),
+                let js_args = GetNextFrameArgs {
+                    dimensions:              Some(dim),
                     high_quality_resampling: self.high_quality_resampling,
-                    // SAFETY: Passes uninitialised memory. Safe as long as JS does not read the memory.
+                    // SAFETY: Passes uninitialised memory. Safe as long as JS does not read the
+                    // memory.
                     in_buffer:               unsafe {
                         wasm_slice_raw(in_buf.as_mut_ptr(), target_len)
                     },
                     use_sparse_decoding:     self.use_sparse_decoding,
                     target_fps:              self.target_fps,
-                })?;
-                let result = #[crate::perf("next frame")]
-                {
-                    get_next_frame.call_n((&js_args,))?.await?
                 };
+
+                #[crate::perf("next frame")]
+                let result = get_next_frame.call_n((&js_args.into(),))?.await?;
                 let info: JsVideoFrameData = serde_wasm_bindgen::from_value(result)?;
 
                 // SAFETY: Safe, JS has now written to it
                 unsafe { in_buf.set_len(target_len) };
 
-                if std::hint::unlikely(info.is_finished) {
+                if core::hint::unlikely(info.is_finished) {
                     self.finished = true;
                     return Ok(None);
                 }
@@ -772,7 +802,7 @@ impl<'a> FrameDecoder<'a> {
                 let duration =
                     Duration::from_secs_f64(info.duration.ok_or_js_err("Missing duration")?);
                 let delay = image::Delay::from_saturating_duration(duration);
-                let img = image::RgbaImage::from_raw(self.dim.x, self.dim.y, in_buf)
+                let img = image::RgbaImage::from_raw(dim.x, dim.y, in_buf)
                     .ok_or_js_err("Invalid RGBA frame dimensions")?;
 
                 Some(FrameWithTime(

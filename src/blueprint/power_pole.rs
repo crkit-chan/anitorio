@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use indexmap::IndexMap;
 
 use super::prelude::*;
@@ -22,7 +20,7 @@ impl PowerPoleOccupied {
             return Ok(None);
         }
 
-        let name = args.power_pole_name.as_deref().unwrap_or(constants::DEFAULT_POWER_POLE_NAME);
+        let name = args.power_pole_name.as_deref().unwrap_or(DEFAULT_POWER_POLE_NAME);
         let quality = args.power_pole_quality.as_deref();
         let data = super::data::with_prototype_data(|data| {
             let p = data.electric_poles.iter().find(|p| *p.name == *name);
@@ -63,7 +61,7 @@ impl PowerPoleOccupied {
     /// the next entity number.
     pub fn into_power_poles(
         self, base_ent_n: u32, args: &BlueprintArgs,
-    ) -> (Box<[BlueprintEntity]>, Wires, u32) {
+    ) -> Result<(Box<[BlueprintEntity]>, Wires, u32), JsError> {
         let n_poles = self.requests.len();
         let mut poles = Vec::<BlueprintEntity>::with_capacity(n_poles);
         let mut wires = Wires::new();
@@ -84,11 +82,11 @@ impl PowerPoleOccupied {
                         0.85,
                         i as f64 / n_poles as f64,
                         format!("Preparing power poles ({} / {n_poles})...", i + 1),
-                    );
+                    )?;
                 }
-                (bytemuck::cast(req), curr_ent_n + i as u32)
+                Ok((bytemuck::cast(req), curr_ent_n + i as u32))
             }))
-            .collect() // Note: `indexmap` automatically reserves capacity using the iterator's size_hint()
+            .collect::<Result<_, JsError>>()? // Note: `indexmap` automatically reserves capacity using the iterator's size_hint()
         };
         curr_ent_n += pole_pos_map.len() as u32;
 
@@ -102,7 +100,7 @@ impl PowerPoleOccupied {
                     0.90,
                     (i + 1) as f64 / n_poles as f64,
                     format!("Generating power poles ({} / {n_poles})...", i + 1),
-                );
+                )?;
             }
 
             let mut en = self.ref_entity.clone();
@@ -124,7 +122,7 @@ impl PowerPoleOccupied {
             poles.push(en);
         }
 
-        (poles.into_boxed_slice(), wires, curr_ent_n)
+        Ok((poles.into_boxed_slice(), wires, curr_ent_n))
     }
 
     /// Tests if it is possible to place an entity at the given point, without

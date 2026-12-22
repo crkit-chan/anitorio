@@ -80,21 +80,20 @@ pub struct Blueprint {
     pub blueprint: BlueprintInner,
 }
 impl Blueprint {
+    /// Deserializes from an encoded base64 JSON blueprint to a [`Blueprint`].
     pub fn from_blueprint<T: AsRef<[u8]>>(src: T) -> Result<Self, JsError> {
         use base64::Engine as _;
-        use base64::engine::general_purpose::STANDARD;
 
-        // Remove the leading "0" prefix
-        let b64 = (STANDARD.decode(&src.as_ref()[1..]))?;
+        // Create a base64 decoder with the removed version prefix
+        let b64 = base64::engine::general_purpose::STANDARD.decode(&src.as_ref()[1..])?;
         let zlib = flate2::read::ZlibDecoder::new(&*b64);
+
         Ok(Self::from_json_writer(zlib)?)
     }
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str::<Self>(json)
     }
-    pub fn from_json_writer<R: std::io::Read + Sized>(
-        reader: R,
-    ) -> Result<Self, serde_json::Error> {
+    pub fn from_json_writer<R: io::Read + Sized>(reader: R) -> Result<Self, serde_json::Error> {
         serde_json::from_reader(reader)
     }
 }
@@ -137,7 +136,7 @@ macro_rules! blueprint_entity_property {
                         return;
                     }
                 }
-                let mut properties = std::mem::take(&mut self.properties).into_vec();
+                let mut properties = core::mem::take(&mut self.properties).into_vec();
                 properties.push(BlueprintEntityProperty::$name(v.into()));
                 self.properties = properties.into();
             }
@@ -176,7 +175,7 @@ macro_rules! blueprint_entity_property {
                         return;
                     }
                 }
-                let mut properties = std::mem::take(&mut self.properties).into_vec();
+                let mut properties = core::mem::take(&mut self.properties).into_vec();
                 properties.push(BlueprintEntityProperty::$name(v.to_owned()));
                 self.properties = properties.into();
             }
@@ -342,7 +341,7 @@ impl Serialize for BlueprintEntity {
                 },
                 BlueprintEntityProperty::Color(ref v) => state.serialize_field("color", v),
                 BlueprintEntityProperty::AlwaysOn(ref v) => {
-                    if std::hint::likely(*v) {
+                    if core::hint::likely(*v) {
                         state.serialize_field("always_on", RawValue::TRUE)
                     } else {
                         state.skip_field("always_on")
@@ -403,8 +402,8 @@ impl<'de> Deserialize<'de> for BlueprintEntity {
     }
 }
 impl Eq for BlueprintEntity {}
-impl std::hash::Hash for BlueprintEntity {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+impl core::hash::Hash for BlueprintEntity {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         self.entity_number.hash(state);
         self.signal_ref.hash(state);
         hash_f64(self.position.x, state);
@@ -413,7 +412,7 @@ impl std::hash::Hash for BlueprintEntity {
     }
 }
 impl Ord for BlueprintEntity {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
         (self.entity_number.cmp(&other.entity_number))
             .then_with(|| self.signal_ref.cmp(&other.signal_ref))
             .then_with(|| self.properties.cmp(&other.properties))
@@ -456,7 +455,8 @@ pub struct BlueprintInner {
     pub version:     u64,
 }
 
-/// Low level construct with basic JSON serialisation options that bypasses serde and allows direct JSON serialisation.
+/// Low level construct with basic JSON serialisation options that bypasses serde and allows direct
+/// JSON serialisation.
 ///
 /// Only designed for serialisation.
 pub struct BlueprintLampEntity {
@@ -1258,6 +1258,7 @@ impl SignalID {
         }
     }
 
+    /// Creates a new [`RC<SignalID>`] from the given [`type_`] and [`name`]
     #[inline]
     pub fn intern(type_: &str, name: &str) -> Result<RC<Self>, JsError> {
         Self::new(type_.into(), name.into(), DEFAULT_QUALITY.into()).interned()
@@ -1354,9 +1355,9 @@ impl<'de> Deserialize<'de> for SignalID {
         Self::deserialize_fields(deserializer, Some(DEFAULT_SIGNAL_TYPE))
     }
 }
-impl From<std::rc::Rc<Self>> for SignalID {
-    fn from(val: std::rc::Rc<Self>) -> Self {
-        std::rc::Rc::unwrap_or_clone(val)
+impl From<RC<Self>> for SignalID {
+    fn from(val: RC<Self>) -> Self {
+        RC::unwrap_or_clone(val)
     }
 }
 
@@ -1402,7 +1403,8 @@ impl WireConnectorId {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Tsify)]
 pub struct Wires {
     pub(crate) entity_ids:  Vec<[u32; 2]>,
-    pub(crate) should_swap: bool, // We use a flag to determine if we should swap the wires when serializing / converting to iterator
+    pub(crate) should_swap: bool, /* We use a flag to determine if we should swap the wires when
+                                   * serializing / converting to iterator */
     pub(crate) wire_ids:    Vec<u8>,
 }
 const impl Default for Wires {
@@ -1467,8 +1469,8 @@ impl Wires {
 }
 impl IntoIterator for Wires {
     type Item = [u32; 4];
-    type IntoIter = std::iter::Map<
-        std::iter::Zip<std::vec::IntoIter<[u32; 2]>, std::vec::IntoIter<u8>>,
+    type IntoIter = core::iter::Map<
+        core::iter::Zip<alloc::vec::IntoIter<[u32; 2]>, alloc::vec::IntoIter<u8>>,
         fn(([u32; 2], u8)) -> [u32; 4],
     >;
 
@@ -1499,7 +1501,7 @@ impl<'de> serde::Deserialize<'de> for Wires {
         impl<'de> serde::de::Visitor<'de> for WiresVisitor {
             type Value = Wires;
 
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            fn expecting(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
                 formatter.write_str("a sequence of [u32; 4] wire entries")
             }
 

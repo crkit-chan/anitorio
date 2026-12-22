@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 use wasm_bindgen::prelude::*;
@@ -9,13 +7,13 @@ use crate::prelude::*;
 
 // Switch backends based on selected flags
 #[cfg(not(feature = "arc_blueprint_generator"))]
-pub type RC<T> = std::rc::Rc<T>;
+pub type RC<T> = alloc::rc::Rc<T>;
 #[cfg(feature = "arc_blueprint_generator")]
-pub type RC<T> = std::sync::Arc<T>;
+pub type RC<T> = alloc::sync::Arc<T>;
 
+#[allow(clippy::struct_excessive_bools, reason = "API may change in the future")]
 #[derive(Tsify, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(clippy::struct_excessive_bools, reason = "API may change in the future")]
 pub struct BlueprintArgs {
     pub custom_dim:              Option<UVec2>,
     pub detailed_descriptions:   bool,
@@ -44,11 +42,15 @@ impl BlueprintArgs {
     }
 }
 
-pub type TimingSignals = BTreeMap<String, RC<SignalID>>;
+pub type TimingSignals = HashMap<String, RC<SignalID>>;
 
 #[derive(Tsify, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageArgs {
+    /// Allow JS to resize instead of forcing Rust resize. Note that enabling this prevents the
+    /// [`resampling_filter`][`Self::resampling_filter`] from being used.
+    pub allow_js_resize:     bool,
+    /// The total duration of the input video. Can be `None` for a static image.
     pub duration:            Option<f64>,
     pub filters:             Box<[ImageFilter]>,
     pub flip:                ImageFlip,
@@ -56,6 +58,7 @@ pub struct ImageArgs {
     pub grayscale_bits:      u8,
     pub in_dim:              Option<UVec2>,
     pub max_size:            u16,
+    /// The MIME type of the input image. Use `"image/*"` if unsure.
     pub mime_type:           String,
     pub mode:                Mode,
     pub n_frames:            Option<core::num::NonZeroU32>,
@@ -64,8 +67,8 @@ pub struct ImageArgs {
     pub resampling_filter:   ResamplingFilter,
     pub rotate:              ImageRotate,
     pub shading_speed:       u8,
-    /// Optionally enables nearest-neighbour contrast maps, for higher quality palette outputs + weighted
-    /// frame quantisation.
+    /// Optionally enables nearest-neighbour contrast maps, for higher quality palette outputs +
+    /// weighted frame quantisation.
     ///
     /// If disabled, uses basic colour counts + Euclidean distance squared for quantisation
     pub use_spatial_palette: bool,

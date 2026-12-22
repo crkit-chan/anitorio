@@ -1,4 +1,7 @@
 /// <reference lib="webworker" />
+
+import type { Transform } from "./videoWorker.ts";
+
 const scope = self as DedicatedWorkerGlobalScope;
 
 type ResizeRequest = {
@@ -7,6 +10,7 @@ type ResizeRequest = {
   height: number;
   highQuality: boolean;
   index: number;
+  transform: Transform;
   type: "resize";
   width: number;
 };
@@ -27,20 +31,48 @@ function configureCanvas(width: number, height: number) {
   return context!;
 }
 
+function drawTransformed(
+  ctx: OffscreenCanvasRenderingContext2D,
+  bitmap: ImageBitmap,
+  width: number,
+  height: number,
+  { flipX, flipY, rotation }: Transform,
+) {
+  const [outputWidth, outputHeight] = rotation === 90 || rotation === 270 ? [height, width] : [width, height];
+
+  ctx.save();
+
+  ctx.translate(outputWidth / 2, outputHeight / 2);
+  ctx.rotate((rotation / 180) * Math.PI);
+  ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+
+  ctx.drawImage(bitmap, -width / 2, -height / 2, width, height);
+
+  ctx.restore();
+}
+
 scope.onmessage = async ({ data }: MessageEvent<ResizeRequest>) => {
   const { index, generation, frame, width, height, highQuality } = data;
 
   let bitmap: ImageBitmap | undefined;
 
   try {
-    const ctx = configureCanvas(width, height);
+    const rotated = data.transform.rotation === 90 || data.transform.rotation === 270;
+    const outputWidth = rotated ? height : width;
+    const outputHeight = rotated ? width : height;
+
+    const ctx = configureCanvas(outputWidth, outputHeight);
 
     bitmap = await createImageBitmap(frame, {
       resizeWidth: width,
       resizeHeight: height,
       resizeQuality: highQuality ? "high" : "pixelated",
     });
-    ctx.drawImage(bitmap, 0, 0);
+
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, width, height);
+
+    drawTransformed(ctx, bitmap, width, height, data.transform);
 
     const pixels = ctx.getImageData(0, 0, width, height, { colorSpace: "srgb", pixelFormat: "rgba-unorm8" }).data;
     const buffer = new Uint8Array(pixels).buffer; // Make an independently transferable buffer.

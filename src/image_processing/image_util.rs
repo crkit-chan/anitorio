@@ -1,4 +1,4 @@
-use std::time::Duration;
+use core::time::Duration;
 
 use wasm_bindgen::prelude::*;
 
@@ -39,7 +39,7 @@ pub fn color_frame_to_outputs(
 ) -> Result<Box<[i32]>, JsError> {
     #[cfg(target_arch = "wasm32")]
     {
-        use std::arch::wasm32::{i8x16_shuffle, i8x16_splat, v128, v128_load, v128_store};
+        use core::arch::wasm32::{i8x16_shuffle, i8x16_splat, v128, v128_load, v128_store};
 
         let Some(rgba) = view.inner().as_rgba8() else {
             err_js!("Expected RGBA8, got '{:?}'", view.inner().color())
@@ -123,8 +123,8 @@ pub async fn encode_gif(
     get_next_frame: GetJsFrameCallback,
     on_chunk: js_sys::Function<fn(js_sys::Uint8Array) -> ts::TsFut>, args: &EncodeGifArgs,
 ) -> Result<(), JsError> {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use alloc::rc::Rc;
+    use core::cell::RefCell;
 
     use image::codecs::gif::{GifEncoder, Repeat};
 
@@ -139,13 +139,13 @@ pub async fn encode_gif(
         promise_q.borrow_mut().push(js_promise?);
         Ok(())
     });
-    let mut writer = std::io::BufWriter::with_capacity(1024 * 1024, writer);
+    let mut writer = io::BufWriter::with_capacity(1024 * 1024, writer);
     let mut encoder = GifEncoder::new_with_speed(&mut writer, i32::from(args.speed));
     (encoder.set_repeat(Repeat::Infinite))?;
 
     let in_buf = vec![0_u8; args.dim.element_product() as usize * 4];
     let flush = async || -> Result<(), JsError> {
-        let pending = std::mem::take(&mut *promises.borrow_mut());
+        let pending = core::mem::take(&mut *promises.borrow_mut());
         for promise in pending {
             promise.await?;
         }
@@ -154,16 +154,16 @@ pub async fn encode_gif(
 
     loop {
         let info: JsVideoFrameData = serde_wasm_bindgen::from_value({
-            let js_args = ts::TsIntoRust::new(&GetNextFrameArgs {
+            let js_args = GetNextFrameArgs {
                 in_buffer:               wasm_slice(in_buf.as_slice()),
                 dimensions:              None,
                 high_quality_resampling: None,
                 target_fps:              None,
                 use_sparse_decoding:     None,
-            })?;
-            get_next_frame.call_n((&js_args,))?.await?
+            };
+            get_next_frame.call_n((&js_args.into(),))?.await?
         })?;
-        if std::hint::unlikely(info.is_finished) {
+        if core::hint::unlikely(info.is_finished) {
             break;
         }
 
