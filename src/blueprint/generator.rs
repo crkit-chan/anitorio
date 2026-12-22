@@ -6,9 +6,7 @@ use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use super::timer::generate_timer;
 use crate::blueprint::combinator::BlueprintCombinatorEntity;
-use crate::blueprint::data::{
-    SignalDataCacheArgs, init_signal_data, with_prototype_data, with_signal_data,
-};
+use crate::blueprint::data::{init_signal_data, with_prototype_data, with_signal_data};
 use crate::blueprint::lamp::GenerateLampsOutput;
 use crate::callbacks::report_lamp_group;
 use crate::image_processing::frame_data::FrameData;

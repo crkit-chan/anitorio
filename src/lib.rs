@@ -222,8 +222,9 @@ pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
 pub async fn run_blueprint(
     args: tsify::Ts<models::BlueprintArgs>, callbacks: tsify::Ts<RunBlueprintCallbacks>,
 ) -> Result<JsValue, JsError> {
+    use alloc::borrow::Cow;
     use alloc::rc::Rc;
-    use core::cell::RefCell;
+    use core::cell::{Cell, RefCell};
 
     use blueprint::encoder::BlueprintEncoder;
     use blueprint::generator::BlueprintGenerator;
@@ -257,6 +258,7 @@ pub async fn run_blueprint(
     let mut frame_data: Option<FrameData> = None;
     let promises = Rc::new(const { RefCell::new(Vec::<ts::TsFut>::new()) });
     let promise_q = Rc::clone(&promises);
+    let next_yield_time = Rc::new(Cell::new(now_ms() + SYNC_TIME_MS));
 
     if matches!(args.image_args.mode, Mode::Static { .. }) {
         args.signal_compression = None;
@@ -266,11 +268,19 @@ pub async fn run_blueprint(
         let on_frame: Option<Rc<FrameCallback>> = Some(Rc::new(move |img| {
             let on_frame = Rc::clone(&on_frame);
             let should_show_preview = Rc::clone(&should_show_preview);
+            let next_yield_time = Rc::clone(&next_yield_time);
 
             Box::pin(async move {
-                use alloc::borrow::Cow;
+                let show_preview = should_show_preview.call_n(())?;
+                let show_preview = show_preview.as_bool() == Some(true);
+                let now = now_ms();
 
-                if should_show_preview.call_n(())?.await?.as_bool() != Some(true) {
+                // yield to js so preview can be updated
+                if show_preview || (now > next_yield_time.get()) {
+                    next_yield_time.set(now + SYNC_TIME_MS);
+                    util::js_yield().await;
+                }
+                if !show_preview {
                     return Ok(());
                 }
 

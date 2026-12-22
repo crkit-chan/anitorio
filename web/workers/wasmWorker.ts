@@ -368,7 +368,7 @@ async function main() {
                 len: buf.byteLength,
                 memory: buf.buffer,
                 ptr: buf.byteOffset,
-                transform: true
+                transform: false
                   ? undefined
                   : {
                       flipX: imageArgs.flip === "x" || imageArgs.flip === "both",
