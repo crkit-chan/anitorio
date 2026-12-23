@@ -372,7 +372,25 @@ pub fn init_signal_data(args: SignalDataCacheArgs) -> Result<(), JsError> {
         }),
         _ => {},
     }
+
+    if false {
+        signals = optimize_order(&signals)
+            .into_iter()
+            .map(|i| signals[i].clone())
+            .collect::<Box<[_]>>();
+    }
+
     signals.sort_by_key(|s| s.name.contains("parameter")); // Push "parameter" signals to end
+
+    #[cfg(debug_assertions)]
+    {
+        log!(
+            "{}",
+            (signals.iter().map(|s| format!("{}.{},{}", s.type_, s.name, s.quality)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    };
 
     let signal_data = (signals.into_iter().map(|signal| SignalDataEntry {
         // SAFETY: Valid JSON = Valid UTF8
@@ -384,4 +402,166 @@ pub fn init_signal_data(args: SignalDataCacheArgs) -> Result<(), JsError> {
     SIGNAL_DATA.replace(Some(SignalDataCache { signal_data, prev_args: args }));
 
     Ok(())
+}
+
+struct SignalGroup<'a> {
+    type_:   &'a str,
+    name:    &'a str,
+    quality: &'a str,
+    indices: Vec<usize>,
+    ngrams:  Box<[u32]>,
+}
+
+fn name_ngrams(bytes: &[u8]) -> Box<[u32]> {
+    let width = bytes.len().min(3);
+
+    if width == 0 {
+        return Box::default();
+    }
+
+    let mut result: Box<_> = (bytes.windows(width).map(|w| {
+        let mut value = (width as u32) << 24;
+        for (i, &byte) in w.iter().enumerate() {
+            value |= u32::from(byte) << (16 - i * 8);
+        }
+        value
+    }))
+    .collect();
+
+    result.sort_unstable();
+    result
+}
+
+/// Normalised Dice coefficient, scaled to `0..=1_000_000`.
+const fn similarity(a: &[u32], b: &[u32]) -> u32 {
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+
+    let (mut i, mut j, mut common) = (0, 0, 0);
+
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            core::cmp::Ordering::Less => i += 1,
+            core::cmp::Ordering::Greater => j += 1,
+            core::cmp::Ordering::Equal => {
+                common += 1;
+                i += 1;
+                j += 1;
+            },
+        }
+    }
+
+    (2_000_000_u64 * (common as u64).div_euclid((a.len() + b.len()) as u64)) as u32
+}
+
+#[allow(clippy::unwrap_used, reason = "util")]
+fn optimize_order(signals: &[RC<SignalID>]) -> Box<[usize]> {
+    // First, group quality variants by (type, name).
+    let mut indices: Vec<_> = (0..signals.len()).collect();
+
+    indices.sort_by(|&a, &b| {
+        let a = &signals[a];
+        let b = &signals[b];
+
+        a.type_
+            .as_ref()
+            .cmp(b.type_.as_ref())
+            .then_with(|| a.name.as_ref().cmp(b.name.as_ref()))
+            .then_with(|| a.quality.as_ref().cmp(b.quality.as_ref()))
+    });
+
+    let mut groups: Vec<SignalGroup<'_>> = Vec::new();
+
+    for index in indices {
+        let signal = &signals[index];
+        let type_ = signal.type_.as_ref();
+        let name = signal.name.as_ref();
+        let quality = signal.quality.as_ref();
+
+        if let Some(group) = groups.last_mut()
+            && group.type_ == type_
+            && group.name == name
+            && group.quality == quality
+        {
+            group.indices.push(index);
+        } else {
+            groups.push(SignalGroup {
+                type_,
+                name,
+                quality,
+                indices: vec![index],
+                ngrams: name_ngrams(name.as_bytes()),
+            });
+        }
+    }
+
+    let len = groups.len();
+
+    if len == 0 {
+        return Box::default();
+    }
+
+    // Find the most representative group to start with.
+    let mut centrality = boxed_slice![0_u64; len];
+
+    for i in 0..len {
+        for j in i + 1..len {
+            let score = u64::from(similarity(&groups[i].ngrams, &groups[j].ngrams));
+            centrality[i] += score;
+            centrality[j] += score;
+        }
+    }
+
+    let mut used = boxed_slice![false; len];
+    let mut group_order = Vec::with_capacity(len);
+
+    let mut current = centrality
+        .iter()
+        .enumerate()
+        .max_by_key(|&(_, score)| score)
+        .map(|(i, _)| i)
+        .unwrap();
+
+    used[current] = true;
+    group_order.push(current);
+
+    // Greedily find the most similar remaining group.
+    while group_order.len() < len {
+        let previous = &groups[current];
+
+        let mut best = None;
+        let mut best_score = (0, false, 0);
+
+        for i in 0..len {
+            if used[i] {
+                continue;
+            }
+
+            let candidate = &groups[i];
+            let score = (
+                similarity(&previous.ngrams, &candidate.ngrams),
+                previous.type_ == candidate.type_,
+                centrality[i],
+            );
+
+            if best.is_none() || score > best_score {
+                best = Some(i);
+                best_score = score;
+            }
+        }
+
+        current = best.unwrap();
+        used[current] = true;
+        group_order.push(current);
+    }
+
+    // Flatten groups. Quality variants remain adjacent.
+    let mut result = Vec::with_capacity(signals.len());
+
+    for group_index in group_order {
+        result.extend_from_slice(&groups[group_index].indices);
+    }
+
+    result.into_boxed_slice()
 }

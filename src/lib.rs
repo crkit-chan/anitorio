@@ -7,7 +7,6 @@
     const_index,
     const_trait_impl,
     likely_unlikely,
-    once_cell_try,
     proc_macro_hygiene,
     stmt_expr_attributes,
     thread_local
@@ -77,7 +76,7 @@ extern crate alloc;
 
 pub use anitorio_macros::{json_literal, perf};
 #[cfg(feature = "perf_timing")]
-pub use callbacks::perf_now;
+pub use util::perf_now;
 use wasm_bindgen::prelude::*;
 
 mod blueprint;
@@ -128,7 +127,7 @@ pub struct RunBlueprintCallbacks {
     #[serde(with = "serde_wasm_bindgen::preserve")]
     pub reset_generator: ts::TsFn<fn() -> ts::TsFut>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub should_preview:  ts::TsFn<fn() -> ts::TsFut<ts::TsBool>>,
+    pub should_preview:  ts::TsFn<fn() -> ts::TsBool>,
 }
 
 /// .
@@ -184,8 +183,7 @@ pub fn set_signal_data_args(
 /// [`JsError`] if any error occurs.
 #[wasm_bindgen]
 pub fn set_signal_data(data_json: &[u8]) -> Result<(), JsError> {
-    blueprint::data::load_data(data_json)?;
-    Ok(())
+    blueprint::data::load_data(data_json)
 }
 
 ///
@@ -195,8 +193,7 @@ pub fn set_signal_data(data_json: &[u8]) -> Result<(), JsError> {
 /// [`JsError`] if any error occurs.
 #[wasm_bindgen]
 pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
-    blueprint::combinator::load_comb_pos_json(data_json)?;
-    Ok(())
+    blueprint::combinator::load_comb_pos_json(data_json)
 }
 
 /// Public entry point for WebAssembly.
@@ -222,8 +219,9 @@ pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
 pub async fn run_blueprint(
     args: tsify::Ts<models::BlueprintArgs>, callbacks: tsify::Ts<RunBlueprintCallbacks>,
 ) -> Result<JsValue, JsError> {
+    use alloc::borrow::Cow;
     use alloc::rc::Rc;
-    use core::cell::RefCell;
+    use core::cell::{Cell, RefCell};
 
     use blueprint::encoder::BlueprintEncoder;
     use blueprint::generator::BlueprintGenerator;
@@ -257,6 +255,7 @@ pub async fn run_blueprint(
     let mut frame_data: Option<FrameData> = None;
     let promises = Rc::new(const { RefCell::new(Vec::<ts::TsFut>::new()) });
     let promise_q = Rc::clone(&promises);
+    let next_yield_time = Rc::new(Cell::new(now_ms() + SYNC_TIME_MS));
 
     if matches!(args.image_args.mode, Mode::Static { .. }) {
         args.signal_compression = None;
@@ -266,11 +265,19 @@ pub async fn run_blueprint(
         let on_frame: Option<Rc<FrameCallback>> = Some(Rc::new(move |img| {
             let on_frame = Rc::clone(&on_frame);
             let should_show_preview = Rc::clone(&should_show_preview);
+            let next_yield_time = Rc::clone(&next_yield_time);
 
             Box::pin(async move {
-                use alloc::borrow::Cow;
+                let show_preview = should_show_preview.call_n(())?;
+                let show_preview = show_preview.as_bool() == Some(true);
+                let now = now_ms();
 
-                if should_show_preview.call_n(())?.await?.as_bool() != Some(true) {
+                // yield to js so preview can be updated
+                if show_preview || (now > next_yield_time.get()) {
+                    next_yield_time.set(now + SYNC_TIME_MS);
+                    util::js_yield().await;
+                }
+                if !show_preview {
                     return Ok(());
                 }
 

@@ -125,7 +125,12 @@ pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
                 let #result = (async move #block).await;
                 let #elapsed = crate::perf_now() - #start;
 
-                crate::log!("{} ({}()): {:.2}ms", #label, stringify!(#fn_name), #elapsed);
+
+                if #label.is_empty() {
+                    crate::log_custom_timed!(fn, stringify!(#fn_name), #elapsed);
+                } else {
+                    crate::log_custom_timed!(#label, #elapsed);
+                }
 
                 #result
             }
@@ -135,7 +140,11 @@ pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
                 let #result = #block;
                 let #elapsed = crate::perf_now() - #start;
 
-                crate::log!( "{} ({}): {:.2}ms", #label, stringify!(#fn_name), #elapsed);
+                if #label.is_empty() {
+                    crate::log_custom_timed!(fn, stringify!(#fn_name), #elapsed);
+                } else {
+                    crate::log_custom_timed!(#label, #elapsed);
+                }
 
                 #result
             }
@@ -168,7 +177,7 @@ pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
                     let #start = crate::perf_now();
                     let #result = #expr;
                     let #elapsed = crate::perf_now() - #start;
-                    crate::log!("{}: {:.2}ms", #label, #elapsed);
+                    crate::log_custom_timed!(#label, #elapsed);
                     #result
                 }
 
@@ -190,7 +199,7 @@ pub fn perf(attr: TokenStream, item: TokenStream) -> TokenStream {
             let #result = #expr;
             let #elapsed = crate::perf_now() - #start;
 
-            crate::log!("{}: {:.2}ms", #label, #elapsed);
+            crate::log_custom_timed!(#label, #elapsed);
 
             #result
         }

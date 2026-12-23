@@ -368,7 +368,7 @@ async function main() {
                 len: buf.byteLength,
                 memory: buf.buffer,
                 ptr: buf.byteOffset,
-                transform: true
+                transform: false
                   ? undefined
                   : {
                       flipX: imageArgs.flip === "x" || imageArgs.flip === "both",
@@ -390,7 +390,7 @@ async function main() {
 
             return { isFinished: false, timestamp: result.timestamp!, duration: result.duration! };
           },
-          async shouldPreview() {
+          shouldPreview() {
             if (__ABORT__) throw "Aborted";
 
             try {

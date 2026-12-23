@@ -197,7 +197,7 @@ pub async fn encode_gif(
 pub fn grayscale_frames_to_outputs(
     frames: &[image::SubImage<&image::DynamicImage>], bits: u32,
 ) -> Result<Box<[i32]>, JsError> {
-    ensure!(!frames.is_empty(), "No frames provided for packing");
+    ensure!(!frames.is_empty(), "No frames provided for packing")?;
 
     let (width, height) = frames[0].dimensions();
     let num_pixels = (width * height) as usize;
@@ -237,20 +237,22 @@ pub fn palette_frames_to_outputs(
 ) -> Result<Box<[i32]>, JsError> {
     let colors = palette.get_colors();
 
-    ensure!(!frames.is_empty(), "No frames provided for packing");
-    ensure!(!colors.is_empty(), "Palette cannot be empty");
+    ensure!(!frames.is_empty(), "No frames provided for packing")?;
+    ensure!(!colors.is_empty(), "Palette cannot be empty")?;
 
     let bits_per_index = (colors.len() - 1).bit_width().max(1);
-    ensure!(bits_per_index <= 32, "Palette too large to pack into i32");
+    ensure!(bits_per_index <= 32, "Palette too large to pack into i32")?;
 
     let frames_per_output = (32_u32.div_euclid(bits_per_index)) as usize;
     let n_groups = frames.len().div_ceil(frames_per_output);
     let n_pixels = width * height;
 
-    assert!(
+    ensure!(
         frames.iter().all(|f| f.len() == n_pixels),
-        "All frames must have identical dimensions"
-    );
+        "All frames must have identical dimensions, expected {n_pixels} but got {:?}. Target \
+         dimensions: {width}x{height}",
+        frames.iter().map(|f| f.len()).collect::<Vec<_>>()
+    )?;
 
     let mut outputs = boxed_slice![0_i32; n_pixels * n_groups];
 
@@ -272,4 +274,10 @@ pub fn palette_frames_to_outputs(
     }
 
     Ok(outputs)
+}
+
+#[inline]
+#[must_use]
+pub const fn rgb_to_int(r: u8, g: u8, b: u8) -> u32 {
+    ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
 }

@@ -58,6 +58,8 @@ impl<'a> FrameData<'a> {
         mut reader: R, args: &ImageArgs, js_next_frame: Option<GetJsFrameCallback>,
         on_frame: Option<Rc<FrameCallback>>, for_palette: bool,
     ) -> Result<Self, JsError> {
+        let &ImageArgs { allow_js_resize, .. } = args;
+
         let mut args = args.clone();
         let in_dim = args.in_dim.ok_or_js_err("Missing dimensions!")?;
         let state = match args.mime_type.as_str() {
@@ -135,15 +137,13 @@ impl<'a> FrameData<'a> {
             t => err_js!("Unsupported image type: '{t}'"),
         };
 
-        let out_dim = args.out_dim.ok_or_js_err("Missing 'outDim' in imageArgs")?;
-        let out_dim = if true { out_dim } else { in_dim };
-        let mut decoder = FrameDecoder::new(state, out_dim);
+        let mut decoder = FrameDecoder::new(state);
 
         decoder.high_quality_resampling = Some(!for_palette);
         decoder.target_fps = Some(u32::from(args.target_fps));
         decoder.use_sparse_decoding = (args.target_fps <= 10).then_some(true);
 
-        Ok(Self {
+        let mut result = Self {
             out_n_frames: if let Mode::Static { .. } = args.mode {
                 1
             } else {
@@ -157,7 +157,17 @@ impl<'a> FrameData<'a> {
             is_first: true,
             on_frame,
             ..Default::default()
-        })
+        };
+
+        if allow_js_resize {
+            result.decoder.dim = result.out_dim_raw();
+            result.decoder.out_dim = result.out_dim();
+        } else {
+            result.decoder.dim = in_dim;
+            result.decoder.out_dim = in_dim;
+        }
+
+        Ok(result)
     }
 
     /// Returns the dimensions of the output frames.
@@ -317,7 +327,11 @@ impl<'a> FrameData<'a> {
     pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
         use image::imageops::colorops as ops;
 
-        let out_dim = self.out_dim_raw();
+        let out_dim = if self.decoder.uses_js_decode() {
+            self.out_dim()
+        } else {
+            self.out_dim_raw()
+        };
 
         // 1. Apply custom filters.
         for f in &self.args.filters {
@@ -369,7 +383,7 @@ impl<'a> FrameData<'a> {
         }
 
         // 4. Lossless operations
-        if true || !self.decoder.uses_js_decode() {
+        if !self.decoder.uses_js_decode() {
             if self.args.flip.x() {
                 imageops::flip_horizontal_in_place(img);
             }
@@ -431,6 +445,12 @@ impl<'a> FrameData<'a> {
                 _ => err_js!("Expected Rgba8 or Luma8, got '{:?}'", img.color()),
             }
         }
+
+        ensure!(
+            UVec2::from(img.dimensions()) == out_dim,
+            "Final dim '{:?}' does not match expected dim '{out_dim:?}'",
+            img.dimensions()
+        )?;
 
         Ok(())
     }
@@ -705,6 +725,7 @@ struct FrameDecoder<'a> {
     /// (Optional) - For JS frames only - indicates whether to request higher quality for frame
     /// resizing. E.g. for generating the palette, high quality is unecessary.
     high_quality_resampling: Option<bool>,
+    out_dim:                 UVec2,
     state:                   FrameDecoderState<'a>,
     target_fps:              Option<u32>,
     use_sparse_decoding:     Option<bool>,
@@ -712,8 +733,8 @@ struct FrameDecoder<'a> {
 impl<'a> FrameDecoder<'a> {
     #[inline]
     #[must_use]
-    fn new(state: FrameDecoderState<'a>, dim: UVec2) -> Self {
-        Self { dim, state, ..Default::default() }
+    fn new(state: FrameDecoderState<'a>) -> Self {
+        Self { state, ..Default::default() }
     }
 
     #[inline]
@@ -770,7 +791,7 @@ impl<'a> FrameDecoder<'a> {
                 Some(output)
             },
             FrameDecoderState::JsFrames(ref mut get_next_frame) => {
-                let dim = self.dim;
+                let &mut Self { dim, out_dim, .. } = self;
                 let target_len = dim.element_product() as usize * 4;
 
                 // NOTE: Do not read from this Vec until after the JS write
@@ -802,7 +823,7 @@ impl<'a> FrameDecoder<'a> {
                 let duration =
                     Duration::from_secs_f64(info.duration.ok_or_js_err("Missing duration")?);
                 let delay = image::Delay::from_saturating_duration(duration);
-                let img = image::RgbaImage::from_raw(dim.x, dim.y, in_buf)
+                let img = image::RgbaImage::from_raw(out_dim.x, out_dim.y, in_buf)
                     .ok_or_js_err("Invalid RGBA frame dimensions")?;
 
                 Some(FrameWithTime(

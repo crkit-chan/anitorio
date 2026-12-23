@@ -6,7 +6,21 @@
 #[allow(unused_macros, reason = "Might not necessarily be used")]
 #[macro_export]
 macro_rules! log {
-    ($($arg:tt)*) => { ::web_sys::console::log_1(&::alloc::format!($($arg)*).into()) };
+    ($($arg:tt)*) => {
+        ::web_sys::console::log_1(&::alloc::format!($($arg)*).into())
+    };
+}
+
+#[macro_export]
+macro_rules! log_custom_timed {
+    (fn, $name:expr, $dt:expr) => {
+        let name = ::wasm_bindgen::intern($name);
+        $crate::util::log_custom_timed(name, $dt, ::core::file!(), ::core::line!(), true);
+    };
+    ($name:expr, $dt:expr) => {
+        let name = ::wasm_bindgen::intern($name);
+        $crate::util::log_custom_timed(name, $dt, ::core::file!(), ::core::line!(), false);
+    };
 }
 
 /// Utility wrapper around the existing
@@ -25,7 +39,7 @@ macro_rules! debug_ensure {
     ($condition:expr, $($arg:tt)*) => {
         #[cfg(debug_assertions)]
         if !$condition {
-            return ::core::result::Result::Err(::wasm_bindgen::JsError::new(&format!($($arg)*)));
+            return ::core::result::Result::Err(::wasm_bindgen::JsError::new(&::alloc::format!($($arg)*)));
         }
     };
 }
@@ -36,7 +50,9 @@ macro_rules! debug_ensure {
 macro_rules! ensure {
     ($condition:expr, $($arg:tt)*) => {
         if !$condition {
-            return ::core::result::Result::Err(::wasm_bindgen::JsError::new(&format!($($arg)*)));
+            ::core::result::Result::Err(::wasm_bindgen::JsError::new(&::alloc::format!($($arg)*)))
+        } else {
+            ::core::result::Result::Ok(())
         }
     };
 }
@@ -93,5 +109,7 @@ pub use impl_auto_partial_ord;
 pub use js_err;
 #[allow(unused_imports, reason = "Might not necessarily be used")]
 pub use log;
+#[allow(unused_imports, reason = "Might not necessarily be used")]
+pub use log_custom_timed;
 pub use write_json_trimmed_to;
 pub use write_to;

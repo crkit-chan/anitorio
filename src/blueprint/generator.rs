@@ -6,9 +6,7 @@ use super::power_pole::PowerPoleOccupied;
 use super::prelude::*;
 use super::timer::generate_timer;
 use crate::blueprint::combinator::BlueprintCombinatorEntity;
-use crate::blueprint::data::{
-    SignalDataCacheArgs, init_signal_data, with_prototype_data, with_signal_data,
-};
+use crate::blueprint::data::{init_signal_data, with_prototype_data, with_signal_data};
 use crate::blueprint::lamp::GenerateLampsOutput;
 use crate::callbacks::report_lamp_group;
 use crate::image_processing::frame_data::FrameData;
@@ -175,7 +173,7 @@ impl<'a> BlueprintGenerator<'a> {
         ensure!(
             max_lamp_cols_per_grp >= 1,
             "Not enough signals for even one lamp column!"
-        );
+        )?;
 
         let n_groups = dim.x.div_ceil(max_lamp_cols_per_grp);
 
@@ -737,7 +735,7 @@ impl<'a> BlueprintGenerator<'a> {
                     frame_sigs.len() == target_outputs_len,
                     "Outputs length ({}) does not match frame size ({target_outputs_len}).",
                     frame_sigs.len(),
-                );
+                )?;
 
                 if use_delta_comp && state.sig_buf.is_empty() {
                     state.sig_buf.push(boxed_slice![0_i32; target_outputs_len]); // Populate first frame with zeros

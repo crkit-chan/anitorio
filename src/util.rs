@@ -2,24 +2,12 @@ use wasm_bindgen::prelude::*;
 
 use crate::prelude::*;
 
-#[wasm_bindgen(inline_js = "export function new_data_view() { return new DataView(...arguments) }")]
-extern "C" {
-    fn new_data_view(buffer: &JsValue, offset: usize, length: usize) -> js_sys::DataView;
-}
-
-#[wasm_bindgen(inline_js = "export const perf_now = performance.now")]
-extern "C" {
-    pub fn perf_now() -> f64;
-}
-
-#[wasm_bindgen(inline_js = "
-const ch = new MessageChannel();
-const q = [];
-ch.port1.onmessage = () => q.shift()?.();
-export const js_yield = () => new Promise((res) => (q.push(res), ch.port2.postMessage(null)));
-")]
+#[wasm_bindgen(module = "/src/bindings.ts")]
 extern "C" {
     pub async fn js_yield();
+    pub(crate) fn log_custom_timed(name: &str, delta: f64, file: &str, line: u32, is_fn: bool);
+    fn new_data_view(buffer: &JsValue, offset: usize, length: usize) -> js_sys::DataView;
+    pub fn perf_now() -> f64;
 }
 
 #[inline]
