@@ -407,6 +407,9 @@ async function main() {
               await videoRequest("reset");
             }
           },
+          async finish() {
+            console.log(pendingWrites);
+          },
         });
 
         appPort.postMessage({ blueprintMetadata });

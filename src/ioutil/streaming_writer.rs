@@ -30,7 +30,7 @@ impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> StreamingWriter<F> {
         Ok(())
     }
 
-    pub fn finish(&mut self) -> io::Result<()> {
+    pub fn finish(mut self) -> io::Result<()> {
         if !self.buffer.is_empty() {
             let chunk = core::mem::take(&mut self.buffer);
             self.call_on_chunk(chunk)?;

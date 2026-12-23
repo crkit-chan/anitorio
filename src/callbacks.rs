@@ -84,7 +84,8 @@ pub fn set_is_preview(is_preview: bool) -> Result<(), JsError> {
 }
 
 #[inline]
-pub fn set_download_size(size: u32) -> Result<(), JsError> {
+pub fn set_download_size(size: u64) -> Result<(), JsError> {
+    let size = size as f64;
     with_callbacks(|cbs| cbs.set_download_size.call_n((&size.into(),)))?;
     Ok(())
 }

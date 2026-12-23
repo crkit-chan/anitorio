@@ -151,7 +151,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       setWasPreviewPhase(isPreviewPhase());
     } else if (data.downloadSize) {
       const { bytes } = data.downloadSize;
-      console.log(formatFileSize(bytes));
+      console.log(bytes, formatFileSize(bytes));
     } else if (data.dimensions) {
       const { dimensions } = data.dimensions;
       setDimensions(dimensions);
@@ -181,7 +181,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       }
 
       formRefs.progressContainer.classList.add("hidden");
-      formRefs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())})`;
+      formRefs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())}).\n\nFinal size: ${formatFileSize(Number(blueprintMetadata.downloadSize), { resolution: 2 })}`;
       formRefs.submitButton.disabled = false;
     } else if (data.lampProgress) {
       const { percentage } = data.lampProgress;
@@ -979,13 +979,13 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
         <FactorioDialog open={!!blueprintMetadata()} onClose={() => setIsGenerating(false)}>
           <DraggableContainer class="panel-container flex" center={!!blueprintMetadata()}>
-            <div id="blueprintResult" class="p-3 mb-3 panel">
+            <div id="blueprintResult" class="p-3 mb-3 panel bg-black/70">
               <FactorioDraggableHeader title="Blueprint Download" />
 
               <div
                 ref={formRefs.responseText}
                 id="responseText"
-                class="panel-inset-light text-gray-100 p-3 border rounded mb-6 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all h-32"
+                class="panel-inset-light text-white-500 p-3 border rounded mb-6 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all h-32"
               ></div>
 
               <div class="flex items-center justify-between">

@@ -20,8 +20,8 @@ impl<F: FnMut(Vec<u8>) -> Result<(), JsValue>> BufWriter<F> {
         Self { writer }
     }
 
-    pub fn finish(&mut self) -> io::Result<()> {
-        if let BufWriterState::Streaming(ref mut w) = self.writer {
+    pub fn finish(self) -> io::Result<()> {
+        if let BufWriterState::Streaming(w) = self.writer {
             w.finish()?;
         }
         Ok(())

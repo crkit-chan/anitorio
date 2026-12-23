@@ -159,7 +159,7 @@ impl<'a> FrameData<'a> {
             ..Default::default()
         };
 
-        if allow_js_resize {
+        if allow_js_resize && result.decoder.uses_js_decode() {
             result.decoder.dim = result.out_dim_raw();
             result.decoder.out_dim = result.out_dim();
         } else {
@@ -445,12 +445,6 @@ impl<'a> FrameData<'a> {
                 _ => err_js!("Expected Rgba8 or Luma8, got '{:?}'", img.color()),
             }
         }
-
-        ensure!(
-            UVec2::from(img.dimensions()) == out_dim,
-            "Final dim '{:?}' does not match expected dim '{out_dim:?}'",
-            img.dimensions()
-        )?;
 
         Ok(())
     }

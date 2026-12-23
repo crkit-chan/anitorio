@@ -154,17 +154,29 @@ export function formatDuration(totalMs: number, { format = "number" }: { format?
     "." + ms.toString().padStart(3, "0"),
   ].join("");
 }
-export function formatFileSize(bytes: number) {
+
+export function formatFileSize(bytes: number, { resolution = 0 } = {}) {
   if (bytes === 0) return "0 Bytes";
 
   const UNIT = 1024;
   const sign = bytes < 0 ? "-" : "";
   bytes = Math.abs(bytes);
+
   const units = ["Bytes", "KB", "MB", "GB", "TB"];
   const i = Math.floor(Math.log(bytes) / Math.log(UNIT));
-  const value = bytes / UNIT ** i;
 
-  return `${sign}${+value.toFixed(2)} ${units[i]}`;
+  const parts = [];
+
+  for (let j = i; j >= Math.max(0, i - resolution); j--) {
+    const value = Math.floor(bytes / UNIT ** j);
+
+    if (value > 0) {
+      parts.push(`${value} ${units[j]}`);
+      bytes %= UNIT ** j;
+    }
+  }
+
+  return sign + parts.join(", ");
 }
 
 /**

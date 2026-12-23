@@ -168,6 +168,7 @@ impl<T> OptionJsExt<T> for Option<T> {
     }
 }
 
+#[allow(unused, reason = "api")]
 pub trait RangeExt<T> {
     /// Expands the range so it fits inside other
     fn expand(&mut self, other: &Self) -> &mut Self;

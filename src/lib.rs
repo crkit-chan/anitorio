@@ -128,6 +128,8 @@ pub struct RunBlueprintCallbacks {
     pub reset_generator: ts::TsFn<fn() -> ts::TsFut>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     pub should_preview:  ts::TsFn<fn() -> ts::TsBool>,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    pub finish:          ts::TsFn<fn() -> ts::TsFut>,
 }
 
 /// .
@@ -236,9 +238,9 @@ pub async fn run_blueprint(
 
     let download_hasher = Rc::new(RefCell::new(blake3::Hasher::new()));
     let mut args: BlueprintArgs = args.to_rust().map_js_err("Could not parse arguments")?;
-    let cbs: RunBlueprintCallbacks = callbacks.to_rust().map_js_err("Could not callbacks")?;
-    let on_frame = Rc::new(cbs.on_frame);
-    let should_show_preview = Rc::new(cbs.should_preview);
+    let callbacks: RunBlueprintCallbacks = callbacks.to_rust().map_js_err("Could not callbacks")?;
+    let on_frame = Rc::new(callbacks.on_frame);
+    let should_show_preview = Rc::new(callbacks.should_preview);
 
     args.timing_signals = (args.timing_signals.into_iter())
         .map(|(k, sig)| Ok((k, SignalID::intern(sig.type_.as_ref(), sig.name.as_ref())?)))
@@ -296,12 +298,12 @@ pub async fn run_blueprint(
         let shading_speed = i32::from(args.image_args.shading_speed);
 
         let data_len = {
-            let l = cbs.get_data_len.call_n(())?;
+            let l = callbacks.get_data_len.call_n(())?;
             l.as_f64().ok_or_else(|| js_err!("getDataLen() did not return a f64: '{l}'"))?
         };
         let get_next_frame = (args.image_args.mime_type)
             .starts_with("video/")
-            .then(|| cbs.get_next_frame.clone());
+            .then(|| callbacks.get_next_frame.clone());
 
         let data_len = data_len as u32;
         let chunk_size = (1 << (usize::BITS - 1 - data_len.max(1).leading_zeros()))
@@ -340,7 +342,7 @@ pub async fn run_blueprint(
                 }
             }
 
-            let reader = JsFileReader::new(cbs.get_data.clone(), u64::from(data_len));
+            let reader = JsFileReader::new(callbacks.get_data.clone(), u64::from(data_len));
             let reader = io::BufReader::with_capacity(chunk_size, reader);
             let generator = FrameData::new(
                 reader,
@@ -353,10 +355,10 @@ pub async fn run_blueprint(
 
             palette = Some(generator.into_palette(palette_size, shading_speed).await?);
 
-            cbs.reset_generator.call_n(())?.await?;
+            callbacks.reset_generator.call_n(())?.await?;
         }
 
-        let reader = JsFileReader::new(cbs.get_data.clone(), u64::from(data_len));
+        let reader = JsFileReader::new(callbacks.get_data.clone(), u64::from(data_len));
         let reader = io::BufReader::with_capacity(chunk_size, reader);
         let generator = FrameData::new(
             reader,
@@ -378,10 +380,10 @@ pub async fn run_blueprint(
         // Update hash
         let mut hasher = hasher_clone.borrow_mut();
         hasher.update(&chunk);
-        callbacks::set_download_size(hasher.count() as u32)?;
+        callbacks::set_download_size(hasher.count())?;
 
         // Add chunk to buffer
-        let promise = cbs.on_chunk.call_n((&(&*chunk).into(),))?;
+        let promise = callbacks.on_chunk.call_n((&(&*chunk).into(),))?;
         promise_q.borrow_mut().push(promise);
 
         Ok(())
@@ -402,19 +404,24 @@ pub async fn run_blueprint(
         flush().await?; // Wait for all those chunks to be sent
     }
 
-    let mut writer = encoder.finish().await?;
+    let writer = encoder.finish().await?;
     writer.finish().map_js_err("Stream finish err")?;
 
     flush().await?; // Flush tail
 
+    callbacks.finish.call_n(())?.await?;
+
     let (downloaded_size, hash) = {
         let hasher = download_hasher.borrow();
-        (hasher.count(), hasher.finalize().to_hex())
+        let hex = hasher.finalize().to_hex();
+        (hasher.count(), hex)
     };
-    callbacks::set_download_size(downloaded_size as u32)?;
+    callbacks::set_download_size(downloaded_size)?;
+
+    log!("{downloaded_size}");
 
     let obj = js_sys::Object::new();
-    obj.reflect_set("downloadSize", downloaded_size)?;
+    obj.reflect_set("downloadSize", downloaded_size as f64)?;
     obj.reflect_set("hash", hash.as_str())?;
     Ok(JsValue::from(obj))
 }
