@@ -1231,11 +1231,11 @@ pub struct LogisticSections {
 
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Tsify)]
 pub struct SignalID {
-    /// The type of the signal. If the type is "item", this will be nil when
+    /// The type of the signal. If the [`type_`][Self::type_] is `"item"`, this will be nil when
     /// reading.
     #[serde(rename = "type")]
     pub type_:   RC<str>,
-    /// The prototype name of the signal's quality. Defaults to normal.
+    /// The prototype name of the signal's quality. Defaults to `"normal"`.
     pub quality: RC<str>,
     /// Name of the prototype.
     pub name:    RC<str>,
@@ -1247,7 +1247,7 @@ impl SignalID {
         Self { type_, quality, name }
     }
 
-    /// Creates a new ``SignalID`` without any references to static ``RC`` data.
+    /// Creates a new [`SignalID`] without any references to static [`RC`] data.
     #[inline]
     #[must_use]
     pub fn raw(type_: &str, name: &str, quality: &str) -> Self {
@@ -1258,7 +1258,8 @@ impl SignalID {
         }
     }
 
-    /// Creates a new [`RC<SignalID>`] from the given [`type_`] and [`name`]
+    /// Creates a new [`RC<SignalID>`] from the given [`type_`][Self::type_] and
+    /// [`name`][Self::name].
     #[inline]
     pub fn intern(type_: &str, name: &str) -> Result<RC<Self>, JsError> {
         Self::new(type_.into(), name.into(), DEFAULT_QUALITY.into()).interned()
@@ -1272,15 +1273,13 @@ impl SignalID {
         Self::new(type_.into(), name.into(), quality.into()).interned()
     }
 
-    /// Creates data pointed to the static ``RC`` stored in signals on
-    /// ``PrototypeData``.
+    /// Creates data pointed to the static [`RC`] stored in signals on [`PrototypeData`].
     #[inline]
     pub fn interned(self) -> Result<RC<Self>, JsError> {
         with_prototype_data(|data| self.interned_on_prototype_data(data))
     }
 
-    /// Creates data pointed to the static ``RC`` stored in signals on
-    /// ``PrototypeData``.
+    /// Creates data pointed to the static [`RC`] stored in signals on [`PrototypeData`].
     #[inline]
     pub fn with_quality(self, quality: Option<&str>) -> Result<RC<Self>, JsError> {
         let quality = quality.unwrap_or(DEFAULT_QUALITY);
@@ -1288,8 +1287,7 @@ impl SignalID {
         with_prototype_data(|data| sig.interned_on_prototype_data(data))
     }
 
-    /// Creates data pointed to the static ``RC`` stored in signals on
-    /// ``PrototypeData``.
+    /// Creates data pointed to the static [`RC`] stored in signals on [`PrototypeData`].
     #[inline]
     pub fn interned_on_prototype_data(self, data: &PrototypeData) -> Result<RC<Self>, JsError> {
         let sig = data.signals.get(&self);

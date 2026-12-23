@@ -161,7 +161,7 @@ impl<'a> FrameData<'a> {
 
         if allow_js_resize {
             result.decoder.dim = result.out_dim_raw();
-            result.decoder.out_dim = result.out_dim_raw();
+            result.decoder.out_dim = result.out_dim();
         } else {
             result.decoder.dim = in_dim;
             result.decoder.out_dim = in_dim;
@@ -327,7 +327,11 @@ impl<'a> FrameData<'a> {
     pub fn convert_frame(&mut self, img: &mut image::DynamicImage) -> Result<(), JsError> {
         use image::imageops::colorops as ops;
 
-        let out_dim = self.out_dim_raw();
+        let out_dim = if self.decoder.uses_js_decode() {
+            self.out_dim()
+        } else {
+            self.out_dim_raw()
+        };
 
         // 1. Apply custom filters.
         for f in &self.args.filters {
@@ -441,6 +445,12 @@ impl<'a> FrameData<'a> {
                 _ => err_js!("Expected Rgba8 or Luma8, got '{:?}'", img.color()),
             }
         }
+
+        ensure!(
+            UVec2::from(img.dimensions()) == out_dim,
+            "Final dim '{:?}' does not match expected dim '{out_dim:?}'",
+            img.dimensions()
+        )?;
 
         Ok(())
     }
@@ -781,7 +791,7 @@ impl<'a> FrameDecoder<'a> {
                 Some(output)
             },
             FrameDecoderState::JsFrames(ref mut get_next_frame) => {
-                let &mut Self { dim, out_dim: out_dim_raw, .. } = self;
+                let &mut Self { dim, out_dim, .. } = self;
                 let target_len = dim.element_product() as usize * 4;
 
                 // NOTE: Do not read from this Vec until after the JS write
@@ -813,7 +823,7 @@ impl<'a> FrameDecoder<'a> {
                 let duration =
                     Duration::from_secs_f64(info.duration.ok_or_js_err("Missing duration")?);
                 let delay = image::Delay::from_saturating_duration(duration);
-                let img = image::RgbaImage::from_raw(out_dim_raw.x, out_dim_raw.y, in_buf)
+                let img = image::RgbaImage::from_raw(out_dim.x, out_dim.y, in_buf)
                     .ok_or_js_err("Invalid RGBA frame dimensions")?;
 
                 Some(FrameWithTime(

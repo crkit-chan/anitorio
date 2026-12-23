@@ -390,7 +390,7 @@ async function main() {
 
             return { isFinished: false, timestamp: result.timestamp!, duration: result.duration! };
           },
-          async shouldPreview() {
+          shouldPreview() {
             if (__ABORT__) throw "Aborted";
 
             try {

@@ -1,4 +1,4 @@
-use core::cell::{OnceCell, RefCell};
+use core::cell::RefCell;
 
 use wasm_bindgen::prelude::*;
 
@@ -37,19 +37,14 @@ pub struct Callbacks {
 #[thread_local]
 static CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
 
-#[cfg(feature = "perf_timing")]
-#[thread_local]
-static WEB_SYS_PERFORMANCE: OnceCell<web_sys::Performance> = OnceCell::new();
-
 /// Sets the static callbacks to be used during blueprint generation.
 ///
 /// # Arguments
 ///
 /// * `callbacks` - An object of JS functions that will be called during the generation process.
 #[wasm_bindgen]
-pub fn set_callbacks(callbacks: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
-    let callbacks = callbacks.to_rust().map_js_err("Could not convert to Rust")?;
-    CALLBACKS.replace(Some(callbacks));
+pub fn set_callbacks(cbs: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
+    CALLBACKS.replace(Some(cbs.to_rust().map_js_err("Could not convert to Rust")?));
     Ok(())
 }
 
@@ -120,26 +115,4 @@ pub fn set_color_counts(
     with_callbacks(|cbs| cbs.set_color_counts.call_n((&js_args.into(),)))?;
 
     Ok(())
-}
-
-#[inline]
-#[must_use]
-#[allow(dead_code, reason = "api")]
-pub fn perf_now() -> f64 {
-    #[cfg(feature = "perf_timing")]
-    {
-        (WEB_SYS_PERFORMANCE.get_or_try_init(|| {
-            (js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>().ok())
-                .and_then(|g| g.performance())
-                .or_else(|| web_sys::window()?.performance())
-                .ok_or_js_err("Could not find performance() on globalThis or window")
-        }))
-        .ok()
-        .map_or_else(js_sys::Date::now, |p| p.now())
-    }
-
-    #[cfg(not(feature = "perf_timing"))]
-    {
-        js_sys::Date::now()
-    }
 }

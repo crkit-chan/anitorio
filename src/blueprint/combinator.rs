@@ -35,7 +35,7 @@ pub enum BlueprintCombinatorEntity {
 /// An entry of position data for the combinators.
 #[derive(serde::Serialize, Clone)]
 struct CombinatorPositionData {
-    /// The compression mode this entry represents. E.g. for [`Delta`][`SignalCompression::Delta`]
+    /// The compression mode this entry represents. E.g. for [`Delta`][SignalCompression::Delta]
     /// compression, this [`CombinatorPositionData`] is expected to contain delta combinators.
     compression:    Option<SignalCompression>,
     /// The dimensions the position data represents
@@ -104,7 +104,7 @@ pub fn load_comb_pos_json<R: io::Read>(data_json_reader: R) -> Result<(), JsErro
         })
     });
 
-    // Cache the results
+    // Cache the results globally.
     COMB_POS_DATA.replace(data_iter.collect::<Result<_, JsError>>()?);
 
     Ok(())
@@ -124,13 +124,13 @@ pub struct GenerateCombinatorsOutput {
 ///
 /// # Arguments
 ///
-/// * `ticks_per_group` - Ticks per group.
-/// * `occupied` - Tracks cells occupied by power poles.
 /// * `base_ent_n` - Starting entity number.
 /// * `start_pos` - Starting X and Y coordinates.
 /// * `max_cols_per_grp` - Maximum columns per group. Used to detect if compact layout should be
 ///   used.
 /// * `args` Blueprint arguments.
+/// * `occupied` - Tracks cells occupied by power poles.
+/// * `palette_colors` - (Optional) reference to the palette colors to use.
 ///
 /// # Returns
 ///
@@ -219,6 +219,9 @@ pub fn generate_combinators(
             };
             let grid_x = data_cbs.grid_pos.x;
 
+            let [r, g, b, ..]: [u8; 4] = bytemuck::cast(color);
+            let color = crate::image_processing::image_util::rgb_to_int(r, g, b);
+
             en = en.with_control_behavior(ControlBehavior::decider(DeciderCombinatorParameters {
                 conditions: boxed_slice![
                     decider_cond!(&VIRTUAL_EACH, ==, i32::from(i as u16))
@@ -231,20 +234,13 @@ pub fn generate_combinators(
             }));
 
             if args.detailed_descriptions {
-                let color_norm = color.to_be(); // Convert to big endian to format as RRGGBBAA
-                let alpha = color_norm as u8;
-                let color_str = if alpha == 255 {
-                    format!("{:06X}", color_norm >> 8) // Convert RRGGBBAA to RRGGBB
-                } else {
-                    format!("{color_norm:08X}")
-                };
                 let description_parts = [
                     // Note: not i + 1 because we already skip the first colour (black)
                     format!(
                         "[font=var]Index combinator {i} / {}.",
                         palette_colors.len() - 1
                     ),
-                    format!("\n'{i}' -> [color=#{color_str}]■[/color] #{color_str}.[/font]"),
+                    format!("\n'{i}' -> [color=#{color:06X}]■[/color] #{color:06X}.[/font]"),
                 ];
                 en = en.with_player_description(description_parts.join("\n"));
             }
@@ -334,7 +330,7 @@ pub fn generate_combinators(
         }
 
         let used_tags: Vec<String> = (used_tags.into_iter().map(|tag| {
-            ensure!(pos_map.contains_key(tag), "No '{tag}'! ({bits} bits)");
+            ensure!(pos_map.contains_key(tag), "No '{tag}'! ({bits} bits)")?;
             Ok(tag.to_owned())
         }))
         .collect::<Result<_, JsError>>()?;

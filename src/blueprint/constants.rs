@@ -17,7 +17,7 @@ pub const DIR_R: u8 = 4;
 pub const DIR_D: u8 = 8;
 pub const DIR_L: u8 = 12;
 
-pub static VIRTUAL_EACH: StaticSignalID =
+pub const VIRTUAL_EACH: StaticSignalID =
     StaticSignalID::new("virtual", "signal-each", DEFAULT_QUALITY);
 
 #[derive(Clone)]

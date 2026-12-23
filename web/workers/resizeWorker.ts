@@ -70,11 +70,11 @@ scope.onmessage = async ({ data }: MessageEvent<ResizeRequest>) => {
     });
 
     ctx.resetTransform();
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(0, 0, outputWidth, outputHeight);
 
     drawTransformed(ctx, bitmap, width, height, data.transform);
 
-    const pixels = ctx.getImageData(0, 0, width, height, { colorSpace: "srgb", pixelFormat: "rgba-unorm8" }).data;
+    const pixels = ctx.getImageData(0, 0, outputWidth, outputHeight, { colorSpace: "srgb", pixelFormat: "rgba-unorm8" }).data;
     const buffer = new Uint8Array(pixels).buffer; // Make an independently transferable buffer.
     scope.postMessage({ index, generation, pixels: buffer }, [buffer]);
   } catch (error) {

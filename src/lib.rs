@@ -7,7 +7,6 @@
     const_index,
     const_trait_impl,
     likely_unlikely,
-    once_cell_try,
     proc_macro_hygiene,
     stmt_expr_attributes,
     thread_local
@@ -77,7 +76,7 @@ extern crate alloc;
 
 pub use anitorio_macros::{json_literal, perf};
 #[cfg(feature = "perf_timing")]
-pub use callbacks::perf_now;
+pub use util::perf_now;
 use wasm_bindgen::prelude::*;
 
 mod blueprint;
@@ -128,7 +127,7 @@ pub struct RunBlueprintCallbacks {
     #[serde(with = "serde_wasm_bindgen::preserve")]
     pub reset_generator: ts::TsFn<fn() -> ts::TsFut>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    pub should_preview:  ts::TsFn<fn() -> ts::TsFut<ts::TsBool>>,
+    pub should_preview:  ts::TsFn<fn() -> ts::TsBool>,
 }
 
 /// .
@@ -184,8 +183,7 @@ pub fn set_signal_data_args(
 /// [`JsError`] if any error occurs.
 #[wasm_bindgen]
 pub fn set_signal_data(data_json: &[u8]) -> Result<(), JsError> {
-    blueprint::data::load_data(data_json)?;
-    Ok(())
+    blueprint::data::load_data(data_json)
 }
 
 ///
@@ -195,8 +193,7 @@ pub fn set_signal_data(data_json: &[u8]) -> Result<(), JsError> {
 /// [`JsError`] if any error occurs.
 #[wasm_bindgen]
 pub fn set_comb_pos_data(data_json: &[u8]) -> Result<(), JsError> {
-    blueprint::combinator::load_comb_pos_json(data_json)?;
-    Ok(())
+    blueprint::combinator::load_comb_pos_json(data_json)
 }
 
 /// Public entry point for WebAssembly.
