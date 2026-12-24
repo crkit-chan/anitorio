@@ -131,6 +131,7 @@ impl<T> IntoIterator for OneOrMany<T> {
         self.into_box().into_iter()
     }
 }
+impl<T> IntoExactSizeIterator for OneOrMany<T> {}
 
 pub trait JsReflectGetSet: Into<JsValue> + Clone {
     #[inline]

@@ -54,7 +54,6 @@ export type VideoWorkerInitRequest = {
   dimensions: UVec2;
   file: Blob;
   maxBufferedFrames?: number;
-  targetFps: number;
 };
 export type VideoWorkerGetFrameRequest = {
   consumedIndex?: number;
@@ -72,6 +71,7 @@ type VideoWorkerGetFrameResult = {
   index?: number;
   isFinished: boolean;
   timestamp?: number;
+  totalFrames?: number;
 };
 
 export type VideoWorkerRequest = { id: number; type: string } & (
@@ -81,7 +81,6 @@ export type VideoWorkerRequest = { id: number; type: string } & (
   | { type: "get-frame"; data: VideoWorkerGetFrameRequest }
   | { type: "init"; data: VideoWorkerInitRequest }
   | { type: "reset" }
-  | { type: "set-fps"; data: { targetFps: number } }
 );
 
 export type VideoWorkerResponse<T extends VideoWorkerRequest["type"] = VideoWorkerRequest["type"]> = {
@@ -104,11 +103,9 @@ type CachedFrame = {
 };
 
 type VideoState = {
-  duration: number;
   maxBufferedFrames: number;
   samples: AsyncGenerator<VideoSample>;
   sink: VideoSampleSink;
-  targetFps: number;
   track: InputVideoTrack;
 };
 
@@ -270,13 +267,6 @@ const recordTiming = import.meta.env.DEV
     }
   : () => {};
 
-function setTargetFps(targetFps: number) {
-  if (!state) throw new Error("Video worker is not initialized");
-  if (!Number.isFinite(targetFps) || targetFps <= 0) throw new Error("Invalid target FPS");
-  state.targetFps = targetFps;
-  return { targetFps };
-}
-
 function logTimings() {
   console.table(
     Object.fromEntries(
@@ -307,8 +297,6 @@ let disposed = false;
 let outstandingFrameIdx: number | null = null;
 let fatalError: string | null = null;
 
-let currentSample: VideoSample | null = null;
-
 const waiters = new Set<() => void>();
 
 function notifyWaiters() {
@@ -324,22 +312,18 @@ function releaseFrame(frame: CachedFrame) {
   frame.sample.close();
 }
 
-async function advanceSample(samples: AsyncGenerator<VideoSample>): Promise<boolean> {
-  const previous = currentSample;
+async function advanceSample(samples: AsyncGenerator<VideoSample>): Promise<VideoSample | null> {
   const start = performance.now();
 
   try {
     const result = await samples.next();
-    currentSample = result.done ? null : (result.value ?? null);
-
-    if (!currentSample) {
+    if (result.done) {
       finished = true;
-      return false;
+      return null;
     }
-    return true;
+    return result.value;
   } finally {
     recordTiming("samples.next()", start);
-    previous?.close();
   }
 }
 
@@ -386,9 +370,8 @@ export async function getVideoTrack(file: Blob): Promise<InputVideoTrack> {
 async function initialize(data: VideoWorkerInitRequest) {
   if (state) throw new Error("Video worker is already initialized");
 
-  const { file, dimensions, targetFps } = data;
+  const { file, dimensions } = data;
   if (!(file instanceof Blob)) throw new Error("Invalid video Blob");
-  if (!Number.isFinite(targetFps) || targetFps <= 0) throw new Error("Invalid target FPS");
 
   const [width, height] = dimensions;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error("Invalid video dimensions");
@@ -401,7 +384,7 @@ async function initialize(data: VideoWorkerInitRequest) {
   const sink = new VideoSampleSink(track, { hardwareAcceleration: "prefer-hardware" });
   const maxBufferedFrames = data.maxBufferedFrames ?? DEFAULT_MAX_BUFFERED_FRAMES;
 
-  state = { track, sink, samples: sink.samples(), duration, targetFps, maxBufferedFrames };
+  state = { track, sink, samples: sink.samples(), maxBufferedFrames };
   if (!Number.isInteger(state.maxBufferedFrames) || state.maxBufferedFrames < 1) throw new Error("Invalid maximum buffered frame count");
 
   nextFrameIdx = 0;
@@ -413,21 +396,17 @@ async function initialize(data: VideoWorkerInitRequest) {
 
   outstandingFrameIdx = null;
   fatalError = null;
-  currentSample = null;
 
   frames.clear();
 
   // Start decoding immediately, without blocking initialization.
   void produceFrames();
 
-  const totalFrames = Math.ceil(duration * targetFps);
-  return { duration, dimensions, targetFps, maxBufferedFrames: state.maxBufferedFrames, totalFrames };
+  return { duration, dimensions, maxBufferedFrames: state.maxBufferedFrames, totalFrames: null };
 }
 
 /**
- * Produces frames in target-FPS order and stores them in memory.
- *
- * Each output index represents timestamp index / targetFps.
+ * Stores each decoded MediaBunny sample once, preserving its presentation timestamp and duration.
  */
 async function produceFrames() {
   if (!state || producing || finished || disposed) return;
@@ -435,32 +414,28 @@ async function produceFrames() {
   producing = true;
 
   try {
-    const { samples, duration, maxBufferedFrames } = state;
+    const { samples, maxBufferedFrames } = state;
 
     while (frames.size < maxBufferedFrames && !finished && !disposed) {
-      if (!currentSample && !(await advanceSample(samples))) break;
-
-      const targetTimestamp = nextFrameIdx / state.targetFps;
-
-      // Skip decoded samples that occur before the next output timestamp.
-      while (currentSample && currentSample.timestamp + currentSample.duration <= targetTimestamp) {
-        if (!(await advanceSample(samples))) break;
-      }
-
-      if (finished || !currentSample) break;
+      const sample = await advanceSample(samples);
+      if (!sample) break;
 
       const index = nextFrameIdx;
-      const cloneStart = performance.now();
 
-      frames.set(index, {
-        sample: currentSample.clone(),
-        timestamp: targetTimestamp,
-        duration: Math.min(1 / state.targetFps, duration - targetTimestamp),
-      });
+      try {
+        const cloneStart = performance.now();
+        const cachedSample = sample.clone();
+        recordTiming("sample.clone()", cloneStart);
 
-      recordTiming("sample.clone()", cloneStart);
-
-      nextFrameIdx++;
+        frames.set(index, {
+          sample: cachedSample,
+          timestamp: sample.timestamp,
+          duration: sample.duration,
+        });
+        nextFrameIdx++;
+      } finally {
+        sample.close();
+      }
 
       enqueueResize(index); // Start resizing without waiting for it to finish.
       notifyWaiters();
@@ -511,7 +486,7 @@ async function getFrame(data: VideoWorkerGetFrameRequest) {
     const frame = await waitForFrame(data.index);
     recordTiming("waitForFrame()", waitStart);
 
-    if (!frame) return { isFinished: true };
+    if (!frame) return { isFinished: true, totalFrames: nextFrameIdx };
 
     const [width, height] = data.dimensions;
     const requiredBytes = width * height * 4;
@@ -575,9 +550,6 @@ async function dispose() {
     await state?.samples.return(undefined);
   } catch {}
 
-  currentSample?.close();
-  currentSample = null;
-
   state = null;
   outstandingFrameIdx = null;
 
@@ -600,9 +572,6 @@ async function reset() {
   // Release all existing samples.
   clearFrames();
   clearResizeTasks();
-
-  currentSample?.close();
-  currentSample = null;
 
   // Reset frame tracking.
   nextFrameIdx = 0;
@@ -643,7 +612,6 @@ async function handleRequest(request: VideoWorkerRequest) {
       if (request.type === "frame-consumed") return frameConsumed(request.data.index);
       if (request.type === "init") return initialize(request.data);
       if (request.type === "reset") return reset();
-      if (request.type === "set-fps") return setTargetFps(request.data.targetFps);
     } finally {
       if (request.type === "get-frame") {
         recordTiming("get-frame handler", start);

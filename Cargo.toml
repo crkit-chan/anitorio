@@ -60,6 +60,7 @@ ryu = "1"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 serde-wasm-bindgen = "0.6"
+turbo-json-checker = { version = "2.1.0", features = ["nightly"] }
 tsify = { version = "0.5.8", default-features = false, features = ["js"] }
 wasm-bindgen = { version = "0.2", features = ["enable-interning"] }
 wasm-bindgen-futures = "0.4.77"
@@ -104,9 +105,13 @@ wasm-opt = [
 wasm-opt = false
 
 
+[package.metadata.wasm-pack.profile.dev.wasm-bindgen]
+demangle-name-section = false
+
+
 [package.metadata.wasm-pack.profile.profiling.wasm-bindgen]
 debug-js-glue = true
-demangle-name-section = true
+demangle-name-section = false
 
 
 [features]
@@ -147,3 +152,4 @@ gif-dispose = { path = "src/vendored/gif-dispose" }
 gzp = { path = "src/vendored/gzp" }
 imagequant = { path = "src/vendored/libimagequant" }
 json-cursor = { path = "src/vendored/json-cursor" }
+turbo-json-checker = { path = "src/vendored/turbo-json-checker" }

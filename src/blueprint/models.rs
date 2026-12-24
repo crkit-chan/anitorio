@@ -213,10 +213,12 @@ impl BlueprintDeciderCombinatorEntity {
         buffer.extend_from_slice(const { DEC_CB.as_bytes() });
         buffer.extend_from_slice(b"\",\"entity_number\":");
         buffer.extend_from_slice(itoa_buf.format(self.entity_number).as_bytes());
-        buffer.extend_from_slice(b",\"direction\":");
+
         if self.direction != 0 {
+            buffer.extend_from_slice(b",\"direction\":");
             buffer.extend_from_slice(itoa_buf.format(self.direction).as_bytes());
         }
+
         buffer.extend_from_slice(b",\"position\":[");
         buffer.extend_from_slice(ryu_buf.format_finite(self.position.x).as_bytes());
         buffer.push(b',');
@@ -294,15 +296,15 @@ impl BlueprintEntity {
     blueprint_entity_property!(Direction, u8);
     blueprint_entity_property!(PlayerDescription, &str);
 
-    #[must_use]
     #[inline]
+    #[must_use]
     pub fn has_custom_tag(&self, v: &'static str) -> bool {
         (self.properties.iter())
             .any(|p| matches!(p, BlueprintEntityProperty::CustomTag(t) if *t == v))
     }
 
-    #[must_use]
     #[inline]
+    #[must_use]
     pub fn name(&self) -> RC<str> {
         RC::clone(&self.signal_ref.name)
     }

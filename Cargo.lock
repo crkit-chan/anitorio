@@ -79,6 +79,7 @@ dependencies = [
  "serde-wasm-bindgen",
  "serde_json",
  "tsify",
+ "turbo-json-checker",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-rayon",
@@ -1603,6 +1604,10 @@ dependencies = [
  "serde_derive_internals",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "turbo-json-checker"
+version = "2.1.0"
 
 [[package]]
 name = "typenum"

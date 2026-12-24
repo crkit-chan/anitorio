@@ -252,6 +252,23 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       refVideo.src = src;
       isStaticImage = false;
 
+      async function estimateFrameRate(file: File) {
+        const { ALL_FORMATS, BlobSource, Input } = await import("mediabunny");
+
+        const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+        const track = await input.getPrimaryVideoTrack();
+        if (!track) throw new Error("No video track found");
+        track.computePacketStats().then(console.log);
+
+        return await track.computePacketStats();
+      }
+
+      estimateFrameRate(file).then(({ packetCount }) => {
+        if (file === currFile() && !animationInfo()?.frames) {
+          setAnimationInfo((prev) => ({ ...prev, frames: packetCount }));
+        }
+      });
+
       function cleanup() {
         refVideo.removeEventListener("loadedmetadata", onLoad);
         refVideo.removeEventListener("error", onError);

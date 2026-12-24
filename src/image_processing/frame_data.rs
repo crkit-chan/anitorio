@@ -115,7 +115,7 @@ impl<'a> FrameData<'a> {
             t if t.starts_with("image/") || matches!(args.mode, Mode::Static { .. }) => {
                 let use_combs = matches!(args.mode, Mode::Static { combs: true, .. });
                 args.duration = Some(1000.0 * f64::from(use_combs));
-                args.n_frames = Some(1.try_into()?);
+                args.n_frames = 1.try_into().ok();
 
                 let mut data = Vec::new();
                 reader.read_to_end(&mut data)?;
@@ -170,6 +170,12 @@ impl<'a> FrameData<'a> {
         Ok(result)
     }
 
+    #[inline]
+    #[must_use]
+    pub const fn fps(&self) -> u8 {
+        self.args.target_fps
+    }
+
     /// Returns the dimensions of the output frames.
     ///
     /// Note: This is truncated from the raw dimensions instead of rounded.
@@ -211,17 +217,14 @@ impl<'a> FrameData<'a> {
     #[crate::perf("__ FrameData::next()")]
     pub async fn next(&mut self) -> Result<Option<RC<image::DynamicImage>>, JsError> {
         let mut img: Option<RC<image::DynamicImage>> = None;
-        let use_js_decode = matches!(self.decoder.state, FrameDecoderState::JsFrames { .. });
 
         if core::hint::unlikely(matches!(self.args.mode, Mode::Static { .. })) {
-            let Some(FrameWithTime(f, timestamp)) = self.decoder.next_frame().await? else {
+            let Some((f, timestamp)) = self.decoder.next_frame().await? else {
                 return Ok(None);
             };
-            img = Some(RC::new({
-                let mut img = f.into_buffer();
-                self.convert_frame(&mut img)?;
-                img
-            }));
+            let mut tmp = f.into_buffer();
+            self.convert_frame(&mut tmp)?;
+            img = Some(RC::new(tmp));
 
             self.curr_n_us = timestamp;
         }
@@ -254,16 +257,13 @@ impl<'a> FrameData<'a> {
                     return Ok(None);
                 }
 
-                let Some(FrameWithTime(frame, timestamp)) = self.decoder.next_frame().await? else {
+                let Some((frame, timestamp)) = self.decoder.next_frame().await? else {
                     continue; // On last input frame, continue in case there are remaining output frames
                 };
                 self.curr_n_us = timestamp + Duration::from(frame.delay()).as_micros() as u64;
 
-                let img = {
-                    let mut img = frame.into_buffer();
-                    self.convert_frame(&mut img)?;
-                    img
-                };
+                let mut img = frame.into_buffer();
+                self.convert_frame(&mut img)?;
                 self.prev_img = Some((RC::new(img), self.curr_n_us));
                 self.in_frame_i += 1;
             }
@@ -272,13 +272,12 @@ impl<'a> FrameData<'a> {
                 self.is_first = false;
             } else {
                 let (duration, progress): (f64, f64);
-                let args = &self.args;
 
-                if use_js_decode {
-                    duration = args.duration.ok_or_js_err("Duration must be provided")?;
-                    progress = (self.out_frame_i as f64 / f64::from(args.target_fps)) / duration;
+                if self.decoder.uses_js_decode() {
+                    duration = self.total_duration();
+                    progress = (self.out_frame_i as f64 / f64::from(self.fps())) / duration;
                 } else {
-                    duration = self.out_n_frames as f64 / f64::from(args.target_fps);
+                    duration = self.out_n_frames as f64 / f64::from(self.fps());
                     progress = self.out_frame_i as f64 / self.out_n_frames as f64;
                 }
 
@@ -318,7 +317,7 @@ impl<'a> FrameData<'a> {
     #[inline]
     #[must_use]
     const fn out_t_us(&self) -> u64 {
-        (self.out_frame_i as u64 * 1000 * 1000).div_euclid(u64::from(self.args.target_fps))
+        (self.out_frame_i as u64 * 1000 * 1000).div_euclid(u64::from(self.fps()))
     }
 
     /// Converts the input frame to the target output using the specified
@@ -705,8 +704,7 @@ pub struct ColorCountEntry {
     pub count: u32,
 }
 
-#[derive(Clone)]
-struct FrameWithTime(DynamicFrame, u64);
+type FrameWithTime = (DynamicFrame, u64);
 
 #[derive(Default)]
 struct FrameDecoder<'a> {
@@ -748,7 +746,7 @@ impl<'a> FrameDecoder<'a> {
             FrameDecoderState::Frames(ref mut frames) => {
                 let frame = frames.next().transpose()?.map(|f| {
                     let delay = f.delay();
-                    let output = FrameWithTime(f, self.curr_n_us);
+                    let output = (f, self.curr_n_us);
                     let delay = if core::hint::unlikely(delay.numer_denom_ms().0 == 0) {
                         DEFAULT_FRAME_DELAY
                     } else {
@@ -779,7 +777,7 @@ impl<'a> FrameDecoder<'a> {
                 let duration_millis = u32::from(frame.delay) * 10; // frame.delay is in units of 10ms
                 let duration = image::Delay::from_numer_denom_ms(duration_millis, 1);
                 let frame = DynamicFrame::new(image::DynamicImage::ImageRgba8(img), duration);
-                let output = FrameWithTime(frame, self.curr_n_us);
+                let output = (frame, self.curr_n_us);
                 self.curr_n_us += u64::from(duration_millis) * 1000;
 
                 Some(output)
@@ -820,7 +818,7 @@ impl<'a> FrameDecoder<'a> {
                 let img = image::RgbaImage::from_raw(out_dim.x, out_dim.y, in_buf)
                     .ok_or_js_err("Invalid RGBA frame dimensions")?;
 
-                Some(FrameWithTime(
+                Some((
                     DynamicFrame::new(image::DynamicImage::ImageRgba8(img), delay),
                     (info.timestamp.ok_or_js_err("Missing timestamp")? * 1000.0 * 1000.0) as u64,
                 ))
