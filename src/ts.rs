@@ -6,6 +6,8 @@ use wasm_bindgen::convert::UpcastFrom;
 use wasm_bindgen::describe::WasmDescribe;
 use wasm_bindgen::prelude::*;
 
+use crate::prelude::*;
+
 /// Typed as `boolean` in TypeScript
 pub type TsBool = js_sys::Boolean;
 
@@ -43,7 +45,7 @@ impl<T: DeserializeOwned> TsIntoRust<T> {
     }
 
     #[inline]
-    pub fn try_from_rust(value: &(impl Tsify + Serialize)) -> Result<Self, JsError> {
+    pub fn try_from_rust(value: &(impl Tsify + Serialize)) -> JsResult<Self> {
         Ok(Self::new(serde_wasm_bindgen::to_value(value)?))
     }
 }

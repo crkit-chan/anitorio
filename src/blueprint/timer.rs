@@ -10,10 +10,9 @@ use crate::{arithmetic_conds, boxed_slice, decider_cond};
 ///
 /// * `stop` - Maximum tick value before reset.
 /// * `ticks_per_frame` - Ticks per frame (derived from FPS).
-/// * `frames_per_combinator` - Number of frames processed per combinator
-///   (derived from compression).
-/// * `args` - Uses ``BlueprintArgs.grayscale_bits`` (affects extra
-///   combinators).
+/// * `frames_per_combinator` - Number of frames processed per combinator (derived from
+///   compression).
+/// * `args` - Uses ``BlueprintArgs.grayscale_bits`` (affects extra combinators).
 ///
 /// # Returns
 ///
@@ -21,7 +20,7 @@ use crate::{arithmetic_conds, boxed_slice, decider_cond};
 /// included in entities)
 pub fn generate_timer(
     stop: usize, ticks_per_frame: u8, frames_per_comb: u32, args: &BlueprintArgs,
-) -> Result<(Vec<BlueprintEntity>, Wires), JsError> {
+) -> JsResult<(Vec<BlueprintEntity>, Wires)> {
     let (sig_f, sig_p, sig_s, sig_t) = {
         let s = &args.timing_signals;
         (&s["f"], &s["p"], &s["s"], &s["t"])

@@ -10,6 +10,7 @@
     "min": 1,
     "max": 8000,
     "allowCustomValues": true,
+    "includeIndicators": false,
     "tooltip": "Maximum size of the longest side (length or width) of the output image in tiles. Larger values create higher resolution blueprints but take longer to generate and import, and negatively impact game performance.",
     "splash": "Blueprint size increases x4 for a x2 increase in max size."
   },

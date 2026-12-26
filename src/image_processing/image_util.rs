@@ -8,7 +8,7 @@ use crate::{GetNextFrameArgs, constants, ts};
 
 pub fn color_counts_to_histogram(
     color_counts: ColorCountMap, size: u32, speed: i32,
-) -> Result<imagequant::QuantizationResult, JsError> {
+) -> JsResult<imagequant::QuantizationResult> {
     let mut attr = imagequant::Attributes::new();
     attr.set_max_colors(size)?;
     attr.set_speed(speed)?;
@@ -35,37 +35,36 @@ pub fn color_counts_to_histogram(
 /// A vector of ``CombinatorOutputs`` for the frame
 #[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub fn color_frame_to_outputs(
-    view: &image::SubImage<&image::DynamicImage>,
-) -> Result<Box<[i32]>, JsError> {
+    img: &image::DynamicImage, offset: UVec2, dim: UVec2,
+) -> JsResult<Box<[i32]>> {
     #[cfg(target_arch = "wasm32")]
     {
         use core::arch::wasm32::{i8x16_shuffle, i8x16_splat, v128, v128_load, v128_store};
 
-        let Some(rgba) = view.inner().as_rgba8() else {
-            err_js!("Expected RGBA8, got '{:?}'", view.inner().color())
-        };
+        let rgba =
+            (img.as_rgba8()).ok_or_else(|| js_err!("Expected RGBA8, got '{:?}'", img.color()))?;
 
-        let (x, y) = view.offsets();
-        let (width, height) = (view.width() as usize, view.height() as usize);
-        let mut output: Vec<i32> = Vec::with_capacity(width * height);
+        let offset = offset.as_usizevec2();
+        let dim = dim.as_usizevec2();
+        let mut output: Vec<i32> = Vec::with_capacity(dim.element_product());
 
         let stride = rgba.width() as usize * 4;
         let raw = rgba.as_raw();
         let zero = i8x16_splat(0);
 
-        for row in 0..height {
-            let start = (y as usize + row) * stride + x as usize * 4;
-            let bytes = &raw[start..start + width * 4];
+        for row in 0..dim.y {
+            let start = (offset.y + row) * stride + offset.x * 4;
+            let bytes = &raw[start..start + dim.x * 4];
 
             let mut i = 0;
 
             // SAFETY: `output` has capacity for `width * height` elements. Since
             // `row < height`, `row * width` is within that allocation.
-            let output_ptr = unsafe { output.as_mut_ptr().add(row * width) };
+            let output_ptr = unsafe { output.as_mut_ptr().add(row * dim.x) };
 
             #[expect(clippy::cast_ptr_alignment, reason = "v128_load uses unaligned memory")]
             #[expect(clippy::ptr_as_ptr, reason = "Cast to pass byte buf to v128_load")]
-            while i + 4 <= width {
+            while i + 4 <= dim.x {
                 // SAFETY: `i + 4 <= width` guarantees at least 16 bytes remain in `bytes`.
                 let input_ptr = unsafe { bytes.as_ptr().add(i * 4) as *const v128 };
 
@@ -83,21 +82,18 @@ pub fn color_frame_to_outputs(
 
                 i += 4;
             }
-            while i < width {
+            while i < dim.x {
                 let j = i * 4;
 
                 // SAFETY: `i < width` guarantees the pointer is within the allocated output
                 // capacity.
                 let pixel_ptr = unsafe { output_ptr.add(i) };
+                let value = rgb_to_int(bytes[j], bytes[j + 1], bytes[j + 2]).cast_signed();
 
                 // SAFETY: `pixel_ptr` points to a valid, properly aligned, writable
                 // `i32` slot within `output`'s allocated capacity. This slot has not
                 // yet been initialized, and the assignment initializes it.
-                unsafe {
-                    *pixel_ptr = (i32::from(bytes[j]) << 16)
-                        | (i32::from(bytes[j + 1]) << 8)
-                        | i32::from(bytes[j + 2]);
-                };
+                unsafe { *pixel_ptr = value };
                 i += 1;
             }
 
@@ -105,7 +101,7 @@ pub fn color_frame_to_outputs(
             // the SIMD and scalar loops. All previous rows were initialized
             // before their lengths were committed. `(row + 1) * width` does
             // not exceed the vector's allocated capacity.
-            unsafe { output.set_len((row + 1) * width) }; // Mark this row's output as initialized.
+            unsafe { output.set_len((row + 1) * dim.x) }; // Mark this row's output as initialized.
         }
 
         Ok(output.into_boxed_slice())
@@ -113,7 +109,7 @@ pub fn color_frame_to_outputs(
 
     #[cfg(not(target_arch = "wasm32"))] // scalar fallback
     {
-        Ok((view.to_image().as_raw().as_chunks::<4>().0.iter())
+        Ok((view.to_image().into_raw().as_chunks::<4>().0.iter())
             .map(|&[r, g, b, ..]| super::image_util::rgb_to_int(r, g, b).cast_signed())
             .collect())
     }
@@ -122,7 +118,7 @@ pub fn color_frame_to_outputs(
 pub async fn encode_gif(
     get_next_frame: GetJsFrameCallback,
     on_chunk: js_sys::Function<fn(js_sys::Uint8Array) -> ts::TsFut>, args: &EncodeGifArgs,
-) -> Result<(), JsError> {
+) -> JsResult {
     use alloc::rc::Rc;
     use core::cell::RefCell;
 
@@ -144,7 +140,7 @@ pub async fn encode_gif(
     (encoder.set_repeat(Repeat::Infinite))?;
 
     let in_buf = vec![0_u8; args.dim.element_product() as usize * 4];
-    let flush = async || -> Result<(), JsError> {
+    let flush = async || -> JsResult {
         let pending = core::mem::take(&mut *promises.borrow_mut());
         for promise in pending {
             promise.await?;
@@ -195,22 +191,26 @@ pub async fn encode_gif(
 ///
 /// A vector of JSON objects representing output filters.
 pub fn grayscale_frames_to_outputs(
-    frames: &[image::SubImage<&image::DynamicImage>], bits: u32,
-) -> Result<Box<[i32]>, JsError> {
+    frames: Box<[&image::DynamicImage]>, offset: UVec2, dim: UVec2, bits: u32,
+) -> JsResult<Box<[i32]>> {
     ensure!(!frames.is_empty(), "No frames provided for packing")?;
+    ensure!(
+        frames.iter().all(|f| matches!(f, image::DynamicImage::ImageLuma8(..))),
+        "All frames must be image::DynamicImage::ImageLuma8(..)"
+    )?;
 
-    let (width, height) = frames[0].dimensions();
-    let num_pixels = (width * height) as usize;
-    let mut outputs = boxed_slice![0_i32; num_pixels];
+    let n_pixels = dim.element_product() as usize;
+
+    let mut outputs = Vec::with_capacity(n_pixels);
 
     match bits {
         1 | 4 | 8 => {
-            for (i, output) in outputs.iter_mut().enumerate() {
+            for i in 0..n_pixels {
                 let mut packed = 0_u32;
 
                 for (j, img) in frames.iter().enumerate() {
-                    let x = (i as u32).rem_euclid(width);
-                    let y = (i as u32).div_euclid(width);
+                    let x = offset.x + (i as u32).rem_euclid(dim.x);
+                    let y = offset.y + (i as u32).div_euclid(dim.x);
 
                     let pixel = img.get_pixel(x, y)[0];
                     let value = match bits {
@@ -223,18 +223,18 @@ pub fn grayscale_frames_to_outputs(
                     packed |= value << (j as u32 * bits);
                 }
 
-                *output = packed.cast_signed();
+                outputs.push(packed.cast_signed());
             }
         },
         _ => err_js!("Unsupported grayscale bit depth '{bits}'"),
     }
 
-    Ok(outputs)
+    Ok(outputs.into_boxed_slice())
 }
 
 pub fn palette_frames_to_outputs(
-    palette: &ColorPalette, frames: &[Box<[u8]>], width: usize, height: usize,
-) -> Result<Box<[i32]>, JsError> {
+    palette: &ColorPalette, frames: Box<[image::GrayImage]>, dim: USizeVec2,
+) -> JsResult<Box<[i32]>> {
     let colors = palette.get_colors();
 
     ensure!(!frames.is_empty(), "No frames provided for packing")?;
@@ -245,18 +245,18 @@ pub fn palette_frames_to_outputs(
 
     let frames_per_output = (32_u32.div_euclid(bits_per_index)) as usize;
     let n_groups = frames.len().div_ceil(frames_per_output);
-    let n_pixels = width * height;
+    let n_pixels = dim.element_product();
 
     ensure!(
         frames.iter().all(|f| f.len() == n_pixels),
         "All frames must have identical dimensions, expected {n_pixels} but got {:?}. Target \
-         dimensions: {width}x{height}",
+         dimensions: {dim}",
         frames.iter().map(|f| f.len()).collect::<Vec<_>>()
     )?;
 
     let mut outputs = boxed_slice![0_i32; n_pixels * n_groups];
 
-    for (frame_i, frame) in frames.iter().enumerate() {
+    for (frame_i, frame) in frames.into_iter().enumerate() {
         let group_i = frame_i.div_euclid(frames_per_output);
         let frame_i = frame_i.rem_euclid(frames_per_output);
 
@@ -280,4 +280,10 @@ pub fn palette_frames_to_outputs(
 #[must_use]
 pub const fn rgb_to_int(r: u8, g: u8, b: u8) -> u32 {
     ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+#[inline]
+#[must_use]
+pub const fn rgb_to_luma_bt709([r, g, b]: [u8; 3]) -> u8 {
+    (2126 * r as u32 + 7152 * g as u32 + 722 * b as u32).div_euclid(10_000) as u8
 }

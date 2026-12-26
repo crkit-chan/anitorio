@@ -158,8 +158,8 @@ hr {
         &::before {
           content: "";
           position: absolute;
-          left: calc(var(--progress) * calc(100% - var(--slider-width)));
-          top: -6px;
+          /* left: calc(var(--progress) * calc(100% - var(--slider-width))); */
+          top: calc(var(--spacing) * -1.5);
 
           width: 100%;
           border-left: calc(var(--slider-width) / 2) solid transparent;

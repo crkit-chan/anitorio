@@ -98,8 +98,8 @@ struct Compressor {
 #[cfg(feature = "threads")]
 impl Compressor {
     pub fn new(mode: CompressionMode, n_threads: u8) -> Self {
-        let (input_tx, input_rx) = async_channel::bounded::<Vec<u8>>(4);
-        let (output_tx, output_rx) = async_channel::unbounded::<Result<bytes::Bytes, String>>();
+        let (input_tx, input_rx) = async_channel::bounded(4);
+        let (output_tx, output_rx) = async_channel::unbounded();
         spawn(move || {
             if let Err(e) = compress(&mode, n_threads, &input_rx, &output_tx) {
                 _ = futures_lite::future::block_on(output_tx.send(Err(e.to_string())));
@@ -177,7 +177,7 @@ impl<W: io::Write> OutputWriter<'_, W> {
     }
 
     #[cfg(feature = "threads")]
-    pub async fn drain(&mut self) -> Result<(), JsError> {
+    pub async fn drain(&mut self) -> JsResult {
         if let Self::ThreadedCompressed { ref mut compressor, ref mut writer } = *self {
             while let Some(chunk) = compressor.next_chunk().await {
                 writer.write_all(&chunk.map_js_err("Write error")?)?;
@@ -186,7 +186,7 @@ impl<W: io::Write> OutputWriter<'_, W> {
         Ok(())
     }
     #[cfg(feature = "threads")]
-    pub fn drain_available(&mut self) -> Result<(), JsError> {
+    pub fn drain_available(&mut self) -> JsResult {
         if let Self::ThreadedCompressed { ref mut compressor, ref mut writer } = *self {
             while let Some(chunk) = compressor.try_next_chunk() {
                 writer.write_all(&chunk.map_js_err("Write error")?)?;
@@ -194,7 +194,7 @@ impl<W: io::Write> OutputWriter<'_, W> {
         }
         Ok(())
     }
-    pub fn finish(self) -> Result<W, JsError> {
+    pub fn finish(self) -> JsResult<W> {
         Ok(match self {
             Self::Blueprint(z) => z.finish()?.finish()?,
             Self::Json(mut w) => {
@@ -218,7 +218,7 @@ pub struct BlueprintEncoder<'a, W: io::Write> {
 impl<'a, W: io::Write> BlueprintEncoder<'a, W> {
     pub fn new(
         generator: BlueprintGenerator<'a>, args: &BlueprintArgs, mut writer: W,
-    ) -> Result<Self, JsError> {
+    ) -> JsResult<Self> {
         if args.output_format == OutputFormat::Blueprint {
             let prefix = FACTORIO_VERSION_PREFIX.as_bytes();
             writer.write_all(prefix)?;
@@ -245,7 +245,7 @@ impl<'a, W: io::Write> BlueprintEncoder<'a, W> {
     }
 
     #[inline]
-    pub async fn next(&mut self) -> Result<Option<()>, JsError> {
+    pub async fn next(&mut self) -> JsResult<Option<()>> {
         if core::hint::unlikely(self.generator.done()) {
             return Ok(None);
         }
@@ -260,7 +260,7 @@ impl<'a, W: io::Write> BlueprintEncoder<'a, W> {
     }
 
     #[allow(clippy::unused_async, unused_mut, reason = "Only enabled with threads")]
-    pub async fn finish(mut self) -> Result<W, JsError> {
+    pub async fn finish(mut self) -> JsResult<W> {
         report_progress(1.0, "Finishing...")?;
 
         #[cfg(feature = "threads")]

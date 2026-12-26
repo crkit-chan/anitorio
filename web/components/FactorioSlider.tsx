@@ -7,6 +7,7 @@ export interface FactorioSliderProps {
   compact?: boolean;
   disabled?: boolean;
   id?: string;
+  includeIndicators?: boolean;
   max?: number;
   min?: number;
   names?: Record<number | `${number}`, string> | Record<string, number | number[]>;
@@ -169,7 +170,7 @@ export default function FactorioSlider(props: FactorioSliderProps) {
         <div class="factorio-slider-fill" aria-disabled={toAria(props.disabled)} style={{ width: `${getProgress() * 100}%` }} />
 
         <div>
-          <Show when={hasCustomValues()}>
+          <Show when={props.includeIndicators ?? hasCustomValues()}>
             <div class="indicators">
               <For each={values()}>{() => <div class="indicator" />}</For>
             </div>

@@ -141,7 +141,7 @@ unsafe fn parse_signal(
 
 unsafe fn parse_supply_area_distance(
     cursor: &mut Cursor<'_>, buf: &mut String, strings: &mut InternedStrings,
-) -> Result<ElectricPoleSupplyAreaDistancePrototypeData, JsError> {
+) -> JsResult<ElectricPoleSupplyAreaDistancePrototypeData> {
     let mut quality = None;
     let mut distance = None;
 
@@ -170,7 +170,7 @@ unsafe fn parse_supply_area_distance(
 
 unsafe fn parse_electric_pole(
     cursor: &mut Cursor<'_>, buf: &mut String, strings: &mut InternedStrings,
-) -> Result<ElectricPolePrototypeData, JsError> {
+) -> JsResult<ElectricPolePrototypeData> {
     let mut name = None;
     let mut distances = Vec::new();
     let mut tile_width = None;
@@ -215,7 +215,7 @@ unsafe fn parse_electric_pole(
 }
 
 #[crate::perf("Populate prototype data")]
-pub fn load_data(data_json: &[u8]) -> Result<(), JsError> {
+pub fn load_data(data_json: &[u8]) -> JsResult {
     SIGNAL_DATA.replace(None); // Clear previous signal data
 
     let mut data = PROTOTYPE_DATA.borrow_mut();
@@ -315,7 +315,7 @@ pub fn load_data(data_json: &[u8]) -> Result<(), JsError> {
 
         Ok(RC::clone(signal))
     }))
-    .collect::<Result<_, JsError>>()?;
+    .collect::<JsResult<_>>()?;
 
     Ok(())
 }
@@ -334,7 +334,7 @@ pub fn with_signal_data<R>(f: impl FnOnce(&SignalData) -> R) -> R {
 }
 
 #[crate::perf("")]
-pub fn init_signal_data(args: SignalDataCacheArgs) -> Result<(), JsError> {
+pub fn init_signal_data(args: SignalDataCacheArgs) -> JsResult {
     let heavy_optim_order = false;
 
     if SIGNAL_DATA.borrow().as_ref().is_some_and(|v| v.prev_args == args) {

@@ -1,5 +1,3 @@
-use wasm_bindgen::prelude::*;
-
 use crate::prelude::*;
 
 /// Custom writer that buffers data and calls a callback when the buffer reaches

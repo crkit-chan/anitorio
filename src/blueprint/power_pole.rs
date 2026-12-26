@@ -15,7 +15,7 @@ pub struct PowerPoleOccupied {
     start_pos:   DVec2,
 }
 impl PowerPoleOccupied {
-    pub fn new(args: &BlueprintArgs) -> Result<Option<Self>, JsError> {
+    pub fn new(args: &BlueprintArgs) -> JsResult<Option<Self>> {
         if !args.include_power_poles {
             return Ok(None);
         }
@@ -61,7 +61,7 @@ impl PowerPoleOccupied {
     /// the next entity number.
     pub fn into_power_poles(
         self, base_ent_n: u32, args: &BlueprintArgs,
-    ) -> Result<(Box<[BlueprintEntity]>, Wires, u32), JsError> {
+    ) -> JsResult<(Box<[BlueprintEntity]>, Wires, u32)> {
         let n_poles = self.requests.len();
         let mut poles = Vec::<BlueprintEntity>::with_capacity(n_poles);
         let mut wires = Wires::new();
@@ -86,7 +86,7 @@ impl PowerPoleOccupied {
                 }
                 Ok((bytemuck::cast(req), curr_ent_n + i as u32))
             }))
-            .collect::<Result<_, JsError>>()? // Note: `indexmap` automatically reserves capacity using the iterator's size_hint()
+            .collect::<JsResult<_>>()? // Note: `indexmap` automatically reserves capacity using the iterator's size_hint()
         };
         curr_ent_n += pole_pos_map.len() as u32;
 

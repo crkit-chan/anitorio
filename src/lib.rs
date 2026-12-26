@@ -5,6 +5,7 @@
     const_default,
     const_destruct,
     const_index,
+    const_ops,
     const_trait_impl,
     likely_unlikely,
     proc_macro_hygiene,

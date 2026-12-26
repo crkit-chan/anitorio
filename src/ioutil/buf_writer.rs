@@ -1,5 +1,3 @@
-use wasm_bindgen::prelude::*;
-
 use crate::prelude::*;
 
 enum BufWriterState<F: FnMut(Vec<u8>) -> Result<(), JsValue>> {

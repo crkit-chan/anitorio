@@ -38,7 +38,15 @@ import {
   useLocalStorageJSON,
 } from "@/utils.ts";
 import type { ColorCounts } from "@/workers/wasmWorker";
-import type { BlueprintArgs, ImageArgs, ImageFlip, ImageRotate, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
+import type {
+  BlueprintArgs,
+  ImageArgs,
+  ImageFlip,
+  ImageRotate,
+  ResamplingFilter,
+  SignalDataCacheArgs,
+  SignalSorting,
+} from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show, untrack } from "solid-js";
 
 export interface AppApi {
@@ -421,7 +429,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           : animationInfo()
             ? animationInfo()!.duration! / 1000
             : undefined,
-        filters: [],
+        filters: [{ type: "brightness", value: -20 }],
         flip: `${formData.flippedAxes}` as ImageArgs["flip"],
         fullQualityScan: !!formData.fullQualityScan,
         grayscaleBits: +(formData.colorFormat.match(/gray-(\d+)/)?.[1] ?? 0),
@@ -439,7 +447,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         nFrames: animationInfo()?.frames || undefined,
         outDim: outDim(),
         paletteSize: isStaticImage() ? 0 : +(formData.colorFormat.match(/color-(\d+)/)?.[1] ?? 0),
-        resamplingFilter: `${formData.resamplingFilter}`,
+        resamplingFilter: `${formData.resamplingFilter}` as ResamplingFilter,
         rotate: `${formData.imageRotation}` as ImageArgs["rotate"],
         shadingSpeed: +formData.shadingSpeed,
         useSpatialPalette: !!formData.useSpatialPalette,

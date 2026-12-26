@@ -48,7 +48,7 @@ struct CombinatorPositionData {
 
 /// Gets the bounding box of the combinator (the range of space it takes up).
 #[inline]
-pub fn get_bounding_box(en: &BlueprintEntity) -> Result<core::ops::Range<DVec2>, JsError> {
+pub fn get_bounding_box(en: &BlueprintEntity) -> JsResult<core::ops::Range<DVec2>> {
     // Map the entity name to a known bounding box
     let half_offset = match en.name().as_ref() {
         ARI_CB | DEC_CB => match en.direction() {
@@ -65,7 +65,7 @@ pub fn get_bounding_box(en: &BlueprintEntity) -> Result<core::ops::Range<DVec2>,
 }
 
 /// Loads the JSON combinator data. Called from JS.
-pub fn load_comb_pos_json<R: io::Read>(data_json_reader: R) -> Result<(), JsError> {
+pub fn load_comb_pos_json<R: io::Read>(data_json_reader: R) -> JsResult {
     #[derive(serde::Deserialize)]
     struct CombinatorPositionJson {
         compression: Option<SignalCompression>,
@@ -105,7 +105,7 @@ pub fn load_comb_pos_json<R: io::Read>(data_json_reader: R) -> Result<(), JsErro
     });
 
     // Cache the results globally.
-    COMB_POS_DATA.replace(data_iter.collect::<Result<_, JsError>>()?);
+    COMB_POS_DATA.replace(data_iter.collect::<JsResult<_>>()?);
 
     Ok(())
 }
@@ -142,7 +142,7 @@ pub struct GenerateCombinatorsOutput {
 pub fn generate_combinators(
     base_ent_n: u32, start_pos: DVec2, max_cols_per_grp: u32, args: &BlueprintArgs,
     mut occupied: Option<&mut PowerPoleOccupied>, palette_colors: Option<&ColorPalettePixelSlice>,
-) -> Result<GenerateCombinatorsOutput, JsError> {
+) -> JsResult<GenerateCombinatorsOutput> {
     // Positions for combinators, for different widths.
     // TODO: Don't recalculate this for every group
     let mut pos_map = HashMap::<String, BlueprintEntity>::new();
@@ -333,7 +333,7 @@ pub fn generate_combinators(
             ensure!(pos_map.contains_key(tag), "No '{tag}'! ({bits} bits)")?;
             Ok(tag.to_owned())
         }))
-        .collect::<Result<_, JsError>>()?;
+        .collect::<JsResult<_>>()?;
 
         let orig_positions: Vec<_> =
             used_tags.iter().map(|tag| (tag, pos_map[tag].position)).collect();
@@ -346,7 +346,7 @@ pub fn generate_combinators(
                 Ok::<_, JsError>(start.min(bounds.start.x)..end.max(bounds.end.x))
             })?;
 
-        let fits = |offset: DVec2| -> Result<bool, JsError> {
+        let fits = |offset: DVec2| -> JsResult<bool> {
             // Never shift the group further left than its original bounding box.
             if offset.x < 0.0 {
                 return Ok(false);

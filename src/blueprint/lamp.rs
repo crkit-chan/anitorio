@@ -29,7 +29,7 @@ pub fn generate_lamps(
     signal_data: &SignalData, grid_dim: UVec2, curr_frame: Option<RC<image::DynamicImage>>,
     mut occupied: Option<&mut PowerPoleOccupied>, base_ent_n: u32, start_pos: DVec2,
     args: &BlueprintArgs,
-) -> Result<GenerateLampsOutput, JsError> {
+) -> JsResult<GenerateLampsOutput> {
     let mut ents: Vec<BlueprintLampEntity> = Vec::new();
     let mut wires = Wires::new();
     let mut top_left_ent_n: Option<u32> = None;

@@ -1,5 +1,3 @@
-use wasm_bindgen::prelude::*;
-
 use crate::prelude::*;
 
 /// Custom writer that invokes a callback on every write

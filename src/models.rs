@@ -48,7 +48,7 @@ pub type TimingSignals = HashMap<String, RC<SignalID>>;
 #[serde(rename_all = "camelCase")]
 pub struct ImageArgs {
     /// Allow JS to resize instead of forcing Rust resize. Note that enabling this prevents the
-    /// [`resampling_filter`][`Self::resampling_filter`] from being used.
+    /// [`resampling_filter`][Self::resampling_filter] from being used.
     pub allow_js_resize:     bool,
     /// The total duration of the input video. Can be `None` for a static image.
     pub duration:            Option<f64>,
@@ -88,15 +88,28 @@ impl ImageArgs {
     }
 }
 
-#[derive(Tsify, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[serde(untagged)]
+#[derive(Tsify, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum ImageFilter {
-    Blur(f32),
-    Brightness(i32),
-    Contrast(f32),
-    HueRotate(i32),
-    Unsharpen(f32, i32),
+    Blur { sigma: f32 },
+    Brightness { value: i32 },
+    Contrast { value: f32 },
+    HueRotate { value: i32 },
+    Unsharpen { sigma: f32, threshold: i32 },
+}
+impl ImageFilter {
+    /// Returns `true` if the given [`ImageFilter`] is a *point operation* - that is, the operation
+    /// transforms each pixel independently, using only that pixel's original value, without
+    /// considering neighbouring pixels.
+    ///
+    /// If `true` this means that palette generation can apply all the filters in one go on the
+    /// final cumulative palete, instead of filtering each image individually during generation.
+    pub const fn is_point_filter(self) -> bool {
+        matches!(
+            self,
+            Self::Brightness { .. } | Self::Contrast { .. } | Self::HueRotate { .. }
+        )
+    }
 }
 
 #[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

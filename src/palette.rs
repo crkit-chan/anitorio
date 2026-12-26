@@ -21,8 +21,8 @@ pub enum ColorPalette {
     },
 }
 impl ColorPalette {
-    #[allow(clippy::unnecessary_wraps, reason = "Result<> used for 'kiddo'")]
-    pub fn new_linear(mut colors: Box<[ColorPalettePixel]>) -> Result<Self, JsError> {
+    #[allow(clippy::unnecessary_wraps, reason = "JsResult<> used for 'kiddo'")]
+    pub fn new_linear(mut colors: Box<[ColorPalettePixel]>) -> JsResult<Self> {
         colors.sort_unstable(); // Allows better compression
 
         if let Some(darkest) = (0..colors.len()).min_by_key(|&i| {
@@ -39,10 +39,10 @@ impl ColorPalette {
         })
     }
 
-    #[allow(clippy::unnecessary_wraps, reason = "Result<> used for 'kiddo'")]
+    #[allow(clippy::unnecessary_wraps, reason = "JsResult<> used for 'kiddo'")]
     pub fn new_spatial(
         mut quant: imagequant::QuantizationResult, attr: imagequant::Attributes,
-    ) -> Result<Self, JsError> {
+    ) -> JsResult<Self> {
         let colors = quant.palette_vec().into_iter().map(bytemuck::cast).collect();
         Ok(Self::Spatial { attr, colors, quant: Box::new(quant) })
     }
@@ -63,7 +63,7 @@ impl ColorPalette {
     /// # Returns
     ///
     /// The index of the closest palette entry.
-    pub fn quantize_frame(&mut self, img: &image::DynamicImage) -> Result<Vec<u8>, JsError> {
+    pub fn quantize_frame(&mut self, img: &image::DynamicImage) -> JsResult<Vec<u8>> {
         let (width, height) = (img.width() as usize, img.height() as usize);
         let mut indices = Vec::<u8>::with_capacity(width * height);
 

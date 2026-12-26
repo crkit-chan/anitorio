@@ -114,7 +114,7 @@ struct EntityData {
     next_ent_n: u32,
 }
 enum FrameBuf {
-    Image(image::SubImage<RC<image::DynamicImage>>),
+    Image(RC<image::DynamicImage>),
     Indices(Box<[u8]>),
 }
 struct GroupPatchState {
@@ -124,9 +124,7 @@ struct GroupPatchState {
 }
 
 impl<'a> BlueprintGenerator<'a> {
-    pub async fn new(
-        data: Option<FrameData<'a>>, args: &'a BlueprintArgs,
-    ) -> Result<Self, JsError> {
+    pub async fn new(data: Option<FrameData<'a>>, args: &'a BlueprintArgs) -> JsResult<Self> {
         init_signal_data(args.into())?;
 
         let comb_comp = args.signal_compression;
@@ -269,7 +267,7 @@ impl<'a> BlueprintGenerator<'a> {
 
     /// Generates the next chunk of the blueprint and writes it to the given
     /// writer.
-    pub async fn next_chunk<W: io::Write>(&mut self, writer: &mut W) -> Result<(), JsError> {
+    pub async fn next_chunk<W: io::Write>(&mut self, writer: &mut W) -> JsResult {
         let old_state = self.state;
         match old_state {
             BlueprintState::Start => {
@@ -365,7 +363,7 @@ impl<'a> BlueprintGenerator<'a> {
     }
 
     #[inline]
-    pub fn get_description(&mut self) -> Result<String, JsError> {
+    pub fn get_description(&mut self) -> JsResult<String> {
         Ok(if let Some(ref description) = self.description {
             description.clone()
         } else {
@@ -377,7 +375,7 @@ impl<'a> BlueprintGenerator<'a> {
 
     /// Gets the description to attach to the blueprint.
     #[allow(clippy::unnecessary_wraps, reason = "API may change in the future")]
-    fn generate_description(&self) -> Result<String, JsError> {
+    fn generate_description(&self) -> JsResult<String> {
         // Note: we use the `var` font for bold text as the word "var" is short and
         // takes up less space.
         let name = self.args.name.clone();
@@ -441,7 +439,7 @@ impl<'a> BlueprintGenerator<'a> {
     }
 
     #[crate::perf("")]
-    fn place_entities<W: io::Write>(&mut self, writer: &mut W) -> Result<(), JsError> {
+    fn place_entities<W: io::Write>(&mut self, writer: &mut W) -> JsResult {
         let args = self.args;
         let info = &mut self.frame_info;
         let occupied = &mut self.occupied;
@@ -598,7 +596,7 @@ impl<'a> BlueprintGenerator<'a> {
     }
 
     #[crate::perf("")]
-    async fn populate_data<W: io::Write>(&mut self, writer: &mut W) -> Result<(), JsError> {
+    async fn populate_data<W: io::Write>(&mut self, writer: &mut W) -> JsResult {
         let info = self.frame_info.as_mut().ok_or_js_err("Expected frame_info if generate_cbs")?;
 
         let group_data_combs = &mut info.group_data_combs;
@@ -608,7 +606,7 @@ impl<'a> BlueprintGenerator<'a> {
         let gray_bits = self.args.image_args.grayscale_bits;
         let max_cols_per_grp = self.max_cols_per_grp;
         let n_buf_frames = info.n_buf_frames;
-        let n_groups = self.n_groups;
+        let n_grps = self.n_groups;
         let ticks_per_frame = info.ticks_per_frame;
         let use_delta_comp = info.use_delta_comp;
         let ticks_per_grp = u32::from(ticks_per_frame) * frames_per_cb;
@@ -625,10 +623,10 @@ impl<'a> BlueprintGenerator<'a> {
                         let filters = (chunk.iter().enumerate().map(|(j, &(i, count))| {
                             BlueprintLogisticFilter::new(j as u16 + 1, &data[i].signal, "==", count)
                         }))
-                        .collect::<Result<_, JsError>>()?;
+                        .collect::<JsResult<_>>()?;
                         Ok(LogisticSection { index: i as u8 + 1, filters })
                     }))
-                    .collect::<Result<_, JsError>>()
+                    .collect::<JsResult<_>>()
                 })?;
                 if let BlueprintCombinatorEntity::Other(ref mut en) = *en {
                     let sections = LogisticSections { sections };
@@ -657,88 +655,83 @@ impl<'a> BlueprintGenerator<'a> {
 
             let frame = &info.curr_frame;
             let is_last_frame = info.next_frame.is_none();
-            let image_args = &self.args.image_args;
 
-            for group_i in 0..n_groups {
-                if matches!(image_args.mode, Mode::Static { const_cb: true, .. }) {
+            for grp_i in 0..n_grps {
+                if matches!(mode, Mode::Static { const_cb: true, .. }) {
                     let thresh = 0.60;
                     set_progress(
                         thresh,
                         0.70,
-                        f64::from(group_i + 1) / f64::from(n_groups),
-                        format!("Generating data (group {} / {n_groups})", group_i + 1),
+                        f64::from(grp_i + 1) / f64::from(n_grps),
+                        format!("Generating data (group {} / {n_grps})", grp_i + 1),
                     )?;
                 }
-                let state = &mut info.patch_states[group_i as usize]; // Individual state for each group of lamps
-                let data_combs = &mut group_data_combs[group_i as usize];
-                let frame_sigs: Box<[i32]>;
+                let state = &mut info.patch_states[grp_i as usize]; // Individual state for each group of lamps
+                let data_combs = &mut group_data_combs[grp_i as usize];
 
-                let target_outputs_len: usize;
                 let has_palette = frame_data.get_palette_colors().is_some();
 
-                {
-                    let grp_left = group_i * max_cols_per_grp;
-                    let grp_right = ((group_i + 1) * max_cols_per_grp).min(self.dim.x);
-                    let (x, y) = (grp_left, 0);
-                    let (w, h) = (grp_right - grp_left, self.dim.y);
-                    target_outputs_len = (w * h) as usize;
+                let grp_range =
+                    (grp_i * max_cols_per_grp)..((grp_i + 1) * max_cols_per_grp).min(self.dim.x);
+                let offset = uvec2(grp_range.start, 0);
+                let dim = self.dim.with_x(grp_range.abs_diff());
+                let outputs_len = dim.element_product() as usize;
 
-                    if has_palette || gray_bits > 0 {
-                        if !has_palette {
-                            let view = image::SubImage::new(RC::clone(frame), x, y, w, h);
-                            state.frame_buf.push(FrameBuf::Image(view));
-                        } else if let Some(indices) = frame_data.get_last_indices() {
-                            let (x, y) = (x as usize, y as usize);
-                            let (w, h) = (w as usize, h as usize);
+                let frame_sigs = if has_palette || gray_bits > 0 {
+                    if !has_palette {
+                        state.frame_buf.push(FrameBuf::Image(RC::clone(frame)));
+                    } else if let Some(indices) = frame_data.get_last_indices() {
+                        let offset = offset.as_usizevec2();
+                        let dim = dim.as_usizevec2();
 
-                            let mut cropped = Vec::with_capacity(w * h);
+                        let mut cropped = Vec::with_capacity(outputs_len);
 
-                            for row in indices.chunks_exact(frame.width() as usize).skip(y).take(h)
-                            {
-                                cropped.extend_from_slice(&row[x..x + w]);
-                            }
-
-                            state.frame_buf.push(FrameBuf::Indices(cropped.into_boxed_slice()));
+                        for row in (indices.chunks_exact(frame.width() as usize))
+                            .skip(offset.y)
+                            .take(dim.y)
+                        {
+                            cropped.extend_from_slice(&row[offset.x..offset.x + dim.x]);
                         }
 
-                        if state.frame_buf.len() < frames_per_cb as usize && !is_last_frame {
-                            continue; // wait until we have a full chunk for this group
-                        }
-                        let frames = core::mem::take(&mut state.frame_buf);
-
-                        frame_sigs = if has_palette {
-                            let frames = frames.into_iter().map(|f| {
-                                if let FrameBuf::Indices(f) = f { Some(f) } else { None }
-                            });
-                            let frames = (frames.collect::<Option<Box<_>>>())
-                                .ok_or_js_err("Mismatched FrameBuf types!")?;
-
-                            frame_data.palette_frames_to_outputs(&frames, w as usize, h as usize)?
-                        } else {
-                            let frames = frames.into_iter().map(
-                                |f| if let FrameBuf::Image(f) = f { Some(f) } else { None }, //
-                            );
-                            let frames = (frames.collect::<Option<Box<[_]>>>())
-                                .ok_or_js_err("Mismatched FrameBuf types!")?;
-                            let views = (frames.iter())
-                                .map(|f| f.inner().view(x, y, w, h))
-                                .collect::<Box<[_]>>();
-
-                            grayscale_frames_to_outputs(&views, gray_bits.into())?
-                        };
-                    } else {
-                        frame_sigs = color_frame_to_outputs(&frame.as_ref().view(x, y, w, h))?;
+                        state.frame_buf.push(FrameBuf::Indices(cropped.into_boxed_slice()));
                     }
-                }
+
+                    if state.frame_buf.len() < frames_per_cb as usize && !is_last_frame {
+                        continue; // wait until we have a full chunk for this group
+                    }
+
+                    let frames = core::mem::take(&mut state.frame_buf);
+
+                    if has_palette {
+                        let frames = (frames.into_iter().map(|f| {
+                            let FrameBuf::Indices(f) = f else { unreachable!() };
+                            image::GrayImage::from_vec(dim.x, dim.y, f.into_vec())
+                                .ok_or_js_err("Mismatched dimensions")
+                        }))
+                        .collect::<JsResult<_>>()?;
+
+                        frame_data.palette_frames_to_outputs(frames, dim.as_usizevec2())?
+                    } else {
+                        let frames = (frames.iter().map(|f| {
+                            let FrameBuf::Image(ref f) = *f else { unreachable!() };
+                            f.as_ref()
+                        }))
+                        .collect();
+
+                        grayscale_frames_to_outputs(frames, offset, dim, gray_bits.into())?
+                    }
+                } else {
+                    color_frame_to_outputs(frame.as_ref(), offset, dim)?
+                };
 
                 ensure!(
-                    frame_sigs.len() == target_outputs_len,
-                    "Outputs length ({}) does not match frame size ({target_outputs_len}).",
+                    frame_sigs.len() == outputs_len,
+                    "Outputs length ({}) does not match frame size ({outputs_len}).",
                     frame_sigs.len(),
                 )?;
 
                 if use_delta_comp && state.sig_buf.is_empty() {
-                    state.sig_buf.push(boxed_slice![0_i32; target_outputs_len]); // Populate first frame with zeros
+                    state.sig_buf.push(boxed_slice![0_i32; outputs_len]); // Populate first frame with zeros
                 } else if !use_delta_comp {
                     state.sig_buf.push(frame_sigs.clone()); // If we're using delta compression we only compare aginst the previous frame
                 }
@@ -771,9 +764,9 @@ impl<'a> BlueprintGenerator<'a> {
 
                     // If we cached more than 1 frame, we can apply temporal compression
                     let changed_mask = if state.sig_buf.len() > 1 {
-                        let mut mask = boxed_slice![false; target_outputs_len];
+                        let mut mask = boxed_slice![false; outputs_len];
                         for comb_outputs in state.sig_buf.iter().skip(1) {
-                            for i in 0..target_outputs_len {
+                            for i in 0..outputs_len {
                                 if !mask[i] && (comb_outputs[i] != outputs_0[i]) {
                                     mask[i] = true;
                                 }
@@ -781,7 +774,7 @@ impl<'a> BlueprintGenerator<'a> {
                         }
                         mask
                     } else {
-                        boxed_slice![true; target_outputs_len]
+                        boxed_slice![true; outputs_len]
                     };
 
                     // Handle changed pixels
@@ -874,7 +867,7 @@ impl<'a> BlueprintGenerator<'a> {
         Ok(())
     }
 
-    fn make_wires<W: io::Write>(&mut self, writer: &mut W) -> Result<(), JsError> {
+    fn make_wires<W: io::Write>(&mut self, writer: &mut W) -> JsResult {
         const FLUSH_EVERY: usize = 4096;
 
         let mut wires = core::mem::take(&mut self.entity_data.wires);

@@ -135,14 +135,14 @@ impl<T> IntoExactSizeIterator for OneOrMany<T> {}
 
 pub trait JsReflectGetSet: Into<JsValue> + Clone {
     #[inline]
-    fn reflect_get<T: JsCast>(&self, k: impl Into<JsValue>) -> Result<T, JsError> {
+    fn reflect_get<T: JsCast>(&self, k: impl Into<JsValue>) -> JsResult<T> {
         let result = js_sys::Reflect::get(&self.clone().into(), &k.into())
             .map_js_err("Error whilst getting key on Object");
         (result?.dyn_into()).map_js_err("Error whilst getting key on Object")
     }
 
     #[inline]
-    fn reflect_set(&self, k: impl Into<JsValue>, v: impl Into<JsValue>) -> Result<bool, JsError> {
+    fn reflect_set(&self, k: impl Into<JsValue>, v: impl Into<JsValue>) -> JsResult<bool> {
         js_sys::Reflect::set(&self.clone().into(), &k.into(), &v.into())
             .map_js_err("Error whilst setting key on Object")
     }
@@ -151,20 +151,20 @@ impl<T: Into<JsValue> + Clone> JsReflectGetSet for T {}
 
 pub trait JsCallExt<T: js_sys::JsFunction>: Into<js_sys::Function<T>> + Clone {
     #[inline]
-    fn call_n<Args: js_sys::JsArgs<T>>(&self, args: Args) -> Result<T::Ret, JsError> {
+    fn call_n<Args: js_sys::JsArgs<T>>(&self, args: Args) -> JsResult<T::Ret> {
         args.apply_call(&self.clone().into(), &JsValue::NULL).map_js_err("Call error")
     }
 }
 impl<T: js_sys::JsFunction, S: Into<js_sys::Function<T>> + Clone> JsCallExt<T> for S {}
 
 pub trait OptionJsExt<T> {
-    /// Unwraps the [`Option<T>`], returning a [`Result<T, JsError>`] with the
+    /// Unwraps the [`Option<T>`], returning a [`JsResult<T>`] with the
     /// specified error message,
-    fn ok_or_js_err(self, prefix: &str) -> Result<T, JsError>;
+    fn ok_or_js_err(self, prefix: &str) -> JsResult<T>;
 }
 impl<T> OptionJsExt<T> for Option<T> {
     #[inline]
-    fn ok_or_js_err(self, prefix: &str) -> Result<T, JsError> {
+    fn ok_or_js_err(self, prefix: &str) -> JsResult<T> {
         self.ok_or_else(|| JsError::new(prefix))
     }
 }
@@ -220,6 +220,23 @@ impl<T: PartialOrd + Copy> RangeExt<T> for core::ops::Range<T> {
         let start = if start > self.start { start } else { self.start };
         let end = if end < self.end { end } else { self.end };
         start..end
+    }
+}
+
+pub const trait RangeAbsDiffExt<T> {
+    #[must_use]
+    fn abs_diff(&self) -> T;
+}
+const impl<T> RangeAbsDiffExt<T> for core::ops::Range<T>
+where T: Copy + [const] core::ops::Sub<Output = T> + [const] core::cmp::PartialOrd
+{
+    #[inline]
+    fn abs_diff(&self) -> T {
+        if self.end > self.start {
+            self.end - self.start
+        } else {
+            self.start - self.end
+        }
     }
 }
 
@@ -292,11 +309,11 @@ range_glam_ext_impls!(USizeVec);
 range_glam_ext_impls!(Vec);
 
 pub trait ResultJsExt<T, E> {
-    fn map_js_err(self, prefix: &str) -> Result<T, JsError>;
+    fn map_js_err(self, prefix: &str) -> JsResult<T>;
 }
 impl<T, E: core::fmt::Debug> ResultJsExt<T, E> for Result<T, E> {
     #[inline]
-    fn map_js_err(self, prefix: &str) -> Result<T, JsError> {
+    fn map_js_err(self, prefix: &str) -> JsResult<T> {
         self.map_err(|e| JsError::new(&format!("{prefix}: {e:?}")))
     }
 }
@@ -367,3 +384,5 @@ pub trait IntoExactSizeIterator: IntoIterator
 where Self::IntoIter: ExactSizeIterator
 {
 }
+
+pub type JsResult<T = ()> = Result<T, JsError>;

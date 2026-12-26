@@ -43,7 +43,7 @@ static CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
 ///
 /// * `callbacks` - An object of JS functions that will be called during the generation process.
 #[wasm_bindgen]
-pub fn set_callbacks(cbs: &tsify::Ts<Callbacks>) -> Result<(), JsError> {
+pub fn set_callbacks(cbs: &tsify::Ts<Callbacks>) -> JsResult {
     CALLBACKS.replace(Some(cbs.to_rust().map_js_err("Could not convert to Rust")?));
     Ok(())
 }
@@ -62,45 +62,39 @@ pub fn with_callbacks<R>(f: impl FnOnce(&Callbacks) -> R) -> R {
 /// * `percentage` - A value between 0 and 1 representing the progress.
 /// * `status` - A status message indicating the current stage.
 #[inline]
-pub fn report_progress<P: Into<f64>, S: Into<String>>(
-    percentage: P, status: S,
-) -> Result<(), JsError> {
+pub fn report_progress<P: Into<f64>, S: Into<String>>(percentage: P, status: S) -> JsResult {
     let pct = 100.0 * percentage.into();
     with_callbacks(|cbs| cbs.on_progress.call_n((&pct.into(), &status.into().into())))?;
     Ok(())
 }
 
 #[inline]
-pub fn report_lamp_group<T: Into<f64>>(percentage: T) -> Result<(), JsError> {
+pub fn report_lamp_group<T: Into<f64>>(percentage: T) -> JsResult {
     let pct = 100.0 * percentage.into();
     with_callbacks(|cbs| cbs.on_lamp_group.call_n((&pct.into(),)))?;
     Ok(())
 }
 
 #[inline]
-pub fn set_is_preview(is_preview: bool) -> Result<(), JsError> {
+pub fn set_is_preview(is_preview: bool) -> JsResult {
     with_callbacks(|cbs| cbs.set_is_preview.call_n((&is_preview.into(),)))?;
     Ok(())
 }
 
 #[inline]
-pub fn set_download_size(size: u64) -> Result<(), JsError> {
+pub fn set_download_size(size: u64) -> JsResult {
     let size = size as f64;
     with_callbacks(|cbs| cbs.set_download_size.call_n((&size.into(),)))?;
     Ok(())
 }
 
 #[inline]
-pub fn set_progress<S: Into<String>>(
-    start: f64, end: f64, progress: f64, msg: S,
-) -> Result<(), JsError> {
+pub fn set_progress<S: Into<String>>(start: f64, end: f64, progress: f64, msg: S) -> JsResult {
     report_progress(progress.mul_add(end - start, start), msg)
 }
 
 #[inline]
-pub fn set_color_counts(
-    mut counts: Vec<(u32, u128)>, total: u128, is_final: bool,
-) -> Result<(), JsError> {
+pub fn set_color_counts(mut counts: Vec<(u32, u128)>, total: u128, is_final: bool) -> JsResult {
     counts.sort_unstable_by_key(|c| u128::MAX - c.1);
     counts.truncate(100); // Keep only first 100 elements
 

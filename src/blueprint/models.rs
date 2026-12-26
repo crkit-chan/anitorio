@@ -81,20 +81,20 @@ pub struct Blueprint {
 }
 impl Blueprint {
     /// Deserializes from an encoded base64 JSON blueprint to a [`Blueprint`].
-    pub fn from_blueprint<T: AsRef<[u8]>>(src: T) -> Result<Self, JsError> {
+    pub fn from_blueprint<T: AsRef<[u8]>>(src: T) -> JsResult<Self> {
         use base64::Engine as _;
 
         // Create a base64 decoder with the removed version prefix
         let b64 = base64::engine::general_purpose::STANDARD.decode(&src.as_ref()[1..])?;
         let zlib = flate2::read::ZlibDecoder::new(&*b64);
 
-        Ok(Self::from_json_writer(zlib)?)
+        Self::from_json_reader(zlib)
     }
-    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str::<Self>(json)
+    pub fn from_json(json: &str) -> JsResult<Self> {
+        serde_json::from_str::<Self>(json).map_js_err("Could not load Blueprint from json")
     }
-    pub fn from_json_writer<R: io::Read + Sized>(reader: R) -> Result<Self, serde_json::Error> {
-        serde_json::from_reader(reader)
+    pub fn from_json_reader<R: io::Read + Sized>(reader: R) -> JsResult<Self> {
+        serde_json::from_reader(reader).map_js_err("Could not load Blueprint from reader")
     }
 }
 
@@ -1263,27 +1263,27 @@ impl SignalID {
     /// Creates a new [`RC<SignalID>`] from the given [`type_`][Self::type_] and
     /// [`name`][Self::name].
     #[inline]
-    pub fn intern(type_: &str, name: &str) -> Result<RC<Self>, JsError> {
+    pub fn intern(type_: &str, name: &str) -> JsResult<RC<Self>> {
         Self::new(type_.into(), name.into(), DEFAULT_QUALITY.into()).interned()
     }
 
     #[inline]
     pub fn intern_with_quality(
         type_: &str, name: &str, quality: Option<&str>,
-    ) -> Result<RC<Self>, JsError> {
+    ) -> JsResult<RC<Self>> {
         let quality = quality.unwrap_or(DEFAULT_QUALITY);
         Self::new(type_.into(), name.into(), quality.into()).interned()
     }
 
     /// Creates data pointed to the static [`RC`] stored in signals on [`PrototypeData`].
     #[inline]
-    pub fn interned(self) -> Result<RC<Self>, JsError> {
+    pub fn interned(self) -> JsResult<RC<Self>> {
         with_prototype_data(|data| self.interned_on_prototype_data(data))
     }
 
     /// Creates data pointed to the static [`RC`] stored in signals on [`PrototypeData`].
     #[inline]
-    pub fn with_quality(self, quality: Option<&str>) -> Result<RC<Self>, JsError> {
+    pub fn with_quality(self, quality: Option<&str>) -> JsResult<RC<Self>> {
         let quality = quality.unwrap_or(DEFAULT_QUALITY);
         let sig = Self { quality: quality.into(), ..self };
         with_prototype_data(|data| sig.interned_on_prototype_data(data))
@@ -1291,7 +1291,7 @@ impl SignalID {
 
     /// Creates data pointed to the static [`RC`] stored in signals on [`PrototypeData`].
     #[inline]
-    pub fn interned_on_prototype_data(self, data: &PrototypeData) -> Result<RC<Self>, JsError> {
+    pub fn interned_on_prototype_data(self, data: &PrototypeData) -> JsResult<RC<Self>> {
         let sig = data.signals.get(&self);
         let sig = sig.ok_or_else(|| js_err!("Could not find signal '{self:?}'"))?;
         Ok(RC::clone(sig))
