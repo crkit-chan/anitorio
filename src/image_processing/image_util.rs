@@ -1,7 +1,5 @@
 use core::time::Duration;
 
-use wasm_bindgen::prelude::*;
-
 use crate::image_processing::frame_data::{ColorCountMap, GetJsFrameCallback};
 use crate::prelude::*;
 use crate::{GetNextFrameArgs, constants, ts};
@@ -193,48 +191,75 @@ pub async fn encode_gif(
 pub fn grayscale_frames_to_outputs(
     frames: Box<[&image::DynamicImage]>, offset: UVec2, dim: UVec2, bits: u32,
 ) -> JsResult<Box<[i32]>> {
-    ensure!(!frames.is_empty(), "No frames provided for packing")?;
-    ensure!(
-        frames.iter().all(|f| matches!(f, image::DynamicImage::ImageLuma8(..))),
-        "All frames must be image::DynamicImage::ImageLuma8(..)"
-    )?;
+    assert!(!frames.is_empty(), "No frames provided for packing");
+    assert!(
+        matches!(bits, 1 | 4 | 8),
+        "Unsupported grayscale bit depth '{bits}'"
+    );
 
-    let n_pixels = dim.element_product() as usize;
-
+    let (offset, dim) = (offset.as_usizevec2(), dim.as_usizevec2());
+    let n_pixels = dim.element_product();
+    let base_dim = UVec2::from(frames[0].dimensions()).as_usizevec2();
     let mut outputs = Vec::with_capacity(n_pixels);
+    let frames = (frames.into_iter().map(|img| {
+        let curr_dim = UVec2::from(img.dimensions()).as_usizevec2();
+        ensure!(
+            curr_dim == base_dim,
+            "Expected all frames to have the dimensions {base_dim}, but the current frame has \
+             dimensions {curr_dim}",
+        )?;
 
-    match bits {
-        1 | 4 | 8 => {
-            for i in 0..n_pixels {
-                let mut packed = 0_u32;
+        let image::DynamicImage::ImageLuma8(ref v) = *img else {
+            err_js!("All frames must be ImageLuma8, got '{:?}'", img.color());
+        };
 
-                for (j, img) in frames.iter().enumerate() {
-                    let x = offset.x + (i as u32).rem_euclid(dim.x);
-                    let y = offset.y + (i as u32).div_euclid(dim.x);
+        Ok(v.as_raw())
+    }))
+    .collect::<JsResult<Box<_>>>()?;
 
-                    let pixel = img.get_pixel(x, y)[0];
-                    let value = match bits {
-                        1 => u32::from(pixel >= constants::GRAYSCALE_THRESH),
-                        4 => u32::from(pixel >> 4),
-                        8 => u32::from(pixel),
-                        _ => unreachable!(),
-                    };
+    let get_target_i = |i: usize| {
+        let x = offset.x + i.rem_euclid(dim.x);
+        let y = offset.y + i.div_euclid(dim.x);
+        x + y * base_dim.x
+    };
 
-                    packed |= value << (j as u32 * bits);
-                }
+    assert!(
+        get_target_i(n_pixels - 1) < frames[0].len(),
+        "Bad input offsets / dimensions"
+    );
 
-                outputs.push(packed.cast_signed());
-            }
-        },
-        _ => err_js!("Unsupported grayscale bit depth '{bits}'"),
+    for i in 0..n_pixels {
+        let mut packed = 0_u32;
+        let target_i = get_target_i(i);
+
+        for (j, &raw) in frames.iter().enumerate() {
+            #[cfg(feature = "unsafe")]
+            {
+                // SAFETY: Safe, we verified this before
+                unsafe { core::hint::assert_unchecked(target_i < raw.len()) };
+            };
+
+            let pixel = raw[target_i];
+            let value = match bits {
+                1 => u32::from(pixel >= constants::GRAYSCALE_THRESH),
+                4 => u32::from(pixel >> 4),
+                8 => u32::from(pixel),
+                _ => unreachable!(),
+            };
+
+            packed |= value << (j as u32 * bits);
+        }
+
+        outputs.push(packed.cast_signed());
     }
 
     Ok(outputs.into_boxed_slice())
 }
 
 pub fn palette_frames_to_outputs(
-    palette: &ColorPalette, frames: Box<[image::GrayImage]>, dim: USizeVec2,
+    palette: &ColorPalette, frames: Box<[image::GrayImage]>, dim: UVec2,
 ) -> JsResult<Box<[i32]>> {
+    let dim = dim.as_usizevec2();
     let colors = palette.get_colors();
 
     ensure!(!frames.is_empty(), "No frames provided for packing")?;

@@ -681,9 +681,7 @@ impl<'a> BlueprintGenerator<'a> {
                     if !has_palette {
                         state.frame_buf.push(FrameBuf::Image(RC::clone(frame)));
                     } else if let Some(indices) = frame_data.get_last_indices() {
-                        let offset = offset.as_usizevec2();
-                        let dim = dim.as_usizevec2();
-
+                        let (offset, dim) = (offset.as_usizevec2(), dim.as_usizevec2());
                         let mut cropped = Vec::with_capacity(outputs_len);
 
                         for row in (indices.chunks_exact(frame.width() as usize))
@@ -710,7 +708,7 @@ impl<'a> BlueprintGenerator<'a> {
                         }))
                         .collect::<JsResult<_>>()?;
 
-                        frame_data.palette_frames_to_outputs(frames, dim.as_usizevec2())?
+                        frame_data.palette_frames_to_outputs(frames, dim)?
                     } else {
                         let frames = (frames.iter().map(|f| {
                             let FrameBuf::Image(ref f) = *f else { unreachable!() };

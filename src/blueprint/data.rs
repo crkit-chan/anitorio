@@ -534,9 +534,6 @@ fn optimize_order(signals: &[RC<SignalID>]) -> Box<[usize]> {
 
     log!("{centrality:?}");
 
-    let avg_centrality = (centrality.iter().copied().map(u128::from).sum::<u128>())
-        .div_euclid(centrality.len() as u128) as u64;
-
     used[current] = true;
     group_order.push(current);
 

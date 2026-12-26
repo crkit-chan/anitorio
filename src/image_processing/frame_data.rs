@@ -482,7 +482,7 @@ impl<'a> FrameData<'a> {
     /// `width * height` outputs, in row-major order.
     #[inline]
     pub fn palette_frames_to_outputs(
-        &self, frames: Box<[image::GrayImage]>, dim: USizeVec2,
+        &self, frames: Box<[image::GrayImage]>, dim: UVec2,
     ) -> JsResult<Box<[i32]>> {
         let palette = (self.palette.as_ref())
             .ok_or_js_err("palette_frames_to_outputs() called without a palette!")?;
