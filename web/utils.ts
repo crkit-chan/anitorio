@@ -300,7 +300,7 @@ export function maybeToEntries<T>(
   return Object.entries(v) as any;
 }
 
-export function useLocalStorageJSON<T>(key: string, initialValue: Exclude<T, Function>) {
+export function createLocalStorageJSON<T>(key: string, initialValue: Exclude<T, Function>) {
   const [value, setValue] = createSignal(() => {
     const item = localStorage.getItem(key);
     return item ? (JSON.parse(item) as T) : initialValue;
@@ -327,9 +327,70 @@ export function resizeDimensions<T extends number[]>(
   return dim.map((v) => Math.max(1, Math.round(v * ratio))) as { [K in keyof T]: number };
 }
 
-export function braille(...dots: number[]): string {
-  const bits = dots.reduce((acc, dot) => acc | (1 << (dot - 1)), 0);
-  return String.fromCharCode(0x2800 + bits);
+/**
+ * A reusable pause controller that allows asynchronous operations to wait
+ * until resumed without polling or using timers.
+ *
+ * Multiple callers can wait concurrently. Calling `resume()` releases all
+ * callers waiting at that time.
+ */
+export class PauseController {
+  #paused = false;
+  #resume: (() => void) | undefined;
+  #wait: Promise<void> = Promise.resolve();
+
+  /** Whether the controller is currently paused. */
+  get paused(): boolean {
+    return this.#paused;
+  }
+
+  /**
+   * Pauses the controller.
+   *
+   * Subsequent calls to `waitWhilePaused()` will wait until `resume()` is called.
+   * Has no effect if already paused.
+   */
+  pause(): void {
+    if (this.#paused) return;
+    this.#paused = true;
+    this.#wait = new Promise<void>((resolve) => (this.#resume = resolve));
+  }
+
+  /**
+   * Resumes the controller.
+   *
+   * Resolves all outstanding calls to `waitWhilePaused()`.
+   * Has no effect if not currently paused.
+   */
+  resume(): void {
+    if (!this.#paused) return;
+    this.#paused = false;
+    this.#resume?.();
+    this.#resume = undefined;
+    this.#wait = Promise.resolve();
+  }
+
+  /**
+   * Sets the paused state of the controller.
+   *
+   * Equivalent to calling `pause()` when `paused` is true,
+   * or `resume()` when `paused` is false.
+   *
+   * @param paused Whether the controller should be paused.
+   */
+  setPaused(paused: boolean): void {
+    paused ? this.pause() : this.resume();
+  }
+
+  /**
+   * Waits until the controller is resumed if currently paused.
+   *
+   * Resolves immediately if the controller is not paused.
+   * Multiple callers can wait concurrently.
+   */
+  async waitWhilePaused(): Promise<void> {
+    if (this.#paused) await this.#wait;
+  }
 }
 
 /**

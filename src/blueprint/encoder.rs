@@ -261,7 +261,7 @@ impl<'a, W: io::Write> BlueprintEncoder<'a, W> {
 
     #[allow(clippy::unused_async, unused_mut, reason = "Only enabled with threads")]
     pub async fn finish(mut self) -> JsResult<W> {
-        report_progress(1.0, "Finishing...")?;
+        set_progress("Finishing...", 1, 1)?;
 
         #[cfg(feature = "threads")]
         {

@@ -29,17 +29,18 @@ import { loadFileDB, saveFileDB } from "@/db.ts";
 import {
   ArrayBufferCls,
   arraysEqual,
+  createLocalStorageJSON,
   formatDuration,
   formatFileSize,
   kebabCaseToSentenceCase,
   onRefSettled,
   resizeDimensions,
   useErrM,
-  useLocalStorageJSON,
 } from "@/utils.ts";
 import type { ColorCounts } from "@/workers/wasmWorker";
 import type {
   BlueprintArgs,
+  Callbacks,
   ImageArgs,
   ImageFlip,
   ImageRotate,
@@ -48,6 +49,14 @@ import type {
   SignalSorting,
 } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show, untrack } from "solid-js";
+import FactorioTooltip from "./components/FactorioTooltip.tsx";
+
+const DEFAULT_TIMING_SIGNALS = Object.freeze({
+  f: { type: "virtual", name: "signal-F", quality: "normal" },
+  p: { type: "virtual", name: "signal-P", quality: "normal" },
+  s: { type: "virtual", name: "signal-S", quality: "normal" },
+  t: { type: "virtual", name: "signal-T", quality: "normal" },
+});
 
 export interface AppApi {
   setDownloadUrl(url: string): void;
@@ -68,6 +77,8 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [colorCounts, setColorCounts] = createSignal<ColorCounts>();
   const [currFile, setCurrFile] = createSignal<File>();
   const [dimensions, setDimensions] = createSignal<[number, number]>([0, 0], { equals: arraysEqual });
+  const [disableDialogLargeFile, setDisableDialogLargeFile] = createLocalStorageJSON("anitorio-noshow-large-file-warning", false);
+  const [downloadStats, setDownloadStats] = createSignal({ inBytes: 0, outBytes: 0 });
   const [downloadUrl, setDownloadUrl] = createSignal<string>();
   const [formData, setFormData] = createStore(getInitialValues());
   const [imageData, setImageData] = createSignal<ImageData>();
@@ -78,22 +89,18 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [isPreviewPhase, setIsPreviewPhase] = createSignal(false);
   const [isStaticImage, setIsStaticImage] = createSignal(false);
   const [lampProgressPercentage, setLampProgressPercentage] = createSignal(0);
+  const [paused, setPaused] = createSignal(false);
   const [showStreamingWindowWarning, setShowStreamingWindowWarning] = createSignal(false);
   const [signalPreset, setSignalPreset] = createSignal<SignalPresetBundle>();
   const [supportsThreads, setSupportsThreads] = createSignal(false);
-  const [timingSignals, setTimingSignals] = createSignal<TimingSignals>({
-    f: { type: "virtual", name: "signal-F", quality: "normal" },
-    p: { type: "virtual", name: "signal-P", quality: "normal" },
-    s: { type: "virtual", name: "signal-S", quality: "normal" },
-    t: { type: "virtual", name: "signal-T", quality: "normal" },
-  });
+  const [timingSignals, setTimingSignals] = createSignal<TimingSignals>(() => ({ ...DEFAULT_TIMING_SIGNALS }));
   const [useVideoPreview, setUseVideoPreview] = createSignal(false);
   const [wasmMemoryUsage, setWasmMemoryUsage] = createSignal({ bytes: 0, commited: 0 });
   const [wasPreviewPhase, setWasPreviewPhase] = createSignal(false);
   const [workerReady, setWorkerReady] = createSignal(false);
   const [workerShouldShowPreview, setWorkerShouldShowPreview] = createSignal(false);
 
-  const [showPreview, setShowPreview] = useLocalStorageJSON("anitorio-show-preview", true);
+  const [showPreview, setShowPreview] = createLocalStorageJSON("anitorio-show-preview", true);
   const streamingAvailable = createMemo(props.streamingAvailable);
 
   const outDim = createMemo(() => {
@@ -124,12 +131,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     },
   );
 
-  let refBackground!: BackgroundApi;
-  let refDialogAdvanced!: FactorioDialogApi;
-  let refDialogLargeFile!: FactorioDialogDeleteApi;
-  let refToasts!: FactorioToastsApi;
-  let refVideo!: HTMLVideoElement;
-
   function showOpenStreamingWindowWarning() {
     setShowStreamingWindowWarning(true);
     setTimeout(() => setShowStreamingWindowWarning(false), 10000);
@@ -138,28 +139,39 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
   // Refs
   const formDataRefs: Record<keyof FormArgs, Element> = {} as any;
-  const formRefs: {
+  const refs: {
+    background: BackgroundApi;
     blueprintStatus: HTMLDivElement;
+    dialogAdvanced: FactorioDialogApi;
+    dialogLargeFile: FactorioDialogDeleteApi;
     fileInput: HTMLInputElement;
+    maxsize: HTMLInputElement;
     progressBar: HTMLDivElement;
     progressContainer: HTMLDivElement;
+    progressCurrent: HTMLSpanElement;
     progressStatus: HTMLDivElement;
-    maxsize: HTMLInputElement;
+    progressTotal: HTMLSpanElement;
     responseText: HTMLDivElement;
     submitButton: HTMLButtonElement;
+    toasts: FactorioToastsApi;
+    video: HTMLVideoElement;
   } = {} as any;
 
   // Worker message handler
   workerPort.onmessage = async ({ data }) => {
     if (data.progress) {
-      const { percentage, status } = data.progress;
-      formRefs.progressBar.style.setProperty("--progress", `${percentage}%`);
-      formRefs.progressStatus.textContent = `(${percentage.toFixed(0)}%)  ${status}`;
+      const [status, current, total] = data.progress as Parameters<Callbacks["onProgress"]>;
+      const pct = Number((current * 1_000_000n) / total) / 10_000;
+
+      refs.progressBar.style.setProperty("--progress", `${pct}%`);
+      refs.progressStatus.textContent = `(${pct.toFixed(0)}%)  ${status}`;
+      refs.progressCurrent.textContent = current.toLocaleString();
+      refs.progressTotal.textContent = total.toLocaleString();
 
       setWasPreviewPhase(isPreviewPhase());
     } else if (data.downloadSize) {
       const { bytes } = data.downloadSize;
-      console.log(bytes, formatFileSize(bytes));
+      setDownloadStats({ inBytes: 0, outBytes: bytes });
     } else if (data.dimensions) {
       const { dimensions } = data.dimensions;
       setDimensions(dimensions);
@@ -188,9 +200,9 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         printImageData(resized, {});
       }
 
-      formRefs.progressContainer.classList.add("hidden");
-      formRefs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())}).\n\nFinal size: ${formatFileSize(Number(blueprintMetadata.downloadSize), { resolution: 2 })}`;
-      formRefs.submitButton.disabled = false;
+      refs.progressContainer.classList.add("hidden");
+      refs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())}).\n\nFinal size: ${formatFileSize(Number(blueprintMetadata.downloadSize), { resolution: 2 })}`;
+      refs.submitButton.disabled = false;
     } else if (data.lampProgress) {
       const { percentage } = data.lampProgress;
       setLampProgressPercentage(percentage);
@@ -210,18 +222,18 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     } else if (data.error) {
       showToast(data.error, { isError: true });
       setIsGenerating(false);
-      formRefs.submitButton.disabled = false;
+      refs.submitButton.disabled = false;
     }
   };
   function showToast(...args: Parameters<FactorioToastsApi["showToast"]>) {
-    refToasts.showToast(...args);
+    refs.toasts.showToast(...args);
   }
 
   async function setInputFile(file: File | null) {
     if (!file) {
       setCurrFile();
       saveFileDB(null, LAST_FILE_KEY);
-      refBackground.setImageURL(null);
+      refs.background.setImageURL(null);
       return;
     }
 
@@ -250,14 +262,14 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         animationInfo = new AnimationInfo(1, 0, data.width, data.height);
       }
 
-      refVideo.pause();
-      refVideo.removeAttribute("src");
-      refVideo.load();
+      refs.video.pause();
+      refs.video.removeAttribute("src");
+      refs.video.load();
 
       setAnimationInfo(animationInfo);
     } else if (file.type.startsWith("video/")) {
       const src = URL.createObjectURL(file);
-      refVideo.src = src;
+      refs.video.src = src;
       isStaticImage = false;
 
       async function estimateFrameRate(file: File) {
@@ -278,14 +290,14 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       });
 
       function cleanup() {
-        refVideo.removeEventListener("loadedmetadata", onLoad);
-        refVideo.removeEventListener("error", onError);
+        refs.video.removeEventListener("loadedmetadata", onLoad);
+        refs.video.removeEventListener("error", onError);
       }
       function onLoad() {
         cleanup();
 
-        if (refVideo.src === src) {
-          setAnimationInfo(new AnimationInfo(0, refVideo.duration * 1000, refVideo.videoWidth, refVideo.videoHeight));
+        if (refs.video.src === src) {
+          setAnimationInfo(new AnimationInfo(0, refs.video.duration * 1000, refs.video.videoWidth, refs.video.videoHeight));
         }
       }
       async function onError(e: ErrorEvent) {
@@ -297,19 +309,19 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         // console.log(videoInput, videoTrack);
       }
       const onFrame: VideoFrameRequestCallback = (now, metadata) => {
-        if (refVideo.src !== src) {
+        if (refs.video.src !== src) {
           console.log("src changed");
           return;
         }
 
         // console.log(now, metadata);
-        refVideo.requestVideoFrameCallback(onFrame);
+        refs.video.requestVideoFrameCallback(onFrame);
       };
 
-      // refVideo.playbackRate = 5;
-      refVideo.requestVideoFrameCallback(onFrame);
-      refVideo.addEventListener("loadedmetadata", onLoad, { once: true });
-      refVideo.addEventListener("error", onError, { once: true });
+      // refs.video.playbackRate = 5;
+      refs.video.requestVideoFrameCallback(onFrame);
+      refs.video.addEventListener("loadedmetadata", onLoad, { once: true });
+      refs.video.addEventListener("error", onError, { once: true });
     } else throw new Error(`Unsupported MIME type "${file.type}"`);
 
     setIsStaticImage(isStaticImage);
@@ -317,7 +329,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     setCurrFile(file);
     saveFileDB(file, LAST_FILE_KEY);
 
-    refBackground.setImageURL(URL.createObjectURL(file));
+    refs.background.setImageURL(URL.createObjectURL(file));
   }
 
   async function handleSubmit(evt: SubmitEvent) {
@@ -325,7 +337,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
     // Validate ALL inputs (instead of only showing errors for the first invalid input)
     let isValid = true;
-    for (const e of [evt.target, ...Object.values(formRefs)]) {
+    for (const e of [evt.target, ...Object.values(refs)]) {
       if ((e instanceof HTMLFormElement || e instanceof HTMLInputElement) && e.checkValidity() === false) {
         e.reportValidity();
         isValid = false;
@@ -359,24 +371,25 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       console.log({ ...formData });
     }
 
+    setDownloadStats({ inBytes: 0, outBytes: 0 });
     setIsGenerating(true);
     setBlueprintDownloadStartTime(performance.now());
     setLampProgressPercentage(100);
 
-    formRefs.submitButton.disabled = true;
+    refs.submitButton.disabled = true;
 
     // Reset UI state
-    formRefs.blueprintStatus.classList.remove("hidden");
-    formRefs.progressContainer.classList.remove("hidden");
+    refs.blueprintStatus.classList.remove("hidden");
+    refs.progressContainer.classList.remove("hidden");
 
     // Reset progress bar and status text explicitly
-    formRefs.progressBar.style.setProperty("--progress", "0%");
-    formRefs.progressStatus.textContent = "Starting...";
+    refs.progressBar.style.setProperty("--progress", "0%");
+    refs.progressStatus.textContent = "Starting...";
 
     if (formData.mode === "full" && !currFile()) {
       showToast("Please select a file", { isError: true });
       setIsGenerating(false);
-      formRefs.submitButton.disabled = false;
+      refs.submitButton.disabled = false;
       return;
     }
 
@@ -425,7 +438,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       imageArgs: {
         allowJsResize: !!formData.allowJsResize,
         duration: currFile()!.type.startsWith("video")
-          ? refVideo.duration
+          ? refs.video.duration
           : animationInfo()
             ? animationInfo()!.duration! / 1000
             : undefined,
@@ -471,7 +484,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       console.error("Failed to process file:", err);
       showToast(`Failed to process file: ${err}`, { isError: true });
       setIsGenerating(false);
-      formRefs.submitButton.disabled = false;
+      refs.submitButton.disabled = false;
     }
   }
 
@@ -486,7 +499,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         if (!file) return;
         const dataTransfer = new DataTransfer();
         dataTransfer.items.add(file);
-        formRefs.fileInput.files = dataTransfer.files; // Pre-populate form with file
+        refs.fileInput.files = dataTransfer.files; // Pre-populate form with file
         setInputFile(file);
       })
       .catch((err) => {
@@ -499,9 +512,9 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     () => deep(formData),
     (formData) => {
       if (formData.mode !== "full") {
-        formRefs.fileInput.setAttribute("aria-disabled", "true");
+        refs.fileInput.setAttribute("aria-disabled", "true");
       } else {
-        formRefs.fileInput.removeAttribute("aria-disabled");
+        refs.fileInput.removeAttribute("aria-disabled");
       }
 
       setInitialValues(formData);
@@ -516,12 +529,15 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     }
 
     if (localStorage.getItem(SHOW_ADVANCED_KEY) === "true") {
-      refDialogAdvanced.show(); // Show advanced after first render to preserver original centering
+      refs.dialogAdvanced.show(); // Show advanced after first render to preserver original centering
     }
   });
 
+  createEffect(paused, (pause) => {
+    workerPort.postMessage({ pause: { pause } });
+  });
   createEffect(
-    () => refDialogAdvanced?.isOpen(),
+    () => refs.dialogAdvanced?.isOpen(),
     (isOpen) => {
       isOpen === !!isOpen && localStorage.setItem(SHOW_ADVANCED_KEY, isOpen.toString());
     },
@@ -543,21 +559,25 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     workerPort.postMessage({ showPreview: { showPreview } });
   });
   createEffect(wasPreviewPhase, (wasPreviewPhase) => {
-    formRefs.progressBar.style.setProperty("--progress-color", `var(--preview-${wasPreviewPhase}-color)`);
+    refs.progressBar.style.setProperty("--progress-color", `var(--preview-${wasPreviewPhase}-color)`);
   });
 
   createEffect(isGenerating, (isGenerating) => {
-    if (!isGenerating) setBlueprintMetadata();
+    if (isGenerating) {
+      setDownloadStats({ inBytes: 0, outBytes: 0 });
+    } else {
+      setBlueprintMetadata();
+    }
   });
 
   createEffect(
     () => (isGenerating() ? currFile()! : null),
     (currFile) => {
       if (currFile) {
-        if (currFile.size > 1024 * 1024 * 10) refDialogLargeFile.show();
+        if (!disableDialogLargeFile() && currFile.size > 1024 * 1024 * 10) refs.dialogLargeFile.show();
         if (currFile.type.startsWith("video/")) setWorkerShouldShowPreview(true);
       } else {
-        refDialogLargeFile.hide();
+        refs.dialogLargeFile.hide();
       }
     },
   );
@@ -580,8 +600,59 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           })}
         />
       </div>
-      <KeyboardListener keys={["e", "E"]} onKeyDown={() => formRefs.submitButton.click()} />
-      <Background ref={refBackground} />
+
+      <FactorioDialog open={paused()}>
+        <div class="fixed inset-0 flex w-screen h-screen bg-black/50 justify-center items-center" onClick={() => setPaused(false)}>
+          <div>
+            <div class="font-bold text-4xl text-tan-500">Paused</div>
+            <div class="font-bold text-2xl text-tan-500">
+              Click anywhere or press <code>[P]</code> to unpause
+            </div>
+          </div>
+        </div>
+      </FactorioDialog>
+
+      <FactorioDialogDelete
+        ref={refs.dialogLargeFile}
+        cancelTitle="Cancel"
+        deleteTitle="Continue Anyway"
+        onCancel={() => window.location.reload()}
+      >
+        <Show when={currFile()}>
+          {(currFile) => (
+            <>
+              <h2>Large file warning ({formatFileSize(currFile().size)})!</h2>
+              <div class="text-white-500">
+                <div class="text-start">
+                  <div>Importing large compressed blueprint strings into Factorio is buggy.</div>
+                  <div>If the blueprint errors whilst importing, try using the "Raw JSON" format instead.</div>
+                </div>
+              </div>
+              <hr class="h-5" />
+              <div class="flex factorio-form-element justify-start">
+                <label class="checkbox-label">
+                  <input
+                    type="checkbox"
+                    class="sr-only"
+                    checked={disableDialogLargeFile()}
+                    onChange={(e) => setDisableDialogLargeFile(e.currentTarget.checked)}
+                  />
+                  <div class="checkbox"></div>
+                  <div class="ml-3 text-white-500">
+                    Don't show this again
+                    <FactorioTooltip name="Show Large File Dialog" splash="You can re-enable showing this be resetting all data." />
+                  </div>
+                </label>
+              </div>
+            </>
+          )}
+        </Show>
+      </FactorioDialogDelete>
+
+      <KeyboardListener keys={["e", "E"]} onKeyDown={() => refs.submitButton.click()} />
+      <KeyboardListener keys={["p"]} onKeyDown={() => setPaused((prev) => !prev)} />
+      <Background ref={refs.background} />
+
       <div class={{ hidden: !isGenerating() || !showPreview() }}>
         <div class="fixed inset-0 bg-black w-full h-full" />
 
@@ -624,7 +695,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       </div>
       <div class="fixed inset-0 w-full h-full opacity-30 pointer-events-none" inert>
         <video
-          ref={refVideo}
+          ref={refs.video}
           aria-label="Video preview"
           class={["w-full h-full object-contain", { "opacity-0": isGenerating() && showPreview() }]}
           autoplay
@@ -664,27 +735,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             <div>Supports static images, and most video formats.</div>
           </div>
         </div>
-
-        <FactorioDialogDelete
-          ref={refDialogLargeFile}
-          cancelTitle="Cancel"
-          deleteTitle="Continue Anyway"
-          onCancel={() => window.location.reload()}
-        >
-          <Show when={currFile()}>
-            {(currFile) => (
-              <>
-                <h2>Large file warning ({formatFileSize(currFile().size)})!</h2>
-                <div class="text-white-500">
-                  <div class="text-start">
-                    <div>Importing large compressed blueprint strings into Factorio is buggy.</div>
-                    <div>If the blueprint errors whilst importing, try using the "Raw JSON" format instead.</div>
-                  </div>
-                </div>
-              </>
-            )}
-          </Show>
-        </FactorioDialogDelete>
       </div>
       <div class="flex flex-col items-center justify-start min-h-screen">
         <Show when={!isMobile() && colorCounts()}>
@@ -734,7 +784,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           </div>
         </Show>
 
-        <FactorioDialog ref={refDialogAdvanced}>
+        <FactorioDialog ref={refs.dialogAdvanced}>
           <DraggableContainer class="panel-container flex w-100">
             <div class="panel form flex-shrink-0 w-full">
               <FactorioDraggableHeader title="Advanced Options">
@@ -838,20 +888,20 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
         <hr class="h-[20vh]" />
 
-        <DraggableContainer class="panel-container flex" center={!!refDialogAdvanced.isOpen()}>
-          <div class={["panel form flex-shrink-0", { hidden: refDialogAdvanced.isOpen() || isGenerating() }]}>
+        <DraggableContainer class="panel-container flex" center={!!refs.dialogAdvanced.isOpen()}>
+          <div class={["panel form flex-shrink-0", { hidden: refs.dialogAdvanced.isOpen() || isGenerating() }]}>
             <FactorioDraggableHeader title="GIF / video to blueprint">
               <div
                 class={[
                   "w-6 h-6",
                   {
-                    "panel-inset-orange": refDialogAdvanced.isOpen(),
-                    "text-black": refDialogAdvanced.isOpen(),
-                    "panel-inset-light": !refDialogAdvanced.isOpen(),
-                    "text-white": !refDialogAdvanced.isOpen(),
+                    "panel-inset-orange": refs.dialogAdvanced.isOpen(),
+                    "text-black": refs.dialogAdvanced.isOpen(),
+                    "panel-inset-light": !refs.dialogAdvanced.isOpen(),
+                    "text-white": !refs.dialogAdvanced.isOpen(),
                   },
                 ]}
-                onClick={() => refDialogAdvanced.toggle()}
+                onClick={() => refs.dialogAdvanced.toggle()}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                   <path
@@ -869,7 +919,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                 {/* File Input */}
                 <div class="factorio-form-element w-full">
                   <input
-                    ref={formRefs.fileInput}
+                    ref={refs.fileInput}
                     class="hidden"
                     type="file"
                     id="gifInput"
@@ -941,7 +991,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               {/* Advanced Settings and Submit Buttons */}
               <div>
                 <div class="flex items-center justify-between">
-                  <button class="button bg-gray-100 px-4 w-full h-12!" type="button" onClick={() => refDialogAdvanced.toggle()}>
+                  <button class="button bg-gray-100 px-4 w-full h-12!" type="button" onClick={() => refs.dialogAdvanced.toggle()}>
                     Settings
                   </button>
                 </div>
@@ -951,7 +1001,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
               <button
                 class={["button button-green w-full h-12!", { disabled: !currFile() }]}
-                ref={formRefs.submitButton}
+                ref={refs.submitButton}
                 id="submit"
                 title={currFile() ? "Start blueprint generation" : "Please select a file first."}
                 type="submit"
@@ -979,16 +1029,28 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           </div>
 
           {/* Blueprint Status Section */}
-          <div ref={formRefs.blueprintStatus} class={["panel-container", { hidden: !isGenerating() }]}>
+          <div ref={refs.blueprintStatus} class={["panel-container", { hidden: !isGenerating() }]}>
             <div class="panel">
               <div class="panel-inset-light min-w-96 bg-gray-500/50!">
-                <div class="progress-container" ref={formRefs.progressContainer} id="progressContainer">
-                  <p ref={formRefs.progressStatus} id="progressStatus" class="progress-status text-tan-500">
+                <div ref={refs.progressContainer} class="progress-container">
+                  <p ref={refs.progressStatus} class="progress-status text-tan-500">
                     Starting...
                   </p>
                   <div class="progress-bar-container">
                     <div class="progress-bar-wrapper">
-                      <div ref={formRefs.progressBar} id="progressBar" class="progress-bar"></div>
+                      <div ref={refs.progressBar} class="progress-bar">
+                        <div class="h-full flex items-center justify-between mx-3 font-semibold text-white shadowed">
+                          <div>
+                            <span ref={refs.progressCurrent} class="text-shadow-lg text-shadow-black/50" /> /{" "}
+                            <span ref={refs.progressTotal} />
+                          </div>
+                          <div>
+                            <Show when={downloadStats().inBytes || downloadStats().outBytes}>
+                              {formatFileSize(downloadStats().outBytes)}
+                            </Show>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -1008,7 +1070,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               <FactorioDraggableHeader title="Blueprint Download" />
 
               <div
-                ref={formRefs.responseText}
+                ref={refs.responseText}
                 id="responseText"
                 class="panel-inset-light text-white-500 p-3 border rounded mb-6 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all h-32"
               ></div>
@@ -1082,7 +1144,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           </Show>
         </footer>
 
-        <FactorioToasts ref={refToasts} />
+        <FactorioToasts ref={refs.toasts} />
       </div>
     </FormDataContext>
   );

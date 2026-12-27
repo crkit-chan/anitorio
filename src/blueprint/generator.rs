@@ -465,16 +465,9 @@ impl<'a> BlueprintGenerator<'a> {
         let n_groups = self.n_groups;
 
         for group_i in 0..n_groups {
-            let is_static = matches!(args.image_args.mode, Mode::Static { .. });
-            let thresh = if is_static { 0.60 } else { 0.10 };
             let progress = f64::from(group_i + 1) / f64::from(n_groups);
 
-            set_progress(
-                0.00,
-                thresh,
-                progress,
-                format!("Generating lamps (group {} / {n_groups})", group_i + 1),
-            )?;
+            set_progress("Generating lamps", group_i + 1, n_groups)?;
             report_lamp_group(progress)?;
 
             let grp_left = group_i * self.max_cols_per_grp;
@@ -658,13 +651,7 @@ impl<'a> BlueprintGenerator<'a> {
 
             for grp_i in 0..n_grps {
                 if matches!(mode, Mode::Static { const_cb: true, .. }) {
-                    let thresh = 0.60;
-                    set_progress(
-                        thresh,
-                        0.70,
-                        f64::from(grp_i + 1) / f64::from(n_grps),
-                        format!("Generating data (group {} / {n_grps})", grp_i + 1),
-                    )?;
+                    set_progress("Generating data", grp_i + 1, n_grps)?;
                 }
                 let state = &mut info.patch_states[grp_i as usize]; // Individual state for each group of lamps
                 let data_combs = &mut group_data_combs[grp_i as usize];
@@ -909,12 +896,7 @@ impl<'a> BlueprintGenerator<'a> {
                 buf.clear();
 
                 if i.is_multiple_of(0x0001_0000) {
-                    set_progress(
-                        0.90,
-                        1.00,
-                        i as f64 / n_wires as f64,
-                        format!("Generating wires ({i} / {n_wires})..."),
-                    )?;
+                    set_progress("Generating wires", i + 1, n_wires)?;
                 }
             }
         }

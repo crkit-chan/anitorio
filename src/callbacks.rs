@@ -25,7 +25,7 @@ pub struct Callbacks {
     #[serde(with = "serde_wasm_bindgen::preserve")]
     on_lamp_group:     ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    on_progress:       ts::TsFn<fn(ts::TsNum, ts::TsStr) -> ts::TsVoid>,
+    on_progress:       ts::TsFn<fn(ts::TsStr, ts::TsBigInt, ts::TsBigInt) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     set_download_size: ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
@@ -55,19 +55,6 @@ pub fn with_callbacks<R>(f: impl FnOnce(&Callbacks) -> R) -> R {
     f(data.as_ref().expect("Callbacks not initialized yet!"))
 }
 
-/// Reports progress by calling the registered progress callback.
-///
-/// # Arguments
-///
-/// * `percentage` - A value between 0 and 1 representing the progress.
-/// * `status` - A status message indicating the current stage.
-#[inline]
-pub fn report_progress<P: Into<f64>, S: Into<String>>(percentage: P, status: S) -> JsResult {
-    let pct = 100.0 * percentage.into();
-    with_callbacks(|cbs| cbs.on_progress.call_n((&pct.into(), &status.into().into())))?;
-    Ok(())
-}
-
 #[inline]
 pub fn report_lamp_group<T: Into<f64>>(percentage: T) -> JsResult {
     let pct = 100.0 * percentage.into();
@@ -88,9 +75,14 @@ pub fn set_download_size(size: u64) -> JsResult {
     Ok(())
 }
 
+/// Reports progress back to JS.
 #[inline]
-pub fn set_progress<S: Into<String>>(start: f64, end: f64, progress: f64, msg: S) -> JsResult {
-    report_progress(progress.mul_add(end - start, start), msg)
+pub fn set_progress(
+    msg: &str, current: impl Into<js_sys::BigInt>, total: impl Into<js_sys::BigInt>,
+) -> JsResult {
+    let msg = wasm_bindgen::intern(msg);
+    with_callbacks(|cbs| cbs.on_progress.call_n((&msg.into(), &current.into(), &total.into())))?;
+    Ok(())
 }
 
 #[inline]

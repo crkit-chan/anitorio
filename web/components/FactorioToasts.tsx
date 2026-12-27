@@ -85,7 +85,7 @@ export default function FactorioToasts(props: FactorioToastsProps) {
           });
 
           return (
-            <div ref={el} class="fixed toast">
+            <div ref={el} class="fixed toast shadowed">
               {t.msg}
             </div>
           );

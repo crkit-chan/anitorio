@@ -860,15 +860,9 @@ input[type="checkbox"]:checked ~ .checkbox {
   object-fit: none;
 }
 
-.toast {
-  @apply fixed text-white max-w-md text-center shadow-lg z-5000 font-bold pointer-events-none bg-transparent;
+.shadowed {
+  @apply shadow-lg;
 
-  box-shadow: none;
-  backdrop-filter: none;
-  animation: move-up var(--duration) linear forwards;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: calc(min(50vw, 30rem));
   text-shadow:
     1px 0 0 #000,
     -1px 0 0 #000,
@@ -878,6 +872,17 @@ input[type="checkbox"]:checked ~ .checkbox {
     1px -1px 0 #000,
     -1px 1px 0 #000,
     -1px -1px 0 #000;
+}
+
+.toast {
+  @apply fixed text-white max-w-md text-center z-5000 font-bold pointer-events-none bg-transparent;
+
+  box-shadow: none;
+  backdrop-filter: none;
+  animation: move-up var(--duration) linear forwards;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(min(50vw, 30rem));
 }
 @keyframes move-up {
   to {

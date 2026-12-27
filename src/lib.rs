@@ -337,9 +337,17 @@ pub async fn run_blueprint(
                 if let Some(dimensions) = image_args.in_dim {
                     const DIM_THRESHOLD: u16 = 32;
 
-                    image_args.max_size = (image_args.max_size)
+                    let max_size = (image_args.max_size)
                         .min(dimensions.min_element() as u16)
                         .min(DIM_THRESHOLD);
+
+                    if let Some(ref mut out_dim) = image_args.out_dim {
+                        let dim = out_dim.as_dvec2();
+                        let ratio = (f64::from(max_size) / dim.max_element()).min(1.0);
+                        *out_dim = (dim * ratio).round().max(DVec2::ONE).as_uvec2();
+                    }
+
+                    image_args.max_size = max_size;
                 }
             }
 

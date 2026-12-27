@@ -1,9 +1,11 @@
-import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify } from "@/utils.ts";
+import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify, PauseController } from "@/utils.ts";
 import type { VideoWorkerRequest, VideoWorkerResponse } from "@/workers/videoWorker";
 import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
+
+const __state = { pause: new PauseController() };
 
 let wasm: InitOutput | null = null;
 
@@ -89,7 +91,7 @@ async function main() {
 
     prepare_wasm();
     set_callbacks({
-      onProgress: (percentage: number, status: string) => appPort.postMessage({ progress: { percentage, status } }),
+      onProgress: (...args) => appPort.postMessage({ progress: args }),
       onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
       setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
       setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
@@ -277,12 +279,13 @@ async function main() {
               } catch (e) {
                 console.error(e);
                 reject(e);
-                throw e;
               }
             });
           },
           async onFrame({ frame, dimensions }) {
             if (__ABORT__) throw "Aborted";
+
+            await __state.pause.waitWhilePaused();
 
             try {
               const { canvas, ctx, sourceCanvas, sourceCtx } = state;
@@ -341,6 +344,9 @@ async function main() {
           },
           async getNextFrame({ inBuffer, dimensions, highQualityResampling, targetFps, useSparseDecoding: useSparse = useSparseDecoding }) {
             if (__ABORT__) throw "Aborted";
+
+            await __state.pause.waitWhilePaused();
+
             if (!targetFps) throw RangeError(`Invalid targetFps: ${targetFps}`);
             if (!dimensions) throw TypeError(`Invalid dimensions: ${dimensions}`);
 
@@ -428,6 +434,9 @@ async function main() {
       args && set_signal_data_args(args);
     } else if (evt.data === "app-reload") {
       __ABORT__ = true;
+    } else if (evt.data.pause) {
+      const { pause } = evt.data.pause;
+      __state.pause.setPaused(pause);
     } else {
       console.error("Worker: Unhandled message", evt.data);
     }

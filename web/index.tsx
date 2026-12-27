@@ -214,19 +214,23 @@ render(() => {
       fallback={(err) => {
         console.error(err());
         return (
-          <div class="min-w-screen min-h-screen bg-gray-800">
-            <pre class="whitespace-pre-wrap text-red-300 p-4 rounded">
-              <h2>Error:</h2>
-              <div>{String(err())}</div>
+          <div class="flex flex-col w-screen h-screen bg-gray-800">
+            <pre class="whitespace-pre-wrap text-red-300 px-6 py-4">
+              <div class="text-3xl text-tan-500 font-semibold mb-3">Error:</div>
+              <div class="text-xl">{String(err())}</div>
 
-              <Show when={err instanceof Error}>
+              <Show when={err() instanceof Error}>
                 <hr class="my-5" />
                 <h2>Stack Trace:</h2>
                 <div>{(err() as Error).stack}</div>
               </Show>
             </pre>
 
-            <ResetAllDataButton />
+            <hr class="flex-1" />
+
+            <div class="p-6">
+              <ResetAllDataButton />
+            </div>
           </div>
         );
       }}

@@ -19,12 +19,11 @@ function DragHandle(props: JSX.HTMLAttributes<HTMLDivElement>) {
 
 interface DraggableContainerProps {
   autoCenter?: boolean;
-  children: JSX.Element;
   center?: boolean;
-  class?: string;
+  children: JSX.Element;
+  class?: JSX.ElementAttributes<HTMLElement>["class"];
   initialX?: number;
 }
-
 export default function DraggableContainer(props: DraggableContainerProps) {
   const dialog = useContext(FactorioDialogContext);
   const [position, setPosition] = createSignal<{ x: number; y: number }>();

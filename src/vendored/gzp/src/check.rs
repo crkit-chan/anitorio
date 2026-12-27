@@ -10,14 +10,15 @@
 //! can bypass this check.
 #[cfg(feature = "any_zlib")]
 use adler2::Adler32 as Adler32Hasher;
-#[cfg(feature = "deflate")] use flate2::Crc;
+#[cfg(feature = "deflate")]
+use flate2::Crc;
 
 pub trait Check {
     /// Current checksum
     fn sum(&self) -> u32;
 
     /// Amount input to the check
-    fn amount(&self) -> u32;
+    fn amount(&self) -> u64;
 
     /// Create a new [`Check`] Object
     fn new() -> Self
@@ -35,7 +36,7 @@ pub trait Check {
 #[cfg(feature = "libdeflate")]
 pub struct LibDeflateCrc {
     crc:    libdeflater::Crc,
-    amount: u32,
+    amount: u64,
 }
 
 #[cfg(feature = "libdeflate")]
@@ -46,7 +47,7 @@ impl Check for LibDeflateCrc {
     }
 
     #[inline]
-    fn amount(&self) -> u32 {
+    fn amount(&self) -> u64 {
         self.amount
     }
 
@@ -75,7 +76,7 @@ impl Check for LibDeflateCrc {
 #[cfg(feature = "any_zlib")]
 pub struct Adler32 {
     sum:    u32,
-    amount: u32,
+    amount: u64,
 }
 
 #[cfg(feature = "any_zlib")]
@@ -86,7 +87,7 @@ impl Check for Adler32 {
     }
 
     #[inline]
-    fn amount(&self) -> u32 {
+    fn amount(&self) -> u64 {
         self.amount
     }
 
@@ -97,7 +98,7 @@ impl Check for Adler32 {
 
     #[inline]
     fn update(&mut self, bytes: &[u8]) {
-        self.amount += bytes.len() as u32;
+        self.amount += bytes.len() as u64;
 
         let mut checksum = Adler32Hasher::from_checksum(self.sum);
         checksum.write_slice(bytes);
@@ -137,8 +138,8 @@ impl Check for Crc32 {
     }
 
     #[inline]
-    fn amount(&self) -> u32 {
-        self.crc.amount()
+    fn amount(&self) -> u64 {
+        self.crc.amount().into()
     }
 
     #[inline]
@@ -169,7 +170,7 @@ impl Check for PassThroughCheck {
     }
 
     #[inline]
-    fn amount(&self) -> u32 {
+    fn amount(&self) -> u64 {
         0
     }
 

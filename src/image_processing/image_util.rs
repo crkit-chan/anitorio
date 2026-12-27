@@ -37,7 +37,7 @@ pub fn color_frame_to_outputs(
 ) -> JsResult<Box<[i32]>> {
     #[cfg(target_arch = "wasm32")]
     {
-        use core::arch::wasm32::{i8x16_shuffle, i8x16_splat, v128, v128_load, v128_store};
+        use core::arch::wasm32::{i8x16_shuffle, i8x16_splat, v128};
 
         let rgba =
             (img.as_rgba8()).ok_or_else(|| js_err!("Expected RGBA8, got '{:?}'", img.color()))?;
@@ -67,7 +67,7 @@ pub fn color_frame_to_outputs(
                 let input_ptr = unsafe { bytes.as_ptr().add(i * 4) as *const v128 };
 
                 // SAFETY: WebAssembly SIMD loads permit unaligned memory accesses.
-                let input = unsafe { v128_load(input_ptr) };
+                let input = unsafe { input_ptr.read_unaligned() };
                 let packed = i8x16_shuffle::<2, 1, 0, 16, 6, 5, 4, 16, 10, 9, 8, 16, 14, 13, 12, 16>(
                     input, zero,
                 );
@@ -76,7 +76,7 @@ pub fn color_frame_to_outputs(
                 let output_ptr = unsafe { output_ptr.add(i) as *mut v128 };
 
                 // SAFETY: WebAssembly SIMD stores permit unaligned memory accesses.
-                unsafe { v128_store(output_ptr, packed) };
+                unsafe { output_ptr.write_unaligned(packed) };
 
                 i += 4;
             }

@@ -42,7 +42,6 @@ const log_custom_timed_STYLES_NON_FN = [
 
 export function log_custom_timed(name: string, delta: number, file: string, line: number, isFn = false) {
   const suffix = `%c:%c ${Math.floor(delta)}%c.%c${(delta % 1).toFixed(2).slice(2)}%c ms%c\n${file}:${line}`;
-
   requestAnimationFrame(() => {
     setTimeout(() => {
       if (isFn) {

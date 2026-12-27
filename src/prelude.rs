@@ -13,7 +13,7 @@ pub use hashbrown::{HashMap, HashSet};
 pub use image::GenericImageView as _;
 pub use wasm_bindgen::{JsError, JsValue};
 
-pub use super::callbacks::{report_progress, set_progress};
+pub use super::callbacks::set_progress;
 pub use super::models::*;
 pub use super::palette::ColorPalette;
 pub use super::util::{

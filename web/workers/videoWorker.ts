@@ -54,6 +54,8 @@ export type VideoWorkerInitRequest = {
   dimensions: UVec2;
   file: Blob;
   maxBufferedFrames?: number;
+  /** Maximum output frame rate. Omit to preserve every source frame. */
+  targetFps?: number;
 };
 export type VideoWorkerGetFrameRequest = {
   consumedIndex?: number;
@@ -81,6 +83,7 @@ export type VideoWorkerRequest = { id: number; type: string } & (
   | { type: "get-frame"; data: VideoWorkerGetFrameRequest }
   | { type: "init"; data: VideoWorkerInitRequest }
   | { type: "reset" }
+  | { type: "set-fps"; data: { targetFps: number | null } }
 );
 
 export type VideoWorkerResponse<T extends VideoWorkerRequest["type"] = VideoWorkerRequest["type"]> = {
@@ -100,12 +103,19 @@ type CachedFrame = {
   duration: number;
   sample: VideoSample;
   timestamp: number;
+  timestampUs: number;
 };
 
 type VideoState = {
+  firstTimestampUs: number | null;
+  lastSampleEndUs: number | null;
+  lastSelectedTimestampUs: number | null;
   maxBufferedFrames: number;
+  pendingFrame: CachedFrame | null;
   samples: AsyncGenerator<VideoSample>;
+  targetFrameIndex: number;
   sink: VideoSampleSink;
+  targetFps?: number;
   track: InputVideoTrack;
 };
 
@@ -332,6 +342,11 @@ function clearFrames() {
     releaseFrame(frame);
   }
   frames.clear();
+
+  if (state?.pendingFrame) {
+    releaseFrame(state.pendingFrame);
+    state.pendingFrame = null;
+  }
 }
 
 function throwIfDisposed() {
@@ -376,6 +391,11 @@ async function initialize(data: VideoWorkerInitRequest) {
   const [width, height] = dimensions;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error("Invalid video dimensions");
 
+  const targetFps = data.targetFps;
+  if (targetFps !== undefined && (!Number.isFinite(targetFps) || targetFps <= 0)) {
+    throw new Error("Invalid target FPS");
+  }
+
   const track = await getVideoTrack(file);
   const duration = await track.computeDuration();
   if (!Number.isFinite(duration) || duration <= 0) throw new Error("Invalid video duration");
@@ -384,7 +404,18 @@ async function initialize(data: VideoWorkerInitRequest) {
   const sink = new VideoSampleSink(track, { hardwareAcceleration: "prefer-hardware" });
   const maxBufferedFrames = data.maxBufferedFrames ?? DEFAULT_MAX_BUFFERED_FRAMES;
 
-  state = { track, sink, samples: sink.samples(), maxBufferedFrames };
+  state = {
+    track,
+    sink,
+    samples: sink.samples(),
+    maxBufferedFrames,
+    targetFps,
+    firstTimestampUs: null,
+    lastSelectedTimestampUs: null,
+    targetFrameIndex: 0,
+    pendingFrame: null,
+    lastSampleEndUs: null,
+  };
   if (!Number.isInteger(state.maxBufferedFrames) || state.maxBufferedFrames < 1) throw new Error("Invalid maximum buffered frame count");
 
   nextFrameIdx = 0;
@@ -406,41 +437,109 @@ async function initialize(data: VideoWorkerInitRequest) {
 }
 
 /**
- * Stores each decoded MediaBunny sample once, preserving its presentation timestamp and duration.
+ * Adds a selected sample to the output queue and starts its resize immediately.
  */
+function bufferFrame(frame: CachedFrame) {
+  const index = nextFrameIdx++;
+  frames.set(index, frame);
+  enqueueResize(index); // Start resizing without waiting for it to finish.
+  notifyWaiters();
+}
+
 async function produceFrames() {
   if (!state || producing || finished || disposed) return;
 
   producing = true;
+  const videoState = state;
 
   try {
-    const { samples, maxBufferedFrames } = state;
+    const { samples, maxBufferedFrames, targetFps } = videoState;
 
+    // A pending sample is held back until the next selected sample gives it a
+    // final duration. It may occupy one extra slot beyond maxBufferedFrames.
     while (frames.size < maxBufferedFrames && !finished && !disposed) {
       const sample = await advanceSample(samples);
       if (!sample) break;
+      if (disposed) {
+        sample.close();
+        break;
+      }
 
-      const index = nextFrameIdx;
+      const timestampUs = Math.round(sample.microsecondTimestamp);
+      const sampleEndUs = timestampUs + Math.round(sample.microsecondDuration);
+      videoState.lastSampleEndUs = Math.max(videoState.lastSampleEndUs ?? sampleEndUs, sampleEndUs);
 
+      if (targetFps !== undefined) {
+        const firstTimestampUs = (videoState.firstTimestampUs ??= timestampUs);
+
+        // Calculate each threshold from the absolute origin and target-frame
+        // index. Do not repeatedly add a floating-point frame interval.
+        const nextTargetTimestampUs = firstTimestampUs + Math.round((videoState.targetFrameIndex * 1_000_000) / targetFps);
+
+        // A source sample that ends before the next target instant cannot
+        // represent that output frame, so skip it without cloning or resizing.
+        if (sampleEndUs <= nextTargetTimestampUs) {
+          sample.close();
+          continue;
+        }
+      }
+
+      let cachedFrame: CachedFrame;
       try {
         const cloneStart = performance.now();
         const cachedSample = sample.clone();
         recordTiming("sample.clone()", cloneStart);
 
-        frames.set(index, {
+        cachedFrame = {
           sample: cachedSample,
           timestamp: sample.timestamp,
           duration: sample.duration,
-        });
-        nextFrameIdx++;
+          timestampUs,
+        };
       } finally {
         sample.close();
       }
 
-      enqueueResize(index); // Start resizing without waiting for it to finish.
-      notifyWaiters();
+      videoState.lastSelectedTimestampUs = timestampUs;
+
+      if (targetFps === undefined) {
+        bufferFrame(cachedFrame);
+        continue;
+      }
+
+      const firstTimestampUs = videoState.firstTimestampUs!;
+
+      // Hold one selected sample back so its duration can be set to the exact
+      // interval until the next selected sample, including skipped source frames.
+      if (videoState.pendingFrame) {
+        videoState.pendingFrame.duration = Math.max(0, timestampUs - videoState.pendingFrame.timestampUs) / 1_000_000;
+        bufferFrame(videoState.pendingFrame);
+      }
+
+      videoState.pendingFrame = cachedFrame;
+      videoState.targetFrameIndex++;
+
+      // If this source frame spans multiple target instants, emit it only once.
+      // Jump directly to the first target instant at or after its end.
+      while (firstTimestampUs + Math.round((videoState.targetFrameIndex * 1_000_000) / targetFps) < sampleEndUs) {
+        videoState.targetFrameIndex++;
+      }
+    }
+
+    // The final selected frame lasts until the end of the source track. This
+    // also handles a final interval shorter than 1 / targetFps.
+    if (finished && !fatalError && !disposed && videoState.pendingFrame) {
+      const finalFrame = videoState.pendingFrame;
+      videoState.pendingFrame = null;
+      const endTimestampUs = videoState.lastSampleEndUs ?? finalFrame.timestampUs;
+      finalFrame.duration = Math.max(0, endTimestampUs - finalFrame.timestampUs) / 1_000_000;
+      bufferFrame(finalFrame);
     }
   } catch (error) {
+    if (videoState.pendingFrame) {
+      releaseFrame(videoState.pendingFrame);
+      videoState.pendingFrame = null;
+    }
     fatalError = error instanceof Error ? error.message : String(error);
     finished = true;
   } finally {
@@ -538,6 +637,53 @@ function frameConsumed(index: number) {
   return { consumedFrameIdx, bufferedFrames: frames.size };
 }
 
+/**
+ * Changes the sampling rate for samples that have not yet been selected.
+ * Already-buffered output frames are retained; the last selected frame becomes
+ * the origin for the new sampling cadence.
+ */
+async function setFps(targetFps: number | null) {
+  if (!state) throw new Error("Video worker is not initialized");
+  if (targetFps !== null && (!Number.isFinite(targetFps) || targetFps <= 0)) {
+    throw new Error("Invalid target FPS");
+  }
+
+  const videoState = state;
+  const nextTargetFps = targetFps ?? undefined;
+
+  if (videoState.targetFps === nextTargetFps) {
+    return { targetFps: videoState.targetFps ?? null };
+  }
+
+  // Let the active prefetch pass finish before changing its sampling policy.
+  // This keeps the already-buffered frames in order and avoids changing the
+  // policy halfway through a samples.next() operation.
+  while (producing) await waitForChange();
+  throwIfDisposed();
+
+  // The pending frame is the last selected frame, but has not yet been queued.
+  // If there is no pending frame (source-rate mode), the last queued sample is
+  // the cadence origin instead.
+  const cadenceOriginUs = videoState.pendingFrame?.timestampUs ?? videoState.lastSelectedTimestampUs;
+
+  videoState.targetFps = nextTargetFps;
+  videoState.firstTimestampUs = nextTargetFps === undefined ? null : cadenceOriginUs;
+  videoState.targetFrameIndex = nextTargetFps === undefined || cadenceOriginUs === null ? 0 : 1;
+
+  // In source-rate mode there is no next selected frame needed to determine the
+  // pending frame's duration, so release it to the output queue now.
+  if (nextTargetFps === undefined && videoState.pendingFrame) {
+    const pendingFrame = videoState.pendingFrame;
+    videoState.pendingFrame = null;
+    bufferFrame(pendingFrame);
+  }
+
+  // Resume if there is room to prefetch more samples.
+  void produceFrames();
+
+  return { targetFps: videoState.targetFps ?? null };
+}
+
 async function dispose() {
   disposed = true;
   finished = true;
@@ -585,6 +731,11 @@ async function reset() {
 
   // Create a fresh iterator from the beginning.
   state.samples = sink.samples();
+  state.firstTimestampUs = null;
+  state.lastSelectedTimestampUs = null;
+  state.targetFrameIndex = 0;
+  state.lastSampleEndUs = null;
+  state.pendingFrame = null;
 
   notifyWaiters();
 
@@ -612,6 +763,7 @@ async function handleRequest(request: VideoWorkerRequest) {
       if (request.type === "frame-consumed") return frameConsumed(request.data.index);
       if (request.type === "init") return initialize(request.data);
       if (request.type === "reset") return reset();
+      if (request.type === "set-fps") return setFps(request.data.targetFps);
     } finally {
       if (request.type === "get-frame") {
         recordTiming("get-frame handler", start);

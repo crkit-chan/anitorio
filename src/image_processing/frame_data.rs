@@ -273,19 +273,16 @@ impl<'a> FrameData<'a> {
                     progress = self.out_frame_i as f64 / self.out_n_frames as f64;
                 }
 
-                if core::hint::likely(!self.progress_msg.is_empty()) {
+                if !self.progress_msg.is_empty() {
                     set_progress(
-                        0.10,
-                        0.90,
-                        progress,
-                        format!(
-                            "{} {}, {} / {}  ({:.1} FPS)",
+                        &format!(
+                            "{}, {} / {}",
                             self.progress_msg,
-                            self.out_frame_i,
                             format_duration((progress * duration * 1000.0) as u128),
-                            format_duration((duration * 1000.0) as u128),
-                            1000.0 * self.out_frame_i as f64 / (now_ms() - self.fps_timer)
+                            format_duration((duration * 1000.0) as u128)
                         ),
+                        self.out_frame_i,
+                        self.out_n_frames,
                     )?;
                 }
             }
@@ -613,10 +610,9 @@ impl<'a> FrameData<'a> {
                 && let Some(total_duration) = total_duration
             {
                 set_progress(
-                    0.0,
-                    1.0,
-                    curr_total_duration as f64 / (1000.0 * total_duration),
                     "Finding GIF color palette...",
+                    curr_total_duration,
+                    (1000.0 * total_duration) as u128,
                 )?;
                 let counts = screen.indices().iter().map(|(&a, &b)| (a, b)).collect();
                 let total = curr_total_duration.div_euclid(10) * count_per_frame;

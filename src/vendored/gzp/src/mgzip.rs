@@ -220,8 +220,8 @@ pub fn compress(
 /// Create an mgzip style header
 #[inline]
 fn header_inner(compression_level: Compression, compressed_size: u32) -> Vec<u8> {
-    // Size = header + extra subfield size + filename with null terminator (if present) + datablock size (unknknown) + footer
-    // const size: u32  = 16 + 4 + 0 + 0 + 8;
+    // Size = header + extra subfield size + filename with null terminator (if present) + datablock
+    // size (unknknown) + footer const size: u32  = 16 + 4 + 0 + 0 + 8;
 
     let comp_value = if compression_level.level() >= Compression::best().level() {
         2
@@ -254,7 +254,7 @@ fn header_inner(compression_level: Compression, compressed_size: u32) -> Vec<u8>
 fn footer_inner(check: &crate::check::Crc32) -> Vec<u8> {
     let mut footer = Vec::with_capacity(8);
     footer.write_u32::<LittleEndian>(check.sum()).unwrap();
-    footer.write_u32::<LittleEndian>(check.amount()).unwrap();
+    footer.write_u32::<LittleEndian>(check.amount() as u32).unwrap();
     footer
 }
 

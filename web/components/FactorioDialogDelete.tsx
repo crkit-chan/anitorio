@@ -1,11 +1,9 @@
 import { createImperative } from "@/utils.ts";
 import type { JSX } from "@solidjs/web/jsx-runtime";
 import { type Ref } from "solid-js";
+import FactorioDialog, { type FactorioDialogApi } from "./FactorioDialog.tsx";
 
-export interface FactorioDialogDeleteApi {
-  show(): void;
-  hide(): void;
-}
+export interface FactorioDialogDeleteApi extends FactorioDialogApi {}
 
 export interface FactorioDialogDeleteProps {
   onCancel?(): void;
@@ -20,45 +18,42 @@ export interface FactorioDialogDeleteProps {
 }
 
 export default function FactorioDialogDelete(props: FactorioDialogDeleteProps) {
-  let refDialog!: HTMLDialogElement;
-
-  function show() {
-    refDialog.showModal();
-  }
-  function hide() {
-    refDialog.close();
-  }
-
-  createImperative(props, { show, hide });
+  let refDialog!: FactorioDialogApi;
 
   return (
-    <dialog class="panel fixed max-w-100 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 backdrop:bg-black/60" ref={refDialog}>
-      <div class="flex flex-col items-center justify-center">
-        {props.children}
-        <hr class="my-5" />
-        <div class="flex justify-between w-full">
-          <button
-            class="button"
-            type="button"
-            onClick={() => {
-              props.onCancel?.();
-              (props.autoclose ?? true) && hide();
-            }}
-          >
-            {props.cancelTitle ?? "Cancel"}
-          </button>
-          <button
-            class="button button-red min-w-[128px]"
-            type="button"
-            onClick={() => {
-              props.onConfirm?.();
-              (props.autoclose ?? true) && hide();
-            }}
-          >
-            {props.deleteTitle ?? "Delete"}
-          </button>
+    <FactorioDialog ref={(ref) => createImperative(props, (refDialog = ref))}>
+      <div class="flex w-screen h-screen items-center justify-center">
+        <div class="panel-container w-100">
+          <div class="panel">
+            <div class="flex flex-col items-center justify-center">
+              {props.children}
+              <hr class="my-5" />
+              <div class="flex justify-between w-full">
+                <button
+                  class="button"
+                  type="button"
+                  onClick={() => {
+                    props.onCancel?.();
+                    (props.autoclose ?? true) && refDialog.hide();
+                  }}
+                >
+                  {props.cancelTitle ?? "Cancel"}
+                </button>
+                <button
+                  class="button button-red min-w-[128px]"
+                  type="button"
+                  onClick={() => {
+                    props.onConfirm?.();
+                    (props.autoclose ?? true) && refDialog.hide();
+                  }}
+                >
+                  {props.deleteTitle ?? "Delete"}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-    </dialog>
+    </FactorioDialog>
   );
 }

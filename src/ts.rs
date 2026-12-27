@@ -8,6 +8,9 @@ use wasm_bindgen::prelude::*;
 
 use crate::prelude::*;
 
+/// Typed as `bigint` in TypeScript
+pub type TsBigInt = js_sys::BigInt;
+
 /// Typed as `boolean` in TypeScript
 pub type TsBool = js_sys::Boolean;
 
@@ -106,6 +109,7 @@ impl<T: DeserializeOwned> JsCast for TsIntoRust<T> {
 
 #[wasm_bindgen(typescript_custom_section)]
 const TS_TYPES: &str = r#"
+export type TsBigInt = bigint;
 export type TsBool = boolean;
 export type TsFn<T extends (...args: readonly any[]) => any> = T;
 export type TsFut<Ret = void, Err = any> = Promise<Ret>;

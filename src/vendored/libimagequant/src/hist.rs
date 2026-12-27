@@ -165,9 +165,7 @@ impl Histogram {
         if self.gamma.is_none() && gamma > 0.0 {
             self.gamma = Some(gamma);
         }
-
-        let idx = self.fixed_colors.len();
-        self.fixed_colors.insert(HashColor { rgba, index: idx as _ });
+        self.fixed_colors.insert(HashColor { rgba, index: self.fixed_colors.len() as _ });
 
         Ok(())
     }
@@ -203,43 +201,27 @@ impl Histogram {
             return;
         }
 
-        self.add_color_unchecked(rgba, boost);
+        self.add_color_unchecked::<true, false>(rgba, boost, self.posterize_mask());
     }
 
     #[inline(always)]
-    fn add_color_unchecked(&mut self, rgba: RGBA, boost: u32) {
-        Self::add_color_unchecked_to(self.posterize_mask(), rgba, boost, &mut self.hashmap);
-    }
+    fn add_color_unchecked<const POSTERIZE: bool, const SKIP_ALPHA: bool>(&mut self, rgba: RGBA, boost: u32, posterize_mask: u32) {
+        if boost == 0 {
+            return;
+        }
 
-    #[inline(always)]
-    fn add_color_unchecked_to(posterize_mask: u32, rgba: RGBA, boost: u32, hashmap: &mut HashMap<u32, (u32, RGBA), U32Hasher>) {
-        (hashmap.entry(if rgba.a != 0 { posterize_mask & unsafe { RGBAInt { rgba }.int } } else { 0 }))
-            // it can overflow on images over 2^24 pixels large
-            .and_modify(move |e| e.0 = e.0.saturating_add(boost))
-            .or_insert((boost, rgba));
-    }
+        let key = if const { POSTERIZE && SKIP_ALPHA } {
+            posterize_mask & bytemuck::cast::<_, u32>(rgba)
+        } else if const { POSTERIZE && !SKIP_ALPHA } {
+            if rgba.a != 0 { posterize_mask & bytemuck::cast::<_, u32>(rgba) } else { 0 }
+        } else if const { !POSTERIZE && SKIP_ALPHA } {
+            bytemuck::cast(rgba)
+        } else {
+            if rgba.a != 0 { bytemuck::cast(rgba) } else { 0 }
+        };
 
-    #[inline(always)]
-    fn add_color_unchecked_no_posterize_to(rgba: RGBA, boost: u32, hashmap: &mut HashMap<u32, (u32, RGBA), U32Hasher>) {
-        (hashmap.entry(if rgba.a != 0 { unsafe { RGBAInt { rgba }.int } } else { 0 }))
-            // it can overflow on images over 2^24 pixels large
-            .and_modify(move |e| e.0 = e.0.saturating_add(boost))
-            .or_insert((boost, rgba));
-    }
-
-    #[inline(always)]
-    fn add_color_unchecked_skip_alpha_check_to(posterize_mask: u32, rgba: RGBA, boost: u32, hashmap: &mut HashMap<u32, (u32, RGBA), U32Hasher>) {
-        (hashmap.entry(posterize_mask & unsafe { RGBAInt { rgba }.int }))
-            // it can overflow on images over 2^24 pixels large
-            .and_modify(move |e| e.0 = e.0.saturating_add(boost))
-            .or_insert((boost, rgba));
-    }
-
-    #[inline(always)]
-    fn add_color_unchecked_skip_alpha_check_no_posterize_to(rgba: RGBA, boost: u32, hashmap: &mut HashMap<u32, (u32, RGBA), U32Hasher>) {
-        (hashmap.entry(unsafe { RGBAInt { rgba }.int }))
-            // it can overflow on images over 2^24 pixels large
-            .and_modify(move |e| e.0 = e.0.saturating_add(boost))
+        (self.hashmap.entry(key))
+            .and_modify(move |e| e.0 = e.0.saturating_add(boost)) // it can overflow on images over 2^24 pixels large
             .or_insert((boost, rgba));
     }
 
@@ -277,68 +259,30 @@ impl Histogram {
         let posterize_mask = self.posterize_mask();
         let uses_posterize = posterize_mask != u32::MAX;
         let mut temp_row = temp_buf(width)?;
-        let target = &mut self.hashmap;
 
         if let Some(importance_map) = importance_map {
             let mut importance_rows = importance_map.chunks_exact(width).fuse();
             for row in 0..height {
-                let pixels_row = &image_iter.row_rgba(&mut temp_row, row)[..width];
-                let importance_row = importance_rows.next().unwrap_or(&[]);
-
-                match (uses_posterize, skip_alpha_check) {
-                    (false, false) => {
-                        for (&px, &boost) in pixels_row.iter().zip(importance_row) {
-                            if boost != 0 {
-                                Self::add_color_unchecked_no_posterize_to(px, boost as u32, target);
-                            }
+                for (&rgba, &boost) in image_iter.row_rgba(&mut temp_row, row)[..width].iter().zip(importance_rows.next().unwrap_or(&[])) {
+                    if boost != 0 {
+                        match (uses_posterize, skip_alpha_check) {
+                            (false, false) => self.add_color_unchecked::<false, false>(rgba, boost as u32, posterize_mask),
+                            (false, true) => self.add_color_unchecked::<false, true>(rgba, boost as u32, posterize_mask),
+                            (true, false) => self.add_color_unchecked::<true, false>(rgba, boost as u32, posterize_mask),
+                            (true, true) => self.add_color_unchecked::<true, true>(rgba, boost as u32, posterize_mask),
                         }
-                    },
-                    (false, true) => {
-                        for (&px, &boost) in pixels_row.iter().zip(importance_row) {
-                            if boost != 0 {
-                                Self::add_color_unchecked_skip_alpha_check_no_posterize_to(px, boost as u32, target);
-                            }
-                        }
-                    },
-                    (true, false) => {
-                        for (&px, &boost) in pixels_row.iter().zip(importance_row) {
-                            if boost != 0 {
-                                Self::add_color_unchecked_to(posterize_mask, px, boost as u32, target);
-                            }
-                        }
-                    },
-                    (true, true) => {
-                        for (&px, &boost) in pixels_row.iter().zip(importance_row) {
-                            if boost != 0 {
-                                Self::add_color_unchecked_skip_alpha_check_to(posterize_mask, px, boost as u32, target);
-                            }
-                        }
-                    },
+                    }
                 }
             }
         } else {
             for row in 0..height {
-                match (uses_posterize, skip_alpha_check) {
-                    (false, false) => {
-                        for &px in &image_iter.row_rgba(&mut temp_row, row)[..width] {
-                            Self::add_color_unchecked_no_posterize_to(px, 255, target);
-                        }
-                    },
-                    (false, true) => {
-                        for &px in &image_iter.row_rgba(&mut temp_row, row)[..width] {
-                            Self::add_color_unchecked_skip_alpha_check_no_posterize_to(px, 255, target);
-                        }
-                    },
-                    (true, false) => {
-                        for &px in &image_iter.row_rgba(&mut temp_row, row)[..width] {
-                            Self::add_color_unchecked_to(posterize_mask, px, 255, target);
-                        }
-                    },
-                    (true, true) => {
-                        for &px in &image_iter.row_rgba(&mut temp_row, row)[..width] {
-                            Self::add_color_unchecked_skip_alpha_check_to(posterize_mask, px, 255, target);
-                        }
-                    },
+                for &rgba in &image_iter.row_rgba(&mut temp_row, row)[..width] {
+                    match (uses_posterize, skip_alpha_check) {
+                        (false, false) => self.add_color_unchecked::<false, false>(rgba, 255, posterize_mask),
+                        (false, true) => self.add_color_unchecked::<false, true>(rgba, 255, posterize_mask),
+                        (true, false) => self.add_color_unchecked::<true, false>(rgba, 255, posterize_mask),
+                        (true, true) => self.add_color_unchecked::<true, true>(rgba, 255, posterize_mask),
+                    }
                 }
             }
         }
@@ -357,9 +301,7 @@ impl Histogram {
         // Fixed colors will be put into normal hashmap, but with very high weight,
         // and temporarily 0 means this fixed max weight
         for &HashColor { rgba, .. } in &self.fixed_colors {
-            let px_int = if rgba.a != 0 { unsafe { RGBAInt { rgba }.int } } else { 0 };
-
-            self.hashmap.insert(px_int, (0, rgba));
+            self.hashmap.insert(if rgba.a != 0 { bytemuck::cast::<_, u32>(rgba) } else { 0 }, (0, rgba));
         }
 
         let mut temp = Vec::new();
@@ -415,8 +357,8 @@ impl Histogram {
         }
 
         let mut fixed_colors: Vec<_> = self.fixed_colors.iter().collect();
-        fixed_colors.sort_by_key(|c| c.index); // original order
-        let fixed_colors = fixed_colors.iter().map(|c| f_pixel::from_rgba(&lut, c.rgba)).collect();
+        fixed_colors.sort_unstable_by_key(|c| c.index); // original order
+        let fixed_colors = fixed_colors.into_iter().map(|c| f_pixel::from_rgba(&lut, c.rgba)).collect();
 
         Ok(HistogramInternal { items, total_perceptual_weight, clusters, fixed_colors })
     }
@@ -427,12 +369,6 @@ struct TempHistItem {
     color:         RGBA,
     weight:        f32,
     cluster_index: u8,
-}
-
-#[repr(C)]
-union RGBAInt {
-    rgba: RGBA,
-    int:  u32,
 }
 
 /// Clusters form initial boxes for quantization, to ensure extreme colors are better represented
@@ -464,6 +400,8 @@ impl hash::BuildHasher for U32Hasher {
 
 #[repr(transparent)]
 pub(crate) struct U32Hasher(pub u32);
+
+#[rustfmt::skip]
 impl hash::Hasher for U32Hasher {
     // magic constant from fxhash. For a single 32-bit key that's all it needs!
     #[inline(always)]
@@ -475,42 +413,18 @@ impl hash::Hasher for U32Hasher {
         self.0 = i;
     }
 
-    fn write(&mut self, _bytes: &[u8]) {
-        unimplemented!()
-    }
-    fn write_u8(&mut self, _i: u8) {
-        unimplemented!()
-    }
-    fn write_u16(&mut self, _i: u16) {
-        unimplemented!()
-    }
-    fn write_u64(&mut self, _i: u64) {
-        unimplemented!()
-    }
-    fn write_u128(&mut self, _i: u128) {
-        unimplemented!()
-    }
-    fn write_usize(&mut self, _i: usize) {
-        unimplemented!()
-    }
-    fn write_i8(&mut self, _i: i8) {
-        unimplemented!()
-    }
-    fn write_i16(&mut self, _i: i16) {
-        unimplemented!()
-    }
-    fn write_i32(&mut self, _i: i32) {
-        unimplemented!()
-    }
-    fn write_i64(&mut self, _i: i64) {
-        unimplemented!()
-    }
-    fn write_i128(&mut self, _i: i128) {
-        unimplemented!()
-    }
-    fn write_isize(&mut self, _i: isize) {
-        unimplemented!()
-    }
+    fn write      (&mut self, _: &[u8]) { unimplemented!() }
+    fn write_u8   (&mut self, _: u8   ) { unimplemented!() }
+    fn write_u16  (&mut self, _: u16  ) { unimplemented!() }
+    fn write_u64  (&mut self, _: u64  ) { unimplemented!() }
+    fn write_u128 (&mut self, _: u128 ) { unimplemented!() }
+    fn write_usize(&mut self, _: usize) { unimplemented!() }
+    fn write_i8   (&mut self, _: i8   ) { unimplemented!() }
+    fn write_i16  (&mut self, _: i16  ) { unimplemented!() }
+    fn write_i32  (&mut self, _: i32  ) { unimplemented!() }
+    fn write_i64  (&mut self, _: i64  ) { unimplemented!() }
+    fn write_i128 (&mut self, _: i128 ) { unimplemented!() }
+    fn write_isize(&mut self, _: isize) { unimplemented!() }
 }
 
 /// ignores the index
@@ -519,14 +433,11 @@ pub(crate) struct HashColor {
     pub rgba:  RGBA,
     pub index: PalIndex,
 }
-
 #[allow(clippy::derived_hash_with_manual_eq)]
 impl Hash for HashColor {
     #[inline]
     fn hash<H: hash::Hasher>(&self, state: &mut H) {
-        let s: &[u8] = self.rgba.as_ref();
-        u32::from_ne_bytes(s.try_into().unwrap()).hash(state);
+        bytemuck::cast::<_, u32>(self.rgba).hash(state);
     }
 }
-
 impl Eq for HashColor {}
