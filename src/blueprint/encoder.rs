@@ -5,28 +5,19 @@ use flate2::Compression;
 use flate2::write::ZlibEncoder;
 #[cfg(feature = "threads")]
 use {
-    alloc::sync::Arc,
     async_channel::{Receiver, Sender},
-    core::sync::atomic::{AtomicU64, Ordering},
     gzp::{ZWriter as _, deflate::Zlib, par::compress::ParCompressBuilder},
     rayon::spawn,
 };
 
 use super::generator::BlueprintGenerator;
 use crate::constants::FACTORIO_VERSION_PREFIX;
-use crate::ioutil::CountingWriter;
 use crate::prelude::*;
 
 #[cfg(feature = "threads")]
 enum CompressionMode {
     Blueprint,
     RawCompressed,
-}
-
-#[cfg(feature = "threads")]
-#[derive(Default)]
-struct CompressionState {
-    amount: AtomicU64,
 }
 
 #[cfg(feature = "threads")]
@@ -52,17 +43,15 @@ impl io::Write for ChannelWriter {
 #[cfg(feature = "threads")]
 fn compress(
     mode: &CompressionMode, n_threads: u8, input: &Receiver<Vec<u8>>,
-    output: &Sender<Result<bytes::Bytes, String>>, state: &CompressionState,
+    output: &Sender<Result<bytes::Bytes, String>>,
 ) -> io::Result<()> {
     #[inline]
     fn encoder_write<W: io::Write>(
         encoder: ParCompressBuilder<Zlib>, writer: W, input: &Receiver<Vec<u8>>,
-        state: &CompressionState,
     ) -> io::Result<W> {
         let mut encoder = encoder.from_writer(writer);
         while let Ok(chunk) = futures_lite::future::block_on(input.recv()) {
             encoder.write_all(&chunk)?;
-            state.amount.store(encoder.amount(), Ordering::Relaxed);
         }
         encoder.finish().map_err(|e| io::Error::other(e.to_string()))
     }
@@ -77,9 +66,9 @@ fn compress(
     let mut writer = match *mode {
         CompressionMode::Blueprint => {
             let writer = EncoderWriter::new(writer, &STANDARD);
-            encoder_write(encoder, writer, input, state)?.finish()?
+            encoder_write(encoder, writer, input)?.finish()?
         },
-        CompressionMode::RawCompressed => encoder_write(encoder, writer, input, state)?,
+        CompressionMode::RawCompressed => encoder_write(encoder, writer, input)?,
     };
     writer.flush()
 }
@@ -88,22 +77,19 @@ fn compress(
 struct Compressor {
     input:  Option<Sender<Vec<u8>>>,
     output: Receiver<Result<bytes::Bytes, String>>,
-    state:  Arc<CompressionState>,
 }
 #[cfg(feature = "threads")]
 impl Compressor {
     pub fn new(mode: CompressionMode, n_threads: u8) -> Self {
         let (input_tx, input_rx) = async_channel::bounded(4);
         let (output_tx, output_rx) = async_channel::unbounded();
-        let state = Arc::new(CompressionState::default());
-        let worker_state = Arc::clone(&state);
 
         spawn(move || {
-            if let Err(e) = compress(&mode, n_threads, &input_rx, &output_tx, &worker_state) {
+            if let Err(e) = compress(&mode, n_threads, &input_rx, &output_tx) {
                 _ = futures_lite::future::block_on(output_tx.send(Err(e.to_string())));
             }
         });
-        Self { input: Some(input_tx), output: output_rx, state }
+        Self { input: Some(input_tx), output: output_rx }
     }
     #[inline]
     pub async fn next_chunk(&self) -> Option<Result<bytes::Bytes, String>> {
@@ -143,7 +129,7 @@ enum OutputWriter<'a, W: io::Write> {
         compressor: Compressor,
         writer:     W,
     },
-    Json(CountingWriter<W>),
+    Json(W),
 }
 impl<W: io::Write> io::Write for OutputWriter<'_, W> {
     #[inline]
@@ -197,7 +183,7 @@ impl<W: io::Write> OutputWriter<'_, W> {
             Self::Blueprint(z) => z.finish()?.finish()?,
             Self::Json(mut w) => {
                 w.flush()?;
-                w.into_inner()
+                w
             },
             Self::RawCompressed(z) => z.finish()?,
             #[cfg(feature = "threads")]
@@ -237,40 +223,35 @@ impl<'a, W: io::Write> BlueprintEncoder<'a, W> {
             OutputFormat::RawCompressed => {
                 OutputWriter::RawCompressed(ZlibEncoder::new(writer, Compression::best()))
             },
-            _ => OutputWriter::Json(CountingWriter::new(writer)),
+            _ => OutputWriter::Json(writer),
         };
         Ok(Self { generator, writer })
     }
 
-    pub fn amount(&self) -> u64 {
-        match self.writer {
-            OutputWriter::Blueprint(ref compressor) => compressor.total_in(),
-            OutputWriter::RawCompressed(ref compressor) => compressor.total_in(),
-            OutputWriter::Json(ref writer) => writer.amount(),
-            OutputWriter::ThreadedCompressed { ref compressor, .. } => {
-                compressor.state.amount.load(Ordering::Relaxed)
-            },
-        }
-    }
-
     #[inline]
-    pub async fn next(&mut self) -> JsResult<Option<()>> {
+    pub async fn next(&mut self) -> JsResult<Option<usize>> {
         if core::hint::unlikely(self.generator.done()) {
             return Ok(None);
         }
-        self.generator.next_chunk(&mut self.writer).await?;
+
+        let written = {
+            let writer = crate::ioutil::CountingWriter::new(&mut self.writer);
+            let mut writer = io::BufWriter::with_capacity(32 * 1024, writer);
+            self.generator.next_chunk(&mut writer).await?;
+            writer.into_inner().map_err(|e| e.into_error())?.into_count()
+        };
 
         #[cfg(feature = "threads")]
         {
             self.writer.drain_available()?;
         };
 
-        Ok(Some(()))
+        Ok(Some(written as usize))
     }
 
     #[allow(clippy::unused_async, unused_mut, reason = "Only enabled with threads")]
     pub async fn finish(mut self) -> JsResult<W> {
-        set_progress("Finishing...", 1, 1)?;
+        set_progress("Finishing...", 1_u8, 1_u8)?;
 
         #[cfg(feature = "threads")]
         {

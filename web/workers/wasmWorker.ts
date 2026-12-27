@@ -1,6 +1,6 @@
 import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify, PauseController } from "@/utils.ts";
 import type { VideoWorkerRequest, VideoWorkerResponse } from "@/workers/videoWorker";
-import type { BlueprintArgs, InitOutput, SetColorCountsArgs } from "@anitorio_wasm";
+import type { BlueprintArgs, Callback, InitOutput } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
@@ -13,14 +13,14 @@ let appPort: MessagePort;
 let videoPort: MessagePort;
 let writerPort: MessagePort;
 
-export interface ColorCounts extends Omit<SetColorCountsArgs, "colors" | "counts"> {
+export interface ColorCounts extends Omit<Extract<Callback, { type: "colorCounts" }>, "colors" | "counts"> {
   colorCounts: { color: number; count: bigint }[];
 }
 
 /**
  * Deserializes binary color count data from Rust.
  */
-function restoreColorCounts({ colors, counts, ...rest }: SetColorCountsArgs): ColorCounts {
+function restoreColorCounts({ colors, counts, ...rest }: Extract<Callback, { type: "colorCounts" }>): ColorCounts {
   if (colors.byteLength / 4 !== counts.byteLength / 16) throw new RangeError("Mismatched color and count lengths");
 
   const colorCounts: ColorCounts["colorCounts"] = [];
@@ -91,12 +91,9 @@ async function main() {
 
     prepare_wasm();
     set_callbacks({
-      onProgress: (...args) => appPort.postMessage({ progress: args }),
-      onLampGroup: (percentage) => appPort.postMessage({ lampProgress: { percentage } }),
-      setIsPreview: (isPreview) => appPort.postMessage({ isPreview: { isPreview } }),
-      setDownloadSize: (size) => appPort.postMessage({ downloadSize: { bytes: size } }),
-      setColorCounts: (colorCounts) => {
-        appPort.postMessage({ colorCounts: restoreColorCounts(colorCounts) });
+      onCallback(callback) {
+        if (callback.type === "colorCounts") Object.assign(callback, restoreColorCounts(callback));
+        appPort.postMessage({ callback });
       },
     });
 

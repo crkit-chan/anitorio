@@ -29,6 +29,7 @@ import { loadFileDB, saveFileDB } from "@/db.ts";
 import {
   ArrayBufferCls,
   arraysEqual,
+  bigintFracToPercentage,
   createLocalStorageJSON,
   formatDuration,
   formatFileSize,
@@ -40,7 +41,7 @@ import {
 import type { ColorCounts } from "@/workers/wasmWorker";
 import type {
   BlueprintArgs,
-  Callbacks,
+  Callback,
   ImageArgs,
   ImageFlip,
   ImageRotate,
@@ -78,7 +79,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [currFile, setCurrFile] = createSignal<File>();
   const [dimensions, setDimensions] = createSignal<[number, number]>([0, 0], { equals: arraysEqual });
   const [disableDialogLargeFile, setDisableDialogLargeFile] = createLocalStorageJSON("anitorio-noshow-large-file-warning", false);
-  const [downloadStats, setDownloadStats] = createSignal({ inBytes: 0, outBytes: 0 });
+  const [downloadStats, setDownloadStats] = createSignal({ inBytes: 0n, outBytes: 0n });
   const [downloadUrl, setDownloadUrl] = createSignal<string>();
   const [formData, setFormData] = createStore(getInitialValues());
   const [imageData, setImageData] = createSignal<ImageData>();
@@ -159,19 +160,33 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
   // Worker message handler
   workerPort.onmessage = async ({ data }) => {
-    if (data.progress) {
-      const [status, current, total] = data.progress as Parameters<Callbacks["onProgress"]>;
-      const pct = Number((current * 1_000_000n) / total) / 10_000;
+    if (data.callback) {
+      const { callback } = data as { callback: Callback };
 
-      refs.progressBar.style.setProperty("--progress", `${pct}%`);
-      refs.progressStatus.textContent = `(${pct.toFixed(0)}%)  ${status}`;
-      refs.progressCurrent.textContent = current.toLocaleString();
-      refs.progressTotal.textContent = total.toLocaleString();
+      if (callback.type === "progress") {
+        const { status, current, total } = callback;
+        const pct = bigintFracToPercentage(current, total);
 
-      setWasPreviewPhase(isPreviewPhase());
+        refs.progressBar.style.setProperty("--progress", `${pct}%`);
+        refs.progressStatus.textContent = `(${pct.toFixed(0)}%)  ${status}`;
+        refs.progressCurrent.textContent = current.toLocaleString();
+        refs.progressTotal.textContent = total.toLocaleString();
+
+        setWasPreviewPhase(isPreviewPhase());
+      } else if (callback.type === "lampGroup") {
+        const { current, total } = callback;
+        setLampProgressPercentage(bigintFracToPercentage(current, total));
+      } else if (callback.type === "colorCounts") {
+        setColorCounts(callback as Callback & ColorCounts);
+      } else if (callback.type === "isPreview") {
+        const { isPreview } = callback;
+        setIsPreviewPhase(isPreview);
+      } else if (callback.type === "downloadSize") {
+        setDownloadStats(callback);
+      }
     } else if (data.downloadSize) {
       const { bytes } = data.downloadSize;
-      setDownloadStats({ inBytes: 0, outBytes: bytes });
+      setDownloadStats((prev) => ({ ...prev, outBytes: bytes }));
     } else if (data.dimensions) {
       const { dimensions } = data.dimensions;
       setDimensions(dimensions);
@@ -181,9 +196,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     } else if (data.shouldShowPreview) {
       const { showPreview } = data.shouldShowPreview;
       setWorkerShouldShowPreview(showPreview);
-    } else if (data.colorCounts) {
-      const { colorCounts } = data;
-      setColorCounts(colorCounts);
     } else if (data.blueprintMetadata) {
       const stopTime = performance.now();
       const { blueprintMetadata } = data;
@@ -203,15 +215,9 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       refs.progressContainer.classList.add("hidden");
       refs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())}).\n\nFinal size: ${formatFileSize(Number(blueprintMetadata.downloadSize), { resolution: 2 })}`;
       refs.submitButton.disabled = false;
-    } else if (data.lampProgress) {
-      const { percentage } = data.lampProgress;
-      setLampProgressPercentage(percentage);
     } else if (data.supportsThreads) {
       const { supportsThreads } = data.supportsThreads;
       setSupportsThreads(supportsThreads);
-    } else if (data.isPreview) {
-      const { isPreview } = data.isPreview;
-      setIsPreviewPhase(isPreview);
     } else if (data.setUseVideoPreview) {
       const { useVideoPreview } = data.setUseVideoPreview;
       setUseVideoPreview(useVideoPreview);
@@ -371,7 +377,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       console.log({ ...formData });
     }
 
-    setDownloadStats({ inBytes: 0, outBytes: 0 });
+    setDownloadStats({ inBytes: 0n, outBytes: 0n });
     setIsGenerating(true);
     setBlueprintDownloadStartTime(performance.now());
     setLampProgressPercentage(100);
@@ -564,7 +570,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
   createEffect(isGenerating, (isGenerating) => {
     if (isGenerating) {
-      setDownloadStats({ inBytes: 0, outBytes: 0 });
+      setDownloadStats({ inBytes: 0n, outBytes: 0n });
     } else {
       setBlueprintMetadata();
     }

@@ -465,10 +465,8 @@ impl<'a> BlueprintGenerator<'a> {
         let n_groups = self.n_groups;
 
         for group_i in 0..n_groups {
-            let progress = f64::from(group_i + 1) / f64::from(n_groups);
-
-            set_progress("Generating lamps", group_i + 1, n_groups)?;
-            report_lamp_group(progress)?;
+            set_progress("Generating lamps", group_i, n_groups)?;
+            report_lamp_group(group_i, n_groups)?;
 
             let grp_left = group_i * self.max_cols_per_grp;
             let grp_width = (self.max_cols_per_grp).min(self.dim.x - grp_left);
@@ -651,7 +649,7 @@ impl<'a> BlueprintGenerator<'a> {
 
             for grp_i in 0..n_grps {
                 if matches!(mode, Mode::Static { const_cb: true, .. }) {
-                    set_progress("Generating data", grp_i + 1, n_grps)?;
+                    set_progress("Generating data", grp_i, n_grps)?;
                 }
                 let state = &mut info.patch_states[grp_i as usize]; // Individual state for each group of lamps
                 let data_combs = &mut group_data_combs[grp_i as usize];
@@ -896,7 +894,7 @@ impl<'a> BlueprintGenerator<'a> {
                 buf.clear();
 
                 if i.is_multiple_of(0x0001_0000) {
-                    set_progress("Generating wires", i + 1, n_wires)?;
+                    set_progress("Generating wires", i, n_wires)?;
                 }
             }
         }

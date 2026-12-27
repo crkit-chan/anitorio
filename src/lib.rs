@@ -386,17 +386,19 @@ pub async fn run_blueprint(
         frame_data = Some(generator.with_palette(palette));
     }
 
+    let mut total_in_bytes = 0_usize;
     callbacks::set_is_preview(false)?;
 
     // Yields JSON or compressed blueprint in chunks
     {
-        // Custom writer that invokes a callback whenever chunk size is reached.
         let hasher_clone = Rc::clone(&download_hasher);
+
+        // Custom writer that invokes a callback whenever chunk size is reached.
         let writer = ioutil::BufWriter::new(1024 * 1024, !args.low_mem_usage, move |chunk| {
             // Update hash
             let mut hasher = hasher_clone.borrow_mut();
             hasher.update(&chunk);
-            callbacks::set_download_size(hasher.count())?;
+            callbacks::set_download_size(total_in_bytes, hasher.count())?;
 
             // Add chunk to buffer
             let promise = callbacks.on_chunk.call_n((&(&*chunk).into(),))?;
@@ -404,15 +406,15 @@ pub async fn run_blueprint(
 
             Ok(())
         });
-
         let generator = BlueprintGenerator::new(frame_data, &args).await?;
         let mut encoder = BlueprintEncoder::new(generator, &args, writer)?;
 
-        // `encoder.next()` may generate a series of chunks
-        while encoder.next().await?.is_some() {
-            // log!("{}", encoder.amount());
+        while let Some(n_bytes) = encoder.next().await? {
             flush(promises.take()).await?; // Wait for all those chunks to be sent
+            total_in_bytes += n_bytes;
+            callbacks::set_download_size(total_in_bytes, download_hasher.borrow().count())?;
         }
+
         encoder.finish().await?.finish().map_js_err("Stream finish err")
     }?;
 
@@ -425,7 +427,7 @@ pub async fn run_blueprint(
         let hex = hasher.finalize().to_hex();
         (hasher.count(), hex)
     };
-    callbacks::set_download_size(downloaded_size)?;
+    callbacks::set_download_size(total_in_bytes, downloaded_size)?;
 
     // Extra metadata
     let obj = js_sys::Object::new();

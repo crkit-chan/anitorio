@@ -20,6 +20,10 @@ export function arraysEqual<T>(a: readonly T[], b: readonly T[]) {
   return true;
 }
 
+export function bigintFracToPercentage(current: bigint, total: bigint, { precision = 5n } = {}): number {
+  return Number((current * 100n * 10n ** precision) / total) / 10 ** Number(precision);
+}
+
 export function createImperative<T>(props: { ref?: Ref<T> }, value: T) {
   assignRef(props.ref, value);
 }
@@ -155,25 +159,39 @@ export function formatDuration(totalMs: number, { format = "number" }: { format?
   ].join("");
 }
 
-export function formatFileSize(bytes: number, { resolution = 0 } = {}) {
-  if (bytes === 0) return "0 Bytes";
+export function formatFileSize(bytes: bigint | number, { resolution = 0 } = {}): string {
+  if (bytes === 0 || bytes === 0n) return "0 Bytes";
+  if (typeof bytes === "number") {
+    if (!Number.isFinite(bytes)) return "0 Bytes";
+    bytes = BigInt(Math.trunc(Math.abs(bytes)));
+  }
 
-  const UNIT = 1024;
-  const sign = bytes < 0 ? "-" : "";
-  bytes = Math.abs(bytes);
+  const UNIT = 1024n;
+  const units = ["Bytes", "KB", "MB", "GB", "TB"] as const;
 
-  const units = ["Bytes", "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(UNIT));
+  const sign = bytes < 0n ? "-" : "";
+  bytes = bytes < 0n ? -bytes : bytes;
+
+  // Find the largest applicable unit.
+  let i = 0;
+  let divisor = 1n;
+
+  while (i < units.length - 1 && bytes >= divisor * UNIT) {
+    divisor *= UNIT;
+    i++;
+  }
 
   const parts = [];
 
   for (let j = i; j >= Math.max(0, i - resolution); j--) {
-    const value = Math.floor(bytes / UNIT ** j);
+    const value = bytes / divisor;
 
-    if (value > 0) {
+    if (value > 0n) {
       parts.push(`${value} ${units[j]}`);
-      bytes %= UNIT ** j;
+      bytes %= divisor;
     }
+
+    divisor /= UNIT;
   }
 
   return sign + parts.join(", ");

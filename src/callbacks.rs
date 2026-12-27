@@ -5,33 +5,40 @@ use wasm_bindgen::prelude::*;
 use crate::prelude::*;
 use crate::ts;
 
-/// Color count: packed RGBA8 + count as String
-#[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetColorCountsArgs {
-    #[serde(with = "serde_wasm_bindgen::preserve")]
-    /// Packed Vec<[u8; 4]>
-    colors:      js_sys::DataView,
-    #[serde(with = "serde_wasm_bindgen::preserve")]
-    /// Packed Vec<u128>
-    counts:      js_sys::DataView,
-    is_final:    bool,
-    total_count: String,
+#[derive(tsify::Tsify, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Callback {
+    /// Color count: packed RGBA8 + count as String
+    #[serde(rename_all = "camelCase")]
+    ColorCounts {
+        /// Packed Vec<[u8; 4]>
+        #[serde(with = "serde_wasm_bindgen::preserve")]
+        colors:      js_sys::DataView,
+        /// Packed Vec<u128>
+        #[serde(with = "serde_wasm_bindgen::preserve")]
+        counts:      js_sys::DataView,
+        is_final:    bool,
+        total_count: u128,
+    },
+    #[serde(rename_all = "camelCase")]
+    DownloadSize { in_bytes: u128, out_bytes: u128 },
+    #[serde(rename_all = "camelCase")]
+    IsPreview { is_preview: bool },
+    #[serde(rename_all = "camelCase")]
+    LampGroup { current: u128, total: u128 },
+    #[serde(rename_all = "camelCase")]
+    Progress {
+        status:  String,
+        current: u128,
+        total:   u128,
+    },
 }
 
-#[derive(tsify::Tsify, serde::Deserialize)]
+#[derive(tsify::Tsify, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Callbacks {
     #[serde(with = "serde_wasm_bindgen::preserve")]
-    on_lamp_group:     ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
-    #[serde(with = "serde_wasm_bindgen::preserve")]
-    on_progress:       ts::TsFn<fn(ts::TsStr, ts::TsBigInt, ts::TsBigInt) -> ts::TsVoid>,
-    #[serde(with = "serde_wasm_bindgen::preserve")]
-    set_download_size: ts::TsFn<fn(ts::TsNum) -> ts::TsVoid>,
-    #[serde(with = "serde_wasm_bindgen::preserve")]
-    set_is_preview:    ts::TsFn<fn(ts::TsBool) -> ts::TsVoid>,
-    #[serde(with = "serde_wasm_bindgen::preserve")]
-    set_color_counts:  ts::TsFn<fn(ts::TsIntoRust<SetColorCountsArgs>) -> ts::TsVoid>,
+    on_callback: ts::TsFn<fn(ts::TsIntoRust<Callback>) -> ts::TsVoid>,
 }
 
 #[thread_local]
@@ -44,45 +51,58 @@ static CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
 /// * `callbacks` - An object of JS functions that will be called during the generation process.
 #[wasm_bindgen]
 pub fn set_callbacks(cbs: &tsify::Ts<Callbacks>) -> JsResult {
-    CALLBACKS.replace(Some(cbs.to_rust().map_js_err("Could not convert to Rust")?));
+    CALLBACKS.replace(Some(cbs.to_rust()?));
     Ok(())
 }
 
 #[inline]
 #[allow(clippy::expect_used, reason = "Utility, should throw")]
-pub fn with_callbacks<R>(f: impl FnOnce(&Callbacks) -> R) -> R {
-    let data = CALLBACKS.borrow();
-    f(data.as_ref().expect("Callbacks not initialized yet!"))
+pub fn invoke_callback(value: Callback) -> JsResult {
+    let callbacks = CALLBACKS.borrow();
+    let callbacks = callbacks.as_ref().expect("Callbacks not initialized yet!");
+    callbacks.on_callback.call_n((&value.into(),))?;
+    Ok(())
 }
 
 #[inline]
-pub fn report_lamp_group<T: Into<f64>>(percentage: T) -> JsResult {
-    let pct = 100.0 * percentage.into();
-    with_callbacks(|cbs| cbs.on_lamp_group.call_n((&pct.into(),)))?;
-    Ok(())
+pub fn report_lamp_group<
+    C: TryInto<u128, Error: core::error::Error>,
+    T: TryInto<u128, Error: core::error::Error>,
+>(
+    current: C, total: T,
+) -> JsResult {
+    let (current, total) = (current.try_into()?, total.try_into()?);
+    invoke_callback(Callback::LampGroup { current, total })
 }
 
 #[inline]
 pub fn set_is_preview(is_preview: bool) -> JsResult {
-    with_callbacks(|cbs| cbs.set_is_preview.call_n((&is_preview.into(),)))?;
-    Ok(())
+    invoke_callback(Callback::IsPreview { is_preview })
 }
 
 #[inline]
-pub fn set_download_size(size: u64) -> JsResult {
-    let size = size as f64;
-    with_callbacks(|cbs| cbs.set_download_size.call_n((&size.into(),)))?;
-    Ok(())
+pub fn set_download_size<
+    I: TryInto<u128, Error: core::error::Error>,
+    O: TryInto<u128, Error: core::error::Error>,
+>(
+    in_bytes: I, out_bytes: O,
+) -> JsResult {
+    let (in_bytes, out_bytes) = (in_bytes.try_into()?, out_bytes.try_into()?);
+    invoke_callback(Callback::DownloadSize { in_bytes, out_bytes })
 }
 
 /// Reports progress back to JS.
 #[inline]
-pub fn set_progress(
-    msg: &str, current: impl Into<js_sys::BigInt>, total: impl Into<js_sys::BigInt>,
+pub fn set_progress<
+    S: Into<String>,
+    C: TryInto<u128, Error: core::error::Error>,
+    T: TryInto<u128, Error: core::error::Error>,
+>(
+    status: S, current: C, total: T,
 ) -> JsResult {
-    let msg = wasm_bindgen::intern(msg);
-    with_callbacks(|cbs| cbs.on_progress.call_n((&msg.into(), &current.into(), &total.into())))?;
-    Ok(())
+    let (status, current, total) = (status.into(), current.try_into()?, total.try_into()?);
+    wasm_bindgen::intern(&status);
+    invoke_callback(Callback::Progress { status, current, total })
 }
 
 #[inline]
@@ -91,15 +111,10 @@ pub fn set_color_counts(mut counts: Vec<(u32, u128)>, total: u128, is_final: boo
     counts.truncate(100); // Keep only first 100 elements
 
     let (colors, counts): (Vec<_>, Vec<_>) = counts.into_iter().unzip();
-    let js_args = SetColorCountsArgs {
-        //
-        colors: wasm_slice(colors), // Little endian
-        counts: wasm_slice(counts), // Little endian
+    invoke_callback(Callback::ColorCounts {
+        colors: wasm_slice(colors),
+        counts: wasm_slice(counts),
         is_final,
-        total_count: itoa::Buffer::new().format(total).to_owned(), /* pass as string, converted
-                                                                    * to BigInt in JS */
-    };
-    with_callbacks(|cbs| cbs.set_color_counts.call_n((&js_args.into(),)))?;
-
-    Ok(())
+        total_count: total,
+    })
 }

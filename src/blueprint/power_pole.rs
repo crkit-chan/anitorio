@@ -77,7 +77,7 @@ impl PowerPoleOccupied {
             });
             (reqs.into_iter().enumerate().map(|(i, req)| {
                 if matches!(args.image_args.mode, Mode::Static { .. }) && i.is_multiple_of(256) {
-                    set_progress("Preparing power poles", i + 1, n_poles)?;
+                    set_progress("Preparing power poles", i, n_poles)?;
                 }
                 Ok((bytemuck::cast(req), curr_ent_n + i as u32))
             }))
@@ -90,7 +90,7 @@ impl PowerPoleOccupied {
 
         for (i, (&pos, &ent_n)) in pole_pos_map.iter().enumerate() {
             if matches!(args.image_args.mode, Mode::Static { .. }) && i.is_multiple_of(256) {
-                set_progress("Generating power poles", i + 1, n_poles)?;
+                set_progress("Generating power poles", i, n_poles)?;
             }
 
             let mut en = self.ref_entity.clone();
