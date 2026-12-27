@@ -237,6 +237,12 @@ pub async fn run_blueprint(
 
     const SYNC_TIME_MS: f64 = 1000.0;
 
+    async fn flush(promises: Vec<js_sys::Promise<(), JsError>>) -> Result<(), JsError> {
+        let js_promises = js_sys::Array::from(&JsValue::from(promises));
+        (js_sys::Promise::all(&js_promises).await).map_js_err("Could not wait for write")?;
+        Ok(())
+    }
+
     let download_hasher = Rc::new(RefCell::new(blake3::Hasher::new()));
     let mut args: BlueprintArgs = args.to_rust().map_js_err("Could not parse arguments")?;
     let callbacks: RunBlueprintCallbacks = callbacks.to_rust().map_js_err("Could not callbacks")?;
@@ -363,7 +369,6 @@ pub async fn run_blueprint(
             .with_progress_message("Scanning colors");
 
             palette = Some(generator.into_palette(palette_size, shading_speed).await?);
-
             callbacks.reset_generator.call_n(())?.await?;
         }
 
@@ -383,43 +388,38 @@ pub async fn run_blueprint(
 
     callbacks::set_is_preview(false)?;
 
-    // Custom writer that invokes a callback whenever chunk size is reached.
-    let hasher_clone = Rc::clone(&download_hasher);
-    let writer = ioutil::BufWriter::new(1024 * 1024, !args.low_mem_usage, move |chunk| {
-        // Update hash
-        let mut hasher = hasher_clone.borrow_mut();
-        hasher.update(&chunk);
-        callbacks::set_download_size(hasher.count())?;
-
-        // Add chunk to buffer
-        let promise = callbacks.on_chunk.call_n((&(&*chunk).into(),))?;
-        promise_q.borrow_mut().push(promise);
-
-        Ok(())
-    });
-
     // Yields JSON or compressed blueprint in chunks
-    let generator = BlueprintGenerator::new(frame_data, &args).await?;
-    let mut encoder = BlueprintEncoder::new(generator, &args, writer)?;
+    {
+        // Custom writer that invokes a callback whenever chunk size is reached.
+        let hasher_clone = Rc::clone(&download_hasher);
+        let writer = ioutil::BufWriter::new(1024 * 1024, !args.low_mem_usage, move |chunk| {
+            // Update hash
+            let mut hasher = hasher_clone.borrow_mut();
+            hasher.update(&chunk);
+            callbacks::set_download_size(hasher.count())?;
 
-    let flush = async || -> Result<(), JsError> {
-        let js_promises = js_sys::Array::from(&JsValue::from(promises.take()));
-        (js_sys::Promise::all(&js_promises).await).map_js_err("Could not wait for write")?;
-        Ok(())
-    };
+            // Add chunk to buffer
+            let promise = callbacks.on_chunk.call_n((&(&*chunk).into(),))?;
+            promise_q.borrow_mut().push(promise);
 
-    // `encoder.next()` may generate a series of chunks
-    while encoder.next().await?.is_some() {
-        flush().await?; // Wait for all those chunks to be sent
-    }
+            Ok(())
+        });
 
-    let writer = encoder.finish().await?;
-    writer.finish().map_js_err("Stream finish err")?;
+        let generator = BlueprintGenerator::new(frame_data, &args).await?;
+        let mut encoder = BlueprintEncoder::new(generator, &args, writer)?;
 
-    flush().await?; // Flush tail
+        // `encoder.next()` may generate a series of chunks
+        while encoder.next().await?.is_some() {
+            // log!("{}", encoder.amount());
+            flush(promises.take()).await?; // Wait for all those chunks to be sent
+        }
+        encoder.finish().await?.finish().map_js_err("Stream finish err")
+    }?;
 
+    flush(promises.take()).await?; // Flush tail
     callbacks.finish.call_n(())?.await?;
 
+    // Finalize hasher
     let (downloaded_size, hash) = {
         let hasher = download_hasher.borrow();
         let hex = hasher.finalize().to_hex();
@@ -427,8 +427,7 @@ pub async fn run_blueprint(
     };
     callbacks::set_download_size(downloaded_size)?;
 
-    log!("{downloaded_size}");
-
+    // Extra metadata
     let obj = js_sys::Object::new();
     obj.reflect_set("downloadSize", downloaded_size as f64)?;
     obj.reflect_set("hash", hash.as_str())?;

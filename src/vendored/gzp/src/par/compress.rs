@@ -73,8 +73,8 @@ impl<F: FormatSpec> ParCompressBuilder<F> {
     /// Set the [`num_threads`](ParCompressBuilder.num_threads) that will be used for compression.
     ///
     /// Note that one additional thread will be used for writing. Threads equal to `num_threads`
-    /// will be spun up in the background and will remain blocking and waiting for blocks to compress
-    /// until ['finish`](ParCompress.finish) is called.
+    /// will be spun up in the background and will remain blocking and waiting for blocks to
+    /// compress until ['finish`](ParCompress.finish) is called.
     ///
     /// # Errors
     /// - [`GzpError::NumThreads`] error if 0 threads selected.
@@ -168,6 +168,16 @@ pub struct ParCompress<F: FormatSpec, W: Write> {
     writer:            Option<W>,
 }
 impl<F: FormatSpec, W: Write> ParCompress<F, W> {
+    #[must_use]
+    pub fn amount(&self) -> u64 {
+        self.running_check.amount()
+    }
+
+    #[must_use]
+    pub fn dictionary(&self) -> Option<&Bytes> {
+        self.dictionary.as_ref()
+    }
+
     fn ensure_header(&mut self) -> io::Result<()> {
         if !self.header_written {
             (self.writer.as_mut().unwrap())
@@ -212,7 +222,6 @@ impl<F: FormatSpec, W: Write> ParCompress<F, W> {
                 let previous_start = previous.len().saturating_sub(DICT_SIZE - buffer.len());
                 dictionary.extend_from_slice(&previous[previous_start..]);
                 dictionary.extend_from_slice(buffer);
-
                 dictionary.freeze()
             } else {
                 buffer.clone()

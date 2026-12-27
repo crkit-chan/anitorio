@@ -1,27 +1,32 @@
-#[cfg(feature = "threads")]
-use async_channel::{Receiver, Sender};
 use base64::engine::GeneralPurpose;
 use base64::engine::general_purpose::STANDARD;
 use base64::write::EncoderWriter;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 #[cfg(feature = "threads")]
-use gzp::ZWriter as _;
-#[cfg(feature = "threads")]
-use gzp::deflate::Zlib;
-#[cfg(feature = "threads")]
-use gzp::par::compress::ParCompressBuilder;
-#[cfg(feature = "threads")]
-use rayon::spawn;
+use {
+    alloc::sync::Arc,
+    async_channel::{Receiver, Sender},
+    core::sync::atomic::{AtomicU64, Ordering},
+    gzp::{ZWriter as _, deflate::Zlib, par::compress::ParCompressBuilder},
+    rayon::spawn,
+};
 
 use super::generator::BlueprintGenerator;
 use crate::constants::FACTORIO_VERSION_PREFIX;
+use crate::ioutil::CountingWriter;
 use crate::prelude::*;
 
 #[cfg(feature = "threads")]
 enum CompressionMode {
     Blueprint,
     RawCompressed,
+}
+
+#[cfg(feature = "threads")]
+#[derive(Default)]
+struct CompressionState {
+    amount: AtomicU64,
 }
 
 #[cfg(feature = "threads")]
@@ -47,65 +52,58 @@ impl io::Write for ChannelWriter {
 #[cfg(feature = "threads")]
 fn compress(
     mode: &CompressionMode, n_threads: u8, input: &Receiver<Vec<u8>>,
-    output: &Sender<Result<bytes::Bytes, String>>,
+    output: &Sender<Result<bytes::Bytes, String>>, state: &CompressionState,
 ) -> io::Result<()> {
-    let writer = ChannelWriter { tx: output.clone() };
-    let writer = io::BufWriter::with_capacity(64 * 1024, writer);
-
-    match *mode {
-        CompressionMode::Blueprint => {
-            let base64 = EncoderWriter::new(writer, &STANDARD);
-
-            let mut encoder = ParCompressBuilder::<Zlib>::new()
-                .num_threads(usize::from(n_threads))
-                .map_err(|e| io::Error::other(e.to_string()))?
-                .compression_level(Compression::best())
-                .from_writer(base64);
-
-            while let Ok(chunk) = futures_lite::future::block_on(input.recv()) {
-                encoder.write_all(&chunk)?;
-            }
-
-            // Finish zlib, then finish base64 encoding.
-            let mut base64 = encoder.finish().map_err(|e| io::Error::other(e.to_string()))?;
-            let mut writer = base64.finish()?;
-            writer.flush()?;
-        },
-        CompressionMode::RawCompressed => {
-            let mut encoder = ParCompressBuilder::<Zlib>::new()
-                .num_threads(usize::from(n_threads))
-                .map_err(|e| io::Error::other(e.to_string()))?
-                .compression_level(Compression::best())
-                .from_writer(writer);
-
-            while let Ok(chunk) = futures_lite::future::block_on(input.recv()) {
-                encoder.write_all(&chunk)?;
-            }
-
-            let mut writer = encoder.finish().map_err(|e| io::Error::other(e.to_string()))?;
-            writer.flush()?;
-        },
+    #[inline]
+    fn encoder_write<W: io::Write>(
+        encoder: ParCompressBuilder<Zlib>, writer: W, input: &Receiver<Vec<u8>>,
+        state: &CompressionState,
+    ) -> io::Result<W> {
+        let mut encoder = encoder.from_writer(writer);
+        while let Ok(chunk) = futures_lite::future::block_on(input.recv()) {
+            encoder.write_all(&chunk)?;
+            state.amount.store(encoder.amount(), Ordering::Relaxed);
+        }
+        encoder.finish().map_err(|e| io::Error::other(e.to_string()))
     }
 
-    Ok(())
+    let writer = ChannelWriter { tx: output.clone() };
+    let writer = io::BufWriter::with_capacity(64 * 1024, writer);
+    let encoder = ParCompressBuilder::<Zlib>::new()
+        .num_threads(usize::from(n_threads))
+        .map_err(|e| io::Error::other(e.to_string()))?
+        .compression_level(Compression::best());
+
+    let mut writer = match *mode {
+        CompressionMode::Blueprint => {
+            let writer = EncoderWriter::new(writer, &STANDARD);
+            encoder_write(encoder, writer, input, state)?.finish()?
+        },
+        CompressionMode::RawCompressed => encoder_write(encoder, writer, input, state)?,
+    };
+    writer.flush()
 }
 
 #[cfg(feature = "threads")]
 struct Compressor {
     input:  Option<Sender<Vec<u8>>>,
     output: Receiver<Result<bytes::Bytes, String>>,
+    state:  Arc<CompressionState>,
 }
 #[cfg(feature = "threads")]
 impl Compressor {
     pub fn new(mode: CompressionMode, n_threads: u8) -> Self {
         let (input_tx, input_rx) = async_channel::bounded(4);
         let (output_tx, output_rx) = async_channel::unbounded();
+        let state = Arc::new(CompressionState::default());
+        let worker_state = Arc::clone(&state);
+
         spawn(move || {
-            if let Err(e) = compress(&mode, n_threads, &input_rx, &output_tx) {
+            if let Err(e) = compress(&mode, n_threads, &input_rx, &output_tx, &worker_state) {
                 _ = futures_lite::future::block_on(output_tx.send(Err(e.to_string())));
             }
         });
-        Self { input: Some(input_tx), output: output_rx }
+        Self { input: Some(input_tx), output: output_rx, state }
     }
     #[inline]
     pub async fn next_chunk(&self) -> Option<Result<bytes::Bytes, String>> {
@@ -145,7 +143,7 @@ enum OutputWriter<'a, W: io::Write> {
         compressor: Compressor,
         writer:     W,
     },
-    Json(W),
+    Json(CountingWriter<W>),
 }
 impl<W: io::Write> io::Write for OutputWriter<'_, W> {
     #[inline]
@@ -199,7 +197,7 @@ impl<W: io::Write> OutputWriter<'_, W> {
             Self::Blueprint(z) => z.finish()?.finish()?,
             Self::Json(mut w) => {
                 w.flush()?;
-                w
+                w.into_inner()
             },
             Self::RawCompressed(z) => z.finish()?,
             #[cfg(feature = "threads")]
@@ -239,9 +237,20 @@ impl<'a, W: io::Write> BlueprintEncoder<'a, W> {
             OutputFormat::RawCompressed => {
                 OutputWriter::RawCompressed(ZlibEncoder::new(writer, Compression::best()))
             },
-            _ => OutputWriter::Json(writer),
+            _ => OutputWriter::Json(CountingWriter::new(writer)),
         };
         Ok(Self { generator, writer })
+    }
+
+    pub fn amount(&self) -> u64 {
+        match self.writer {
+            OutputWriter::Blueprint(ref compressor) => compressor.total_in(),
+            OutputWriter::RawCompressed(ref compressor) => compressor.total_in(),
+            OutputWriter::Json(ref writer) => writer.amount(),
+            OutputWriter::ThreadedCompressed { ref compressor, .. } => {
+                compressor.state.amount.load(Ordering::Relaxed)
+            },
+        }
     }
 
     #[inline]
