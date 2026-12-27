@@ -184,7 +184,7 @@
     "step": 1,
     "tooltip": "Sets the vertical margin between the top of the lamps and the bottom of the data combinators."
   },
-  "imageRotation": {
+  "rotate": {
     "name": "Rotation",
     "type": "select",
     "tooltip": "Rotates the GIF before processing it, then rotates the entire blueprint back after processing. This has the effect of rotating all non-lamp entities around the display.",
@@ -196,7 +196,7 @@
     },
     "splash": "Note: does not rotate the final GIF"
   },
-  "flippedAxes": {
+  "flip": {
     "name": "Flip Axes",
     "type": "select",
     "tooltip": "Mirrors the GIF before processing it, then un-mirrors all entities after blueprint generation. This has the effect of mirroring the side combinators appear on.",

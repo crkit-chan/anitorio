@@ -201,31 +201,23 @@ async function main() {
 
       let currFps = NaN;
 
-      const { args: blueprintArgs, imageData }: { args: BlueprintArgs; imageData: Uint8Array | ArrayBufferCls | File } = evt.data.generate;
-      const { imageArgs, outputFormat } = blueprintArgs;
-      const useJsDecodedVideo = imageArgs.mimeType.startsWith("video/");
-      const useSparseDecoding = imageArgs.targetFps <= 10;
+      const { args, imageData }: { args: BlueprintArgs; imageData: Uint8Array | ArrayBufferCls | File } = evt.data.generate;
+      const useJsDecodedVideo = args.mimeType.startsWith("video/");
+      const useSparseDecoding = args.targetFps <= 10;
 
       let videoInit: Promise<unknown> = Promise.resolve();
 
       try {
-        if (blueprintArgs.streamingDownload) {
+        if (args.streamingDownload) {
           waitForWriterReady();
         }
 
-        const prefix = FILE_PREFIX_MAP[outputFormat as keyof typeof FILE_PREFIX_MAP];
-        if (!prefix) throw new Error(`Unknown output format: ${outputFormat}`);
+        const prefix = FILE_PREFIX_MAP[args.outputFormat as keyof typeof FILE_PREFIX_MAP];
+        if (!prefix) throw new Error(`Unknown output format: ${args.outputFormat}`);
 
         const filename = `blueprint.${prefix}`;
 
-        writerPort.postMessage({
-          writerArgs: {
-            type: "start",
-            filename,
-            streamingDownload: blueprintArgs.streamingDownload,
-            dryRun: blueprintArgs.dryRun,
-          },
-        });
+        writerPort.postMessage({ writerArgs: { type: "start", filename, streamingDownload: args.streamingDownload, dryRun: args.dryRun } });
 
         await writerReady;
 
@@ -236,13 +228,11 @@ async function main() {
               ? new Uint8Array(imageData)
               : null;
 
-        const { imageArgs } = blueprintArgs;
-
-        if (imageArgs.mimeType.startsWith("video/")) {
+        if (args.mimeType.startsWith("video/")) {
           videoInit = videoRequest("init", {
             file: new Blob([imageData as File]),
-            dimensions: imageArgs.outDim!,
-            targetFps: imageArgs.targetFps,
+            dimensions: args.outDim!,
+            targetFps: args.targetFps,
             maxBufferedFrames: 4,
           });
         }
@@ -255,7 +245,7 @@ async function main() {
         __ABORT__ = null;
 
         const reader = new FileReaderSync();
-        const blueprintMetadata = await run_blueprint(blueprintArgs, {
+        const blueprintMetadata = await run_blueprint(args, {
           getDataLen: () => inputData?.byteLength ?? 0,
           getData(from, to) {
             if (__ABORT__) throw "Aborted";
@@ -309,7 +299,7 @@ async function main() {
 
               sourceCtx.putImageData(imageData, 0, 0);
 
-              const rotation = imageArgs.rotate === "none" ? 0 : 360 - parseInt(imageArgs.rotate.match(/\d+/)![0]);
+              const rotation = args.rotate === "none" ? 0 : 360 - parseInt(args.rotate.match(/\d+/)![0]);
               const swap = rotation === 90 || rotation === 270;
               const outWidth = swap ? height : width;
               const outHeight = swap ? width : height;
@@ -325,9 +315,9 @@ async function main() {
 
               appPort.postMessage({ dimensions: { dimensions: [outWidth, outHeight] } });
 
-              if (imageArgs.flip !== "none") {
+              if (args.flip !== "none") {
                 const flipMap: Record<string, [number, number]> = { both: [-1, -1], x: [-1, 1], y: [1, -1] };
-                ctx.scale(...flipMap[imageArgs.flip]);
+                ctx.scale(...flipMap[args.flip]);
               }
               if (rotation % 360 !== 0) {
                 ctx.rotate((rotation * Math.PI) / 180);
@@ -374,9 +364,9 @@ async function main() {
                 transform: false
                   ? undefined
                   : {
-                      flipX: imageArgs.flip === "x" || imageArgs.flip === "both",
-                      flipY: imageArgs.flip === "y" || imageArgs.flip === "both",
-                      rotation: +imageArgs.rotate.match(/\d+$/)! as 0 | 90 | 180 | 270,
+                      flipX: args.flip === "x" || args.flip === "both",
+                      flipY: args.flip === "y" || args.flip === "both",
+                      rotation: +args.rotate.match(/\d+$/)! as 0 | 90 | 180 | 270,
                     },
               },
               useProxyBuf ? [buf.buffer] : [],

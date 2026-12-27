@@ -28,21 +28,21 @@ pub enum Callback {
     LampGroup { current: u128, total: u128 },
     #[serde(rename_all = "camelCase")]
     Progress {
-        status:  String,
         current: u128,
+        status:  String,
         total:   u128,
     },
 }
 
-#[derive(tsify::Tsify, serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
-pub struct Callbacks {
+pub struct SetCallbacksArgs {
     #[serde(with = "serde_wasm_bindgen::preserve")]
     on_callback: ts::TsFn<fn(ts::TsIntoRust<Callback>) -> ts::TsVoid>,
 }
 
 #[thread_local]
-static CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
+static CALLBACKS: RefCell<Option<SetCallbacksArgs>> = RefCell::new(None);
 
 /// Sets the static callbacks to be used during blueprint generation.
 ///
@@ -50,8 +50,8 @@ static CALLBACKS: RefCell<Option<Callbacks>> = RefCell::new(None);
 ///
 /// * `callbacks` - An object of JS functions that will be called during the generation process.
 #[wasm_bindgen]
-pub fn set_callbacks(cbs: &tsify::Ts<Callbacks>) -> JsResult {
-    CALLBACKS.replace(Some(cbs.to_rust()?));
+pub fn set_callbacks(args: &tsify::Ts<SetCallbacksArgs>) -> JsResult {
+    CALLBACKS.replace(Some(args.to_rust()?));
     Ok(())
 }
 

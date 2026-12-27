@@ -86,7 +86,7 @@ export function setInitialValuesJSON(json: string) {
 }
 export function getInitialValues(): typeof INITIAL_VALUES &
   Pick<BlueprintArgs, "outputFormat"> &
-  Pick<ImageArgs, "mode" | "resamplingFilter"> &
+  Pick<ImageArgs, "flip" | "mode" | "resamplingFilter" | "rotate"> &
   (Pick<BlueprintArgs, "signalSorting"> | { signalSorting: "auto" }) {
   const prev = localStorage.getItem(FORM_DATA_KEY);
 

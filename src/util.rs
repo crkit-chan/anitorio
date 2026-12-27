@@ -385,4 +385,8 @@ where Self::IntoIter: ExactSizeIterator
 {
 }
 
+/// Represents a [`Result`] that may return a [`JsError`]. Most [`Err`] types can be auto-cast to
+/// [`JsError`].
+///
+/// For convenience, [`T`] defaults to `()`.
 pub type JsResult<T = ()> = Result<T, JsError>;

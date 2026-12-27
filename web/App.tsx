@@ -39,16 +39,7 @@ import {
   useErrM,
 } from "@/utils.ts";
 import type { ColorCounts } from "@/workers/wasmWorker";
-import type {
-  BlueprintArgs,
-  Callback,
-  ImageArgs,
-  ImageFlip,
-  ImageRotate,
-  ResamplingFilter,
-  SignalDataCacheArgs,
-  SignalSorting,
-} from "@anitorio_wasm";
+import type { BlueprintArgs, Callback, ImageFlip, ImageRotate, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show, untrack } from "solid-js";
 import FactorioTooltip from "./components/FactorioTooltip.tsx";
 
@@ -416,19 +407,12 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         connectionDirection,
         customHeight,
         customWidth,
-        flippedAxes,
-        fullQualityScan,
         imageFilters,
-        imageRotation,
         maxGroupSize,
-        maxSize,
         mode,
         powerPoleQuality,
-        resamplingFilter,
-        shadingSpeed,
         signalCompressionType,
         signalSorting,
-        useSpatialPalette,
         staticImageMode,
         targetFps,
         temporalCompressionWindow,
@@ -441,42 +425,32 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     const args = {
       ...inputArgs,
       customDim: [+formData.customWidth, +formData.customHeight],
-      imageArgs: {
-        allowJsResize: !!formData.allowJsResize,
-        duration: currFile()!.type.startsWith("video")
-          ? refs.video.duration
-          : animationInfo()
-            ? animationInfo()!.duration! / 1000
-            : undefined,
-        filters: [{ type: "brightness", value: -20 }],
-        flip: `${formData.flippedAxes}` as ImageArgs["flip"],
-        fullQualityScan: !!formData.fullQualityScan,
-        grayscaleBits: +(formData.colorFormat.match(/gray-(\d+)/)?.[1] ?? 0),
-        inDim: [animationInfo()!.width!, animationInfo()!.height!],
-        maxSize: +formData.maxSize,
-        // Handle incorrect MIME type to fallback to browser-based decoding
-        mimeType: !isGifOrWebp() && ["image/gif", "image/webp"].includes(currFile()!.type) ? "image/*" : currFile()!.type,
-        mode: ((!currFile() || !isStaticImage()) && formData.mode) || {
-          staticImage: {
-            useConstantCombinators: formData.staticImageMode === "constant",
-            useCombinators: formData.staticImageMode !== "lamps",
-            useTimer: formData.staticImageMode === "video",
-          },
+      duration: currFile()!.type.startsWith("video")
+        ? refs.video.duration
+        : animationInfo()
+          ? animationInfo()!.duration! / 1000
+          : undefined,
+      filters: [{ type: "brightness", value: -20 }],
+      grayscaleBits: +(formData.colorFormat.match(/gray-(\d+)/)?.[1] ?? 0),
+      inDim: [animationInfo()!.width!, animationInfo()!.height!],
+      // Handle incorrect MIME type to fallback to browser-based decoding
+      mimeType: !isGifOrWebp() && ["image/gif", "image/webp"].includes(currFile()!.type) ? "image/*" : currFile()!.type,
+      mode: ((!currFile() || !isStaticImage()) && formData.mode) || {
+        staticImage: {
+          useConstantCombinators: formData.staticImageMode === "constant",
+          useCombinators: formData.staticImageMode !== "lamps",
+          useTimer: formData.staticImageMode === "video",
         },
-        nFrames: animationInfo()?.frames || undefined,
-        outDim: outDim(),
-        paletteSize: isStaticImage() ? 0 : +(formData.colorFormat.match(/color-(\d+)/)?.[1] ?? 0),
-        resamplingFilter: `${formData.resamplingFilter}` as ResamplingFilter,
-        rotate: `${formData.imageRotation}` as ImageArgs["rotate"],
-        shadingSpeed: +formData.shadingSpeed,
-        useSpatialPalette: !!formData.useSpatialPalette,
-        targetFps: true ? +formData.targetFps : Math.min(+formData.targetFps, animationInfo()?.minimumFps ?? Infinity),
       },
       maxGroupSize: formData.maxGroupSize || undefined,
       name: currFile()!.name,
+      nFrames: animationInfo()?.frames || undefined,
+      outDim: outDim(),
+      paletteSize: isStaticImage() ? 0 : +(formData.colorFormat.match(/color-(\d+)/)?.[1] ?? 0),
       powerPoleQuality: formData.powerPoleQuality === "<default>" ? undefined : (formData.powerPoleQuality ?? undefined),
       preferGreenWires: !!(formData.wireColor === "green"),
       preferHorizontalWires: !!(formData.connectionDirection === "horizontal"),
+      targetFps: true ? +formData.targetFps : Math.min(+formData.targetFps, animationInfo()?.minimumFps ?? Infinity),
       signalCompression:
         (formData.signalCompressionType === "delta" && "delta") ||
         (formData.signalCompressionType === "temporal" ? { temporal: { window: +formData.temporalCompressionWindow } } : undefined),
@@ -673,8 +647,8 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
             style={{
               // Make the lamp generation preview update according to rotaton and flip
               "clip-path": (() => {
-                const flip = formData.flippedAxes as ImageFlip;
-                const rotate = formData.imageRotation as ImageRotate;
+                const flip = formData.flip as ImageFlip;
+                const rotate = formData.rotate as ImageRotate;
                 const progress = 100 - lampProgressPercentage();
                 let pos = (["deg90", "none", "deg270", "deg180"] as const).indexOf(rotate);
 

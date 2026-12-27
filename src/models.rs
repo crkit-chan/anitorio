@@ -19,6 +19,7 @@ pub struct BlueprintArgs {
     pub detailed_descriptions:   bool,
     pub display_margin_y:        u8,
     pub dry_run:                 bool,
+    #[serde(flatten)]
     pub image_args:              ImageArgs,
     pub include_power_poles:     bool,
     pub low_mem_usage:           bool,
