@@ -84,10 +84,13 @@ export function setInitialValues(values: object) {
 export function setInitialValuesJSON(json: string) {
   localStorage.setItem(FORM_DATA_KEY, json);
 }
-export function getInitialValues(): typeof INITIAL_VALUES &
+
+type InitialValues = typeof INITIAL_VALUES &
+  (Pick<BlueprintArgs, "signalSorting"> | { signalSorting: "auto" }) &
   Pick<BlueprintArgs, "outputFormat"> &
-  Pick<ImageArgs, "flip" | "mode" | "resamplingFilter" | "rotate"> &
-  (Pick<BlueprintArgs, "signalSorting"> | { signalSorting: "auto" }) {
+  Pick<ImageArgs, "flip" | "resamplingFilter" | "rotate"> & { mode: ImageArgs["mode"]["type"] };
+
+export function getInitialValues(): InitialValues {
   const prev = localStorage.getItem(FORM_DATA_KEY);
 
   if (prev) {

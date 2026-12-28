@@ -13,10 +13,10 @@ pub enum Callback {
     ColorCounts {
         /// Packed Vec<[u8; 4]>
         #[serde(with = "serde_wasm_bindgen::preserve")]
-        colors:      js_sys::DataView,
+        colors:      js_sys::Uint8Array,
         /// Packed Vec<u128>
         #[serde(with = "serde_wasm_bindgen::preserve")]
-        counts:      js_sys::DataView,
+        counts:      js_sys::Uint8Array,
         is_final:    bool,
         total_count: u128,
     },
@@ -112,8 +112,8 @@ pub fn set_color_counts(mut counts: Vec<(u32, u128)>, total: u128, is_final: boo
 
     let (colors, counts): (Vec<_>, Vec<_>) = counts.into_iter().unzip();
     invoke_callback(Callback::ColorCounts {
-        colors: wasm_slice(colors),
-        counts: wasm_slice(counts),
+        colors: js_sys::Uint8Array::from(bytemuck::cast_slice(&colors)),
+        counts: js_sys::Uint8Array::from(bytemuck::cast_slice(&counts)),
         is_final,
         total_count: total,
     })

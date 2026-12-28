@@ -12,23 +12,19 @@ vanilla Factorio version 2.0 and the Space Age DLC.
 
 - Convert animated GIFs to Factorio blueprints directly in your browser
 - Optimised for GIFs, but supports almost all video formats
-- Automatically downscale GIFs to fit within signal limitations
+- Can automatically downscale videos
 - Lots of configurable settings including frame rate, image size, signal presets, etc.
 - Configurable power pole qualities to reduce dead pixels
-- Attempts to maintain animation timing similar to the original GIF
-- Supports different power pole qualities when using the Space Age DLC
+- Maintains animation timing similar to the original GIF
+- Supports different power pole qualities, including qualities provided by mods
+- Supports using power poles + signals from external mods via signal presets
 - Supports using small, medium, and large power poles as well as substations
 - Superfast built-in JSON serialisation using byte-level buffers for highly used components.
   Other components use basic `serde_json` serialisation.
 - Custom vendored JSON parser (Rust), loads 50 KiB of JSON signal data in 0.3ms.
+- Uses a vendored version of `gzp` to provide parallel compression for WASM.
 - Note: This project uses WASM32 SIMD + unsafe code.
-
-### Other Features
-
-- Streaming frame-output decoder to prevent RAM spikes.
-  Theoretically can generate outputs for infinitely long videos.
-- Uses a custom vendored version of `gzp` to provide parallel threaded compression
-  for WASM.
+- Streaming frame-output decoder to prevent RAM spikes. Theoretically can generate outputs for infinitely long videos.
 
 ### Colour Palette Quantisation
 

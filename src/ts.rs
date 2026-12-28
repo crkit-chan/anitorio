@@ -8,9 +8,6 @@ use wasm_bindgen::prelude::*;
 
 use crate::prelude::*;
 
-/// Typed as `bigint` in TypeScript
-pub type TsBigInt = js_sys::BigInt;
-
 /// Typed as `boolean` in TypeScript
 pub type TsBool = js_sys::Boolean;
 
@@ -22,9 +19,6 @@ pub type TsFut<T = (), E = JsError> = js_sys::Promise<T, E>;
 
 /// Typed as `number` in TypeScript
 pub type TsNum = js_sys::Number;
-
-/// Typed as `string` in TypeScript
-pub type TsStr = js_sys::JsString;
 
 /// Typed as `void` in TypeScript.
 pub type TsVoid = js_sys::Undefined;

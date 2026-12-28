@@ -37,9 +37,10 @@ import {
   onRefSettled,
   resizeDimensions,
   useErrM,
+  type TypeAssert,
 } from "@/utils.ts";
 import type { ColorCounts } from "@/workers/wasmWorker";
-import type { BlueprintArgs, Callback, ImageFlip, ImageRotate, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
+import type { BlueprintArgs, Callback, ImageFlip, ImageRotate, Mode, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show, untrack } from "solid-js";
 import FactorioTooltip from "./components/FactorioTooltip.tsx";
 
@@ -168,12 +169,18 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         const { current, total } = callback;
         setLampProgressPercentage(bigintFracToPercentage(current, total));
       } else if (callback.type === "colorCounts") {
-        setColorCounts(callback as Callback & ColorCounts);
+        const { type, ...args } = callback;
+        setColorCounts(args as Callback & ColorCounts);
       } else if (callback.type === "isPreview") {
         const { isPreview } = callback;
         setIsPreviewPhase(isPreview);
       } else if (callback.type === "downloadSize") {
-        setDownloadStats(callback);
+        const { type, ...args } = callback;
+        setDownloadStats(args);
+      } else {
+        // This will have a TypeScript error if callback["type"] is not `never`
+        // If this has an error it means we have an unhandled `callback.type`
+        0 as TypeAssert<(typeof callback)["type"]>;
       }
     } else if (data.downloadSize) {
       const { bytes } = data.downloadSize;
@@ -435,13 +442,15 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       inDim: [animationInfo()!.width!, animationInfo()!.height!],
       // Handle incorrect MIME type to fallback to browser-based decoding
       mimeType: !isGifOrWebp() && ["image/gif", "image/webp"].includes(currFile()!.type) ? "image/*" : currFile()!.type,
-      mode: ((!currFile() || !isStaticImage()) && formData.mode) || {
-        staticImage: {
-          useConstantCombinators: formData.staticImageMode === "constant",
-          useCombinators: formData.staticImageMode !== "lamps",
-          useTimer: formData.staticImageMode === "video",
-        },
-      },
+      mode:
+        !currFile() || !isStaticImage()
+          ? ({ type: formData.mode } as Mode)
+          : {
+              type: "staticImage",
+              useConstantCombinators: formData.staticImageMode === "constant",
+              useCombinators: formData.staticImageMode !== "lamps",
+              useTimer: formData.staticImageMode === "video",
+            },
       maxGroupSize: formData.maxGroupSize || undefined,
       name: currFile()!.name,
       nFrames: animationInfo()?.frames || undefined,
@@ -452,8 +461,11 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       preferHorizontalWires: !!(formData.connectionDirection === "horizontal"),
       targetFps: true ? +formData.targetFps : Math.min(+formData.targetFps, animationInfo()?.minimumFps ?? Infinity),
       signalCompression:
-        (formData.signalCompressionType === "delta" && "delta") ||
-        (formData.signalCompressionType === "temporal" ? { temporal: { window: +formData.temporalCompressionWindow } } : undefined),
+        formData.signalCompressionType === "delta"
+          ? { type: "delta" }
+          : formData.signalCompressionType === "temporal"
+            ? { type: "temporal", window: +formData.temporalCompressionWindow }
+            : undefined,
       signalSorting: signalSorting(),
       timingSignals: timingSignals()!,
     } satisfies BlueprintArgs;
@@ -528,7 +540,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
     // We don't want to force signalPreset reinit on every user change
     const args: SignalDataCacheArgs = untrack(() => ({
-      mode: formData.mode,
+      mode: { type: formData.mode },
       signalSorting: signalSorting(),
       timingSignals: timingSignals(),
     }));

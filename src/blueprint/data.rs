@@ -6,7 +6,11 @@ use json_cursor::{Cursor, opts};
 use super::prelude::*;
 use crate::prelude::*;
 
-const OPTS: u128 = opts::NO_CHECK | opts::NO_WHITESPACE;
+const OPTS: u128 = if cfg!(debug_assertions) {
+    opts::NO_WHITESPACE
+} else {
+    opts::NO_CHECK | opts::NO_WHITESPACE
+};
 
 pub type SignalData = Box<[SignalDataEntry]>;
 pub struct SignalDataEntry {

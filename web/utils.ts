@@ -608,3 +608,6 @@ export type TNe<X, Y> =
       ? false
       : true
     : true;
+
+/** Utility for doing type assertions */
+export type TypeAssert<T extends 1 | true> = T;
