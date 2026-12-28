@@ -20,6 +20,11 @@ export function arraysEqual<T>(a: readonly T[], b: readonly T[]) {
   return true;
 }
 
+/** Utility that returns the `buffer`, `byteOffset` and `byteLength` fields of the input object as an array. */
+export function spreadArrayView<T extends ArrayBufferView>(x: T): [T["buffer"], T["byteLength"], T["byteOffset"]] {
+  return [x.buffer, x.byteOffset, x.byteLength] as const;
+}
+
 export function bigintFracToPercentage(current: bigint, total: bigint, { precision = 5n } = {}): number {
   return Number((current * 100n * 10n ** precision) / total) / 10 ** Number(precision);
 }

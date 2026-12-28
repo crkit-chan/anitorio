@@ -1,6 +1,6 @@
 import FORM_ELEMENTS from "@/formElements.json";
 import INITIAL_VALUES from "@/initialValues.json";
-import type { BlueprintArgs, ImageArgs } from "@anitorio_wasm";
+import type { BlueprintArgs, Callback, ImageArgs } from "@anitorio_wasm";
 import type { JSONSchemaType, ValidateFunction } from "ajv";
 
 export { INITIAL_VALUES };
@@ -138,6 +138,42 @@ export async function validateSignalData(data: unknown): Promise<SignalData> {
 
   if (!validate(data)) throw new CustomAjvError(validate);
   return data;
+}
+
+export type ColorCount = {
+  /** Packed RRGGBBAA */
+  color: number;
+  /** Number of occurences of this color */
+  count: bigint;
+};
+export type ColorCounts<T = Extract<Callback, { type: "colorCounts" }>> = Omit<T, "colors" | "counts"> & {
+  colorCounts: ColorCount[];
+};
+
+/** Deserializes binary color count data from Rust. */
+export function restoreColorCounts<T extends { colors: Uint8Array; counts: Uint8Array }>({
+  colors: colorsBuffer,
+  counts: countsBuffer,
+  ...rest
+}: T): ColorCounts<T> {
+  const colors = new DataView(colorsBuffer.buffer, colorsBuffer.byteOffset, colorsBuffer.byteLength);
+  const counts = new DataView(countsBuffer.buffer, countsBuffer.byteOffset, countsBuffer.byteLength);
+
+  if (colors.byteLength / 4 !== counts.byteLength / 16) throw new RangeError("Mismatched color and count lengths");
+
+  const colorCounts: ColorCount[] = [];
+
+  for (let i = 0; i < colors.byteLength / 4; i++) {
+    const colorOffset = i * 4;
+    const countOffset = i * 16;
+
+    colorCounts.push({
+      color: colors.getUint32(colorOffset), // u32
+      count: (counts.getBigUint64(countOffset + 8, true) << 64n) | counts.getBigUint64(countOffset, true), // u128
+    });
+  }
+
+  return { colorCounts, ...rest };
 }
 
 export { FORM_ELEMENTS };

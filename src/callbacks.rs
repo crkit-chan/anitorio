@@ -112,8 +112,8 @@ pub fn set_color_counts(mut counts: Vec<(u32, u128)>, total: u128, is_final: boo
 
     let (colors, counts): (Vec<_>, Vec<_>) = counts.into_iter().unzip();
     invoke_callback(Callback::ColorCounts {
-        colors: js_sys::Uint8Array::from(bytemuck::cast_slice(&colors)),
-        counts: js_sys::Uint8Array::from(bytemuck::cast_slice(&counts)),
+        colors: bytemuck::cast_slice(&colors).into(),
+        counts: bytemuck::cast_slice(&counts).into(),
         is_final,
         total_count: total,
     })

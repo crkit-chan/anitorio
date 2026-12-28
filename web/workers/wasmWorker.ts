@@ -1,6 +1,6 @@
-import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify, PauseController } from "@/utils.ts";
+import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify, PauseController, spreadArrayView } from "@/utils.ts";
 import type { VideoWorkerRequest, VideoWorkerResponse } from "@/workers/videoWorker";
-import type { BlueprintArgs, Callback, InitOutput } from "@anitorio_wasm";
+import type { BlueprintArgs, InitOutput } from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
@@ -12,31 +12,6 @@ let wasm: InitOutput | null = null;
 let appPort: MessagePort;
 let videoPort: MessagePort;
 let writerPort: MessagePort;
-
-export interface ColorCounts extends Omit<Extract<Callback, { type: "colorCounts" }>, "colors" | "counts"> {
-  colorCounts: { color: number; count: bigint }[];
-}
-
-/**
- * Deserializes binary color count data from Rust.
- */
-function restoreColorCounts({ colors, counts, ...rest }: Extract<Callback, { type: "colorCounts" }>): ColorCounts {
-  if (colors.byteLength / 4 !== counts.byteLength / 16) throw new RangeError("Mismatched color and count lengths");
-
-  const colorCounts: ColorCounts["colorCounts"] = [];
-
-  for (let i = 0; i < colors.byteLength / 4; i++) {
-    const colorOffset = i * 4;
-    const countOffset = i * 16;
-
-    colorCounts.push({
-      color: colors.getUint32(colorOffset), // u32
-      count: (counts.getBigUint64(countOffset + 8, true) << 64n) | counts.getBigUint64(countOffset, true), // u128
-    });
-  }
-
-  return { colorCounts, ...rest };
-}
 
 let nextRequestId = 0;
 const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
@@ -92,8 +67,12 @@ async function main() {
     prepare_wasm();
     set_callbacks({
       onCallback(callback) {
-        if (callback.type === "colorCounts") Object.assign(callback, restoreColorCounts(callback));
-        appPort.postMessage({ callback });
+        appPort.postMessage(
+          { callback },
+          Object.values(callback)
+            .filter(ArrayBuffer.isView)
+            .map((v) => v.buffer),
+        );
       },
     });
 
@@ -285,14 +264,12 @@ async function main() {
 
               const imageData = (() => {
                 let imageData;
-
                 if (isInstanceOf(frame.buffer, () => SharedArrayBuffer)) {
-                  const buffer = new Uint8ClampedArray(frame.buffer, frame.byteOffset, frame.byteLength);
                   imageData = new ImageData(width, height);
-                  imageData.data.set(buffer);
+                  imageData.data.set(new Uint8ClampedArray(...spreadArrayView(frame)));
                 } else {
-                  const buffer = new Uint8ClampedArray(frame.buffer, frame.byteOffset, frame.byteLength);
-                  imageData = new ImageData(buffer, width, height);
+                  const data = new Uint8ClampedArray(...spreadArrayView(frame as DataView<ArrayBuffer>));
+                  imageData = new ImageData(data, width, height);
                 }
                 return imageData;
               })();
@@ -374,7 +351,7 @@ async function main() {
 
             if (useProxyBuf && transfer[0] instanceof ArrayBuffer) {
               // Set the target slice of WASM linear memory to the image data buffer
-              new Uint8Array(inBuffer.buffer, inBuffer.byteOffset, inBuffer.byteLength).set(new Uint8Array(transfer[0]));
+              new Uint8Array(...spreadArrayView(inBuffer)).set(new Uint8Array(transfer[0]));
             }
 
             if (result.isFinished) return { isFinished: true };
@@ -400,9 +377,7 @@ async function main() {
               await videoRequest("reset");
             }
           },
-          async finish() {
-            console.log(pendingWrites);
-          },
+          async finish() {},
         });
 
         appPort.postMessage({ blueprintMetadata });

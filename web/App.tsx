@@ -9,6 +9,7 @@ import FactorioQualitySelector from "@/components/FactorioQualitySelector.tsx";
 import FactorioQualitySVG from "@/components/FactorioQualitySVG.tsx";
 import FactorioSelect from "@/components/FactorioSelect.tsx";
 import FactorioToasts, { type FactorioToastsApi } from "@/components/FactorioToasts.tsx";
+import FactorioTooltip from "@/components/FactorioTooltip.tsx";
 import FormElement from "@/components/FormElement.tsx";
 import FormElementsDisplay, { FormDataContext } from "@/components/FormElementsDisplay.tsx";
 import KeyboardListener from "@/components/KeyboardListener.tsx";
@@ -20,8 +21,10 @@ import {
   FORM_ELEMENTS,
   getInitialValues,
   LAST_FILE_KEY,
+  restoreColorCounts,
   setInitialValues,
   SHOW_ADVANCED_KEY,
+  type ColorCounts,
   type FormArgs,
   type SignalPresetBundle,
 } from "@/data.ts";
@@ -36,13 +39,12 @@ import {
   kebabCaseToSentenceCase,
   onRefSettled,
   resizeDimensions,
+  spreadArrayView,
   useErrM,
   type TypeAssert,
 } from "@/utils.ts";
-import type { ColorCounts } from "@/workers/wasmWorker";
 import type { BlueprintArgs, Callback, ImageFlip, ImageRotate, Mode, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show, untrack } from "solid-js";
-import FactorioTooltip from "./components/FactorioTooltip.tsx";
 
 const DEFAULT_TIMING_SIGNALS = Object.freeze({
   f: { type: "virtual", name: "signal-F", quality: "normal" },
@@ -169,8 +171,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         const { current, total } = callback;
         setLampProgressPercentage(bigintFracToPercentage(current, total));
       } else if (callback.type === "colorCounts") {
-        const { type, ...args } = callback;
-        setColorCounts(args as Callback & ColorCounts);
+        setColorCounts(restoreColorCounts(callback));
       } else if (callback.type === "isPreview") {
         const { isPreview } = callback;
         setIsPreviewPhase(isPreview);
@@ -1008,10 +1009,9 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               onClick={async () => {
                 const data = currFile()
                   ? imageData()
-                    ? new Uint8Array(imageData()!.data.buffer, imageData()!.data.byteOffset, imageData()!.data.byteLength)
+                    ? new Uint8Array(...spreadArrayView(imageData()!.data))
                     : new Uint8Array(await currFile()!.arrayBuffer())
                   : new Uint8Array();
-
                 setIsGenerating(true);
                 workerPort.postMessage({ encodeToGif: { imageData: data } });
               }}

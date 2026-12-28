@@ -1,3 +1,5 @@
+import { spreadArrayView } from "./utils.ts";
+
 /**
  * Utility function to obtain the raw image data from a static image.
  *
@@ -70,7 +72,7 @@ function gifInfo(data: Uint8Array): AnimationInfo {
   if (header !== "GIF87a" && header !== "GIF89a") throw new AnimationInfoError("Invalid GIF header");
 
   const frameDurations: number[] = [];
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const view = new DataView(...spreadArrayView(data));
   const [width, height] = [view.getUint16(6, true), view.getUint16(8, true)];
 
   let pos = 13;
@@ -162,7 +164,7 @@ function webpInfo(data: Uint8Array): AnimationInfo {
   if (header !== "RIFF" || format !== "WEBP") throw new AnimationInfoError("Invalid WebP header");
 
   const frameDurations: number[] = [];
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const view = new DataView(...spreadArrayView(data));
   const riffSize = view.getUint32(4, true);
   const end = 8 + riffSize;
 

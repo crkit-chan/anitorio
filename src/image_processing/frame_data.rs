@@ -275,7 +275,7 @@ impl<'a> FrameData<'a> {
 
                 if !self.progress_msg.is_empty() {
                     set_progress(
-                        &format!(
+                        format!(
                             "{}, {} / {}",
                             self.progress_msg,
                             format_duration((progress * duration * 1000.0) as u128),

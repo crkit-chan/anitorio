@@ -500,7 +500,7 @@ fn optimize_order(signals: &[RC<SignalID>]) -> Box<[usize]> {
                 type_,
                 name,
                 indices: vec![i],
-                ngrams: if high_quality || true {
+                ngrams: if high_quality {
                     name_ngrams(name.as_bytes())
                 } else {
                     Box::default()
@@ -518,7 +518,7 @@ fn optimize_order(signals: &[RC<SignalID>]) -> Box<[usize]> {
     // Find the most representative group to start with.
     let mut centrality = boxed_slice![0_u64; len];
 
-    if high_quality || true {
+    if high_quality {
         for i in 0..len {
             for j in i + 1..len {
                 let score = u64::from(similarity(&groups[i].ngrams, &groups[j].ngrams));
@@ -530,7 +530,7 @@ fn optimize_order(signals: &[RC<SignalID>]) -> Box<[usize]> {
 
     let mut used = boxed_slice![false; len];
     let mut group_order = Vec::<usize>::with_capacity(len);
-    let mut current: usize = if high_quality || true {
+    let mut current: usize = if high_quality {
         centrality.iter().enumerate().max_by_key(|&(_, score)| score).unwrap().0
     } else {
         0_usize
