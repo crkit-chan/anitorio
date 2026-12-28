@@ -157,7 +157,7 @@ impl ImageFlip {
 }
 
 #[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum Mode {
     #[default]
     Full,
@@ -165,11 +165,11 @@ pub enum Mode {
     LampGrid,
     #[serde(rename = "staticImage")]
     Static {
-        #[serde(rename = "useConstantCombinators")]
+        #[serde(default, rename = "useConstantCombinators")]
         const_cb: bool,
-        #[serde(rename = "useCombinators")]
+        #[serde(default, rename = "useCombinators")]
         combs:    bool,
-        #[serde(rename = "useTimer")]
+        #[serde(default, rename = "useTimer")]
         timer:    bool,
     },
 }
@@ -196,7 +196,7 @@ pub enum ResamplingFilter {
 }
 
 #[derive(Tsify, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum SignalCompression {
     Delta,
     Temporal { window: u32 },

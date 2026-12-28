@@ -1,6 +1,6 @@
 [
   {
-    "compression": "delta",
+    "compression": { "type": "delta" },
     "bits": 8,
     "blueprints": [
       {
@@ -26,7 +26,7 @@
     ]
   },
   {
-    "compression": "delta",
+    "compression": { "type": "delta" },
     "bits": [32, 16, 10, 6, 5, 4, 3, 2, 1],
     "blueprints": [
       {
@@ -56,7 +56,7 @@
     ]
   },
   {
-    "compression": "delta",
+    "compression": { "type": "delta" },
     "bits": 0,
     "blueprints": [
       {
