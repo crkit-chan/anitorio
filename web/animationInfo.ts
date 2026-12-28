@@ -1,4 +1,4 @@
-import { spreadArrayView } from "./utils.ts";
+import { spreadArrayView } from "@/utils.ts";
 
 /**
  * Utility function to obtain the raw image data from a static image.

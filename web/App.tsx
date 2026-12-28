@@ -159,7 +159,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
       if (callback.type === "progress") {
         const { status, current, total } = callback;
-        const pct = bigintFracToPercentage(current, total);
+        const pct = bigintFracToPercentage(current + 1n, total);
 
         refs.progressBar.style.setProperty("--progress", `${pct}%`);
         refs.progressStatus.textContent = `(${pct.toFixed(0)}%)  ${status}`;
@@ -169,7 +169,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         setWasPreviewPhase(isPreviewPhase());
       } else if (callback.type === "lampGroup") {
         const { current, total } = callback;
-        setLampProgressPercentage(bigintFracToPercentage(current, total));
+        setLampProgressPercentage(bigintFracToPercentage(current + 1n, total));
       } else if (callback.type === "colorCounts") {
         setColorCounts(restoreColorCounts(callback));
       } else if (callback.type === "isPreview") {
