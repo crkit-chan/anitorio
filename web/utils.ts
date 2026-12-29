@@ -1,3 +1,4 @@
+import type { JSX } from "@solidjs/web/jsx-runtime";
 import { createEffect, createSignal, onSettled, type Ref } from "solid-js";
 
 export const ArrayBufferCls = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? SharedArrayBuffer : ArrayBuffer;
@@ -29,8 +30,9 @@ export function bigintFracToPercentage(current: bigint, total: bigint, { precisi
   return Number((current * 100n * 10n ** precision) / total) / 10 ** Number(precision);
 }
 
-export function createImperative<T>(props: { ref?: Ref<T> }, value: T) {
+export function createImperative<T>(props: { ref?: Ref<T> }, value: T): T {
   assignRef(props.ref, value);
+  return value;
 }
 
 export function assignRef<T>(ref: Ref<T>, value: T) {
@@ -97,14 +99,17 @@ export function omitIfEmpty<T>(x: T): OmitIfEmptyResult<T> {
   return ((x as { length?: unknown })?.length ? x : undefined) as OmitIfEmptyResult<T>;
 }
 
+type NonNullableTuple<T extends readonly unknown[]> = { [K in keyof T]: NonNullable<T[K]> };
+
 /**
  * Returns `undefined` if any element of the input array is falsy.
  *
  * Otherwise, returns the array as-is.
  */
-export function omitIfAnyNull<T extends readonly unknown[]>(arr: T): Exclude<T[number], null | undefined>[] | undefined {
-  return (arr.every((v) => v !== null && v !== undefined) ? arr : undefined) as any;
+export function omitIfAnyNull<T extends readonly unknown[]>(arr: T): NonNullableTuple<T> | undefined {
+  return arr.every((v) => v != null) ? (arr as NonNullableTuple<T>) : undefined;
 }
+
 export type IsFalsy<T> =
   TEq<T, number> extends true ? boolean : TEq<T, string> extends true ? boolean : T extends Falsy ? true : TEq<T, NumberConstants.NAN>;
 export type IsTruthy<T> =
@@ -187,12 +192,27 @@ export function formatFileSize(bytes: bigint | number, { resolution = 0 } = {}):
   }
 
   const parts = [];
+  const SIGNIFICANT_FIGURES = 3;
 
   for (let j = i; j >= Math.max(0, i - resolution); j--) {
-    const value = bytes / divisor;
+    const value = (bytes * 1_000_000n) / divisor;
 
     if (value > 0n) {
-      parts.push(`${value} ${units[j]}`);
+      const whole = value / 1_000_000n;
+
+      // Number of digits before the decimal point.
+      const integerDigits = whole.toString().length;
+
+      // Decimal places required for 3 significant figures.
+      const decimals = Math.max(0, SIGNIFICANT_FIGURES - integerDigits);
+
+      const precision = 10n ** BigInt(decimals);
+      const rounded = (bytes * precision + divisor / 2n) / divisor;
+
+      const formatted = (Number(rounded) / Number(precision)).toFixed(decimals);
+
+      parts.push(`${formatted} ${units[j]}`);
+
       bytes %= divisor;
     }
 
@@ -616,3 +636,67 @@ export type TNe<X, Y> =
 
 /** Utility for doing type assertions */
 export type TypeAssert<T extends 1 | true> = T;
+
+/**
+ * Utility type for selecting JSX element attributes and optionally adding a
+ * typed ref.
+ *
+ * @typeParam T - Keys of `JSX.ElementAttributes<HTMLElement>` to include.
+ * @typeParam TRef - Ref target type. Defaults to `never` (no ref property).
+ *   If `undefined` is included, the ref property is optional.
+ *
+ * @example
+ * // Select specific HTML element attributes.
+ * type ButtonProps = PropsWith<"class" | "style" | "onClick">;
+ *
+ * @example
+ * // Require a ref to an HTMLDivElement.
+ * type DivProps = PropsWith<"class", HTMLDivElement>;
+ *
+ * @example
+ * // Make the ref optional.
+ * type OptionalRefProps = PropsWith<"class", HTMLDivElement | undefined>;
+ *
+ * @example
+ * // No ref property is included by default.
+ * type BasicProps = PropsWith<"class">;
+ */
+export type HTMLProps<T extends keyof JSX.ElementAttributes<HTMLElement> = keyof JSX.ElementAttributes<HTMLElement>, TRef = never> = Props<
+  (_: JSX.ElementAttributes<HTMLElement>) => JSX.Element,
+  T,
+  TRef
+>;
+
+/**
+ * Utility type for selecting component props and optionally adding a
+ * strongly typed ref.
+ *
+ * Extracts the props from a component's parameter type, selects the specified
+ * keys, and optionally adds a `ref` property with the specified target type.
+ *
+ * @typeParam T - Component function type whose first parameter defines its props.
+ * @typeParam K - Keys of the component's props to include.
+ * @typeParam TRef - Ref target type. Defaults to `never` (no ref property).
+ *   If `undefined` is included, the ref property is optional.
+ *
+ * @example
+ * // Select specific component props.
+ * type ButtonProps = Props<typeof Button, "class" | "disabled" | "onClick">;
+ *
+ * @example
+ * // Require a ref to an HTMLDivElement.
+ * type DivProps = Props<typeof Div, "class", HTMLDivElement>;
+ *
+ * @example
+ * // Make the ref optional.
+ * type OptionalRefProps = Props<typeof Div, "class", HTMLDivElement | undefined>;
+ *
+ * @example
+ * // No ref property is included by default.
+ * type BasicProps = Props<typeof Div, "class" | "style">;
+ */
+export type Props<T extends (args: any) => JSX.Element, K extends keyof Parameters<T>[0] = keyof Parameters<T>[0], TRef = never> = Pick<
+  Parameters<T>[0],
+  K
+> &
+  (TEq<TRef, never> extends true ? {} : undefined extends TRef ? { ref?: Ref<Exclude<TRef, undefined>> } : { ref: Ref<TRef> });

@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::ts;
 
 #[derive(tsify::Tsify, serde::Deserialize, serde::Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Callback {
     /// Color count: packed RGBA8 + count as String
     #[serde(rename_all = "camelCase")]

@@ -6,7 +6,7 @@
   "js/ts.preferences.importModuleSpecifierEnding": "js",
   "js/ts.preferences.preferTypeOnlyAutoImports": true,
   "rust-analyzer.assist.preferSelf": true,
-  "rust-analyzer.cargo.features": ["default", "kiddo", "perf_timing", "release", "threads"],
+  "rust-analyzer.cargo.features": ["alloc_stats", "default", "kiddo", "perf_timing", "release", "threads"],
   "rust-analyzer.cargo.target": "wasm32-unknown-unknown",
   "rust-analyzer.check.allTargets": true,
   "rust-analyzer.check.command": "clippy",

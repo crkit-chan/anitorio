@@ -4,7 +4,9 @@ import Background, { type BackgroundApi } from "@/components/Background.tsx";
 import DraggableContainer from "@/components/DraggableContainer.tsx";
 import FactorioDialog, { type FactorioDialogApi } from "@/components/FactorioDialog.tsx";
 import FactorioDialogDelete, { type FactorioDialogDeleteApi } from "@/components/FactorioDialogDelete.tsx";
+import FactorioDialogWrapper from "@/components/FactorioDialogWrapper.tsx";
 import FactorioDraggableHeader from "@/components/FactorioDraggableHeader.tsx";
+import FactorioPanelInsetLight from "@/components/FactorioPanelInsetLight.tsx";
 import FactorioQualitySelector from "@/components/FactorioQualitySelector.tsx";
 import FactorioQualitySVG from "@/components/FactorioQualitySVG.tsx";
 import FactorioSelect from "@/components/FactorioSelect.tsx";
@@ -29,6 +31,7 @@ import {
   type SignalPresetBundle,
 } from "@/data.ts";
 import { loadFileDB, saveFileDB } from "@/db.ts";
+import { getFps } from "@/fpsCounter.ts";
 import {
   ArrayBufferCls,
   arraysEqual,
@@ -37,14 +40,18 @@ import {
   formatDuration,
   formatFileSize,
   kebabCaseToSentenceCase,
+  keyIn,
+  omitIfAnyNull,
   onRefSettled,
+  preventDefault,
   resizeDimensions,
   spreadArrayView,
   useErrM,
   type TypeAssert,
 } from "@/utils.ts";
-import type { BlueprintArgs, Callback, ImageFlip, ImageRotate, Mode, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
+import type { AllocStats, BlueprintArgs, Callback, ImageFlip, ImageRotate, Mode, SignalDataCacheArgs, SignalSorting } from "@anitorio_wasm";
 import { createEffect, createMemo, createSignal, createStore, deep, For, Loading, onSettled, Show, untrack } from "solid-js";
+import PersistentScroll from "./components/PersistentScroll.tsx";
 
 const DEFAULT_TIMING_SIGNALS = Object.freeze({
   f: { type: "virtual", name: "signal-F", quality: "normal" },
@@ -63,11 +70,12 @@ export interface AppProps {
   workerPort: MessagePort;
 }
 export default function App({ ref, workerPort, ...props }: AppProps) {
+  let startTime: number | null = null;
+
   const autoGenerate = new URLSearchParams(window.location.search).get("auto-generate");
 
   // State
   const [animationInfo, setAnimationInfo] = createSignal<Partial<AnimationInfo>>();
-  const [blueprintDownloadStartTime, setBlueprintDownloadStartTime] = createSignal(performance.now());
   const [blueprintMetadata, setBlueprintMetadata] = createSignal<object>();
   const [colorCounts, setColorCounts] = createSignal<ColorCounts>();
   const [currFile, setCurrFile] = createSignal<File>();
@@ -77,7 +85,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [downloadUrl, setDownloadUrl] = createSignal<string>();
   const [formData, setFormData] = createStore(getInitialValues());
   const [imageData, setImageData] = createSignal<ImageData>();
-  const [initialThreadCount, setInitialThreadCount] = createSignal<number>();
   const [isGenerating, setIsGenerating] = createSignal(false);
   const [isGifOrWebp, setIsGifOrWebp] = createSignal(false); // used to help track incorrect MIME types
   const [isMobile, setIsMobile] = createSignal(false);
@@ -85,12 +92,12 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   const [isStaticImage, setIsStaticImage] = createSignal(false);
   const [lampProgressPercentage, setLampProgressPercentage] = createSignal(0);
   const [paused, setPaused] = createSignal(false);
+  const [showAdvanced, setShowAdvanced] = createLocalStorageJSON("anitorio-show-advanced-panel", false);
   const [showStreamingWindowWarning, setShowStreamingWindowWarning] = createSignal(false);
   const [signalPreset, setSignalPreset] = createSignal<SignalPresetBundle>();
   const [supportsThreads, setSupportsThreads] = createSignal(false);
   const [timingSignals, setTimingSignals] = createSignal<TimingSignals>(() => ({ ...DEFAULT_TIMING_SIGNALS }));
   const [useVideoPreview, setUseVideoPreview] = createSignal(false);
-  const [wasmMemoryUsage, setWasmMemoryUsage] = createSignal({ bytes: 0, commited: 0 });
   const [wasPreviewPhase, setWasPreviewPhase] = createSignal(false);
   const [workerReady, setWorkerReady] = createSignal(false);
   const [workerShouldShowPreview, setWorkerShouldShowPreview] = createSignal(false);
@@ -134,23 +141,24 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
   // Refs
   const formDataRefs: Record<keyof FormArgs, Element> = {} as any;
-  const refs: {
+  const refs = { wasmMemoryUsage: {} } as {
     background: BackgroundApi;
-    blueprintStatus: HTMLDivElement;
     dialogAdvanced: FactorioDialogApi;
     dialogLargeFile: FactorioDialogDeleteApi;
     fileInput: HTMLInputElement;
+    fps: HTMLDivElement;
     maxsize: HTMLInputElement;
     progressBar: HTMLDivElement;
-    progressContainer: HTMLDivElement;
     progressCurrent: HTMLSpanElement;
     progressStatus: HTMLDivElement;
     progressTotal: HTMLSpanElement;
     responseText: HTMLDivElement;
     submitButton: HTMLButtonElement;
+    timer: HTMLDivElement;
     toasts: FactorioToastsApi;
     video: HTMLVideoElement;
-  } = {} as any;
+    wasmMemoryUsage: Record<"bytes" | "container" | keyof AllocStats, HTMLDivElement>;
+  };
 
   // Worker message handler
   workerPort.onmessage = async ({ data }) => {
@@ -167,15 +175,15 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         refs.progressTotal.textContent = total.toLocaleString();
 
         setWasPreviewPhase(isPreviewPhase());
-      } else if (callback.type === "lampGroup") {
+      } else if (callback.type === "lamp-group") {
         const { current, total } = callback;
         setLampProgressPercentage(bigintFracToPercentage(current + 1n, total));
-      } else if (callback.type === "colorCounts") {
+      } else if (callback.type === "color-counts") {
         setColorCounts(restoreColorCounts(callback));
-      } else if (callback.type === "isPreview") {
+      } else if (callback.type === "is-preview") {
         const { isPreview } = callback;
         setIsPreviewPhase(isPreview);
-      } else if (callback.type === "downloadSize") {
+      } else if (callback.type === "download-size") {
         const { type, ...args } = callback;
         setDownloadStats(args);
       } else {
@@ -190,8 +198,10 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       const { dimensions } = data.dimensions;
       setDimensions(dimensions);
     } else if (data.wasmMemoryUsage) {
-      const { bytes, commited } = data.wasmMemoryUsage;
-      setWasmMemoryUsage((prev) => (bytes === prev.bytes && commited === prev.commited ? prev : { bytes, commited }));
+      for (const [k, v] of Object.entries(data.wasmMemoryUsage)) {
+        if (!keyIn(k, refs.wasmMemoryUsage)) continue;
+        refs.wasmMemoryUsage[k].textContent = formatFileSize(v as number);
+      }
     } else if (data.shouldShowPreview) {
       const { showPreview } = data.shouldShowPreview;
       setWorkerShouldShowPreview(showPreview);
@@ -211,9 +221,10 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         printImageData(resized, {});
       }
 
-      refs.progressContainer.classList.add("hidden");
-      refs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - blueprintDownloadStartTime())}).\n\nFinal size: ${formatFileSize(Number(blueprintMetadata.downloadSize), { resolution: 2 })}`;
+      refs.responseText.innerHTML = `${msg} (Done in ${formatDuration(stopTime - startTime!)}).\n\nFinal size: ${formatFileSize(Number(blueprintMetadata.downloadSize), { resolution: 2 })}`;
       refs.submitButton.disabled = false;
+
+      startTime = null;
     } else if (data.supportsThreads) {
       const { supportsThreads } = data.supportsThreads;
       setSupportsThreads(supportsThreads);
@@ -338,8 +349,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   }
 
   async function handleSubmit(evt: SubmitEvent) {
-    evt.preventDefault();
-
     // Validate ALL inputs (instead of only showing errors for the first invalid input)
     let isValid = true;
     for (const e of [evt.target, ...Object.values(refs)]) {
@@ -353,16 +362,6 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       return;
     }
 
-    if (formData.nThreads > initialThreadCount()!) {
-      if (!autoGenerate) {
-        const url = new URL(window.location.href);
-        if (url.searchParams.get("auto-generate") !== "always") {
-          url.searchParams.append("auto-generate", "1");
-          history.pushState(null, "", url);
-        }
-      }
-      window.location.reload();
-    }
     if (!formData.streamingDownload) {
       async function requestPersistentStorage(): Promise<boolean> {
         const alreadyPersistent = await navigator.storage.persisted();
@@ -378,14 +377,9 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
     setDownloadStats({ inBytes: 0n, outBytes: 0n });
     setIsGenerating(true);
-    setBlueprintDownloadStartTime(performance.now());
     setLampProgressPercentage(100);
 
     refs.submitButton.disabled = true;
-
-    // Reset UI state
-    refs.blueprintStatus.classList.remove("hidden");
-    refs.progressContainer.classList.remove("hidden");
 
     // Reset progress bar and status text explicitly
     refs.progressBar.style.setProperty("--progress", "0%");
@@ -473,6 +467,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
     try {
       workerPort.postMessage({ generate: { imageData: data, args: args } });
+      startTime = performance.now();
     } catch (err: any) {
       console.error("Failed to process file:", err);
       showToast(`Failed to process file: ${err}`, { isError: true });
@@ -482,10 +477,16 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   }
 
   onSettled(() => {
+    let running = true;
+
     // Check if device is mobile
     const IS_MOBILE_WIDTH_THRESHOLD = 768;
     setIsMobile(window.innerWidth <= IS_MOBILE_WIDTH_THRESHOLD);
     window.addEventListener("resize", () => setIsMobile(window.innerWidth <= IS_MOBILE_WIDTH_THRESHOLD));
+
+    if (localStorage.getItem(SHOW_ADVANCED_KEY) === "true") {
+      refs.dialogAdvanced.show(); // Show advanced after first render to preserver original centering
+    }
 
     loadFileDB(LAST_FILE_KEY)
       .then((file) => {
@@ -499,6 +500,16 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         console.error("Failed to load file:", err);
         showToast(`Failed to load file: ${err}`, { isError: true });
       });
+
+    function update() {
+      refs.fps.textContent = `${getFps()} FPS`;
+      running && requestAnimationFrame(update);
+    }
+    update();
+
+    return () => {
+      running = false;
+    };
   });
 
   createEffect(
@@ -514,25 +525,16 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
     },
   );
 
-  onSettled(() => {
-    if (!initialThreadCount()) {
-      const { nThreads } = formData;
-      setInitialThreadCount(nThreads);
-      workerPort.postMessage({ nThreads });
-    }
-
-    if (localStorage.getItem(SHOW_ADVANCED_KEY) === "true") {
-      refs.dialogAdvanced.show(); // Show advanced after first render to preserver original centering
-    }
-  });
-
   createEffect(paused, (pause) => {
     workerPort.postMessage({ pause: { pause } });
   });
   createEffect(
     () => refs.dialogAdvanced?.isOpen(),
     (isOpen) => {
-      isOpen === !!isOpen && localStorage.setItem(SHOW_ADVANCED_KEY, isOpen.toString());
+      if (isOpen !== null && isOpen !== undefined) {
+        console.log(isOpen);
+        localStorage.setItem(SHOW_ADVANCED_KEY, isOpen.toString());
+      }
     },
   );
   createEffect(signalPreset, (signalPreset) => {
@@ -556,11 +558,16 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
   });
 
   createEffect(isGenerating, (isGenerating) => {
-    if (isGenerating) {
-      setDownloadStats({ inBytes: 0n, outBytes: 0n });
-    } else {
-      setBlueprintMetadata();
+    setColorCounts();
+    setDownloadStats({ inBytes: 0n, outBytes: 0n });
+    setBlueprintMetadata();
+
+    function update(now: DOMHighResTimeStamp) {
+      if (!startTime) return;
+      refs.timer.textContent = (Math.round(now - startTime) / 1000).toString();
+      requestAnimationFrame(update);
     }
+    requestAnimationFrame(update);
   });
 
   createEffect(
@@ -574,6 +581,20 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
       }
     },
   );
+
+  function GenerateButton() {
+    return (
+      <button
+        class={["button button-green w-full h-12!", { disabled: !currFile() }]}
+        ref={refs.submitButton}
+        id="submit"
+        title={currFile() ? "Start blueprint generation" : "Please select a file first."}
+        type="submit"
+      >
+        Generate
+      </button>
+    );
+  }
 
   return (
     <FormDataContext value={{ formData, formRefs: formDataRefs, setFormData: setFormData as any }}>
@@ -730,160 +751,165 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
         </div>
       </div>
       <div class="flex flex-col items-center justify-start min-h-screen">
-        <Show when={!isMobile() && colorCounts()}>
-          <div
-            class="left-0 top-1/2 -translate-y-1/2 fixed w-120 h-100 bg-gray-600/50 p-5 z-100"
-            style={{ "backdrop-filter": "blur(7px)" }}
-          >
-            <Show when={colorCounts()!.isFinal} fallback={<h2>Color Counts</h2>}>
-              <h2>Final Palette</h2>
-            </Show>
+        <Show when={!isMobile() && colorCounts() ? colorCounts() : null}>
+          {(colorCounts) => (
+            <div
+              class="left-0 top-1/2 -translate-y-1/2 fixed w-120 h-100 bg-gray-600/50 p-5 z-100"
+              style={{ "backdrop-filter": "blur(7px)" }}
+            >
+              <Show when={colorCounts().isFinal} fallback={<h2>Color Counts</h2>}>
+                <h2>Final Palette</h2>
+              </Show>
 
-            <div class="grid grid-cols-2 gap-x-2">
-              {(() => {
-                const totalCount = BigInt(colorCounts()!.totalCount);
+              <div class="grid grid-cols-2 gap-x-2">
+                <For each={colorCounts()?.colorCounts}>
+                  {({ color, count }, i) => {
+                    const isFullOpacity = (color & 255) === 255;
+                    const rgba = [(color >>> 24) & 0xff, (color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff];
+                    const hexStr = "#" + (isFullOpacity ? color >>> 8 : color).toString(16).padStart(isFullOpacity ? 6 : 8, "0");
 
-                return (
-                  <For each={colorCounts()?.colorCounts}>
-                    {({ color, count }, i) => {
-                      const isFullOpacity = (color & 255) === 255;
-                      const rgba = [(color >>> 24) & 0xff, (color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff];
-                      const hexStr = "#" + (isFullOpacity ? color >>> 8 : color).toString(16).padStart(isFullOpacity ? 6 : 8, "0");
+                    const pct = Number((count * 10000n) / colorCounts().totalCount) / 100;
 
-                      const pct = Number((count * 10000n) / totalCount) / 100;
+                    if (pct < 0.01) return;
 
-                      if (pct < 0.01) return;
-
-                      return (
-                        <div class="flex gap-2 items-center">
-                          <div class="w-5 h-full shrink-0 text-center text-white">
-                            <span class="font-bold">{i() + 1}.</span>
+                    return (
+                      <div class="flex gap-2 items-center">
+                        <div class="w-5 h-full shrink-0 text-center text-white">
+                          <span class="font-bold">{i() + 1}.</span>
+                        </div>
+                        <div class="group relative">
+                          <div class="w-5 h-5 aspect-square border border-black" style={{ background: hexStr }}></div>
+                          <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
+                            rgb({rgba.join(", ")}); appears <span class="font-bold text-tan-500">{count.toLocaleString()}</span> times
                           </div>
-                          <div class="group relative">
-                            <div class="w-5 h-5 aspect-square border border-black" style={{ background: hexStr }}></div>
-                            <div class="font-mono hidden group-hover:block absolute left-full top-0 ml-2 z-10 bg-gray-800 text-white p-2 rounded whitespace-nowrap">
-                              rgb({rgba.join(", ")}); appears <span class="font-bold text-tan-500">{count.toLocaleString()}</span> times
-                            </div>
-                          </div>
-                          <div class="font-mono text-white text-sm">{hexStr}</div>
-                          <div class="w-13 shrink-0 text-right font-semibold text-sm font-mono text-tan-500">{pct.toFixed(2)}%</div>
                         </div>
-                      );
-                    }}
-                  </For>
-                );
-              })()}
-            </div>
-          </div>
-        </Show>
-
-        <FactorioDialog ref={refs.dialogAdvanced}>
-          <DraggableContainer class="panel-container flex w-100">
-            <div class="panel form flex-shrink-0 w-full">
-              <FactorioDraggableHeader title="Advanced Options">
-                {/* <button class="button button-red icon-button w-8 h-8 self-start" type="button">
-                  ↻
-                </button> */}
-              </FactorioDraggableHeader>
-
-              <div class="panel-inset-light px-3 pt-2 py-1 shadow-md w-full max-w-md overflow-y-auto" style={{ "max-height": "50vh" }}>
-                <Loading>
-                  <FormElement key="includePowerPoles" value={FORM_ELEMENTS.includePowerPoles} />
-                </Loading>
-
-                <Loading>
-                  <Show when={signalPreset()?.preset.electric_poles}>
-                    {(poles) => (
-                      <div class="flex justify-between items-center gap-1">
-                        <div class="w-full">
-                          <FactorioSelect
-                            name="Pole"
-                            key="powerPoleName"
-                            disabled={!formData.includePowerPoles}
-                            options={poles().map(({ name, supply_area_distances: dists, ...p }) => {
-                              const targetQual = formData.powerPoleQuality;
-                              const dist = (dists.find((d) => !targetQual || d.quality === targetQual) ?? dists[0])?.supply_area_distance;
-                              const tooltip = `${dist * 2}x${dist * 2} Supply area, ${p.tile_width}x${p.tile_height} Footprint`;
-                              return [name, { name: kebabCaseToSentenceCase(name), tooltip }] as const;
-                            })}
-                            tooltip="The name of the electric pole entity to use to power the blueprint."
-                            splash={
-                              <Show when={poles().length} fallback="Irrelevant for current signal preset.">
-                                <Show when={formData.powerPoleQuality} keyed>
-                                  {(q) => (
-                                    <>
-                                      Above values are for the <FactorioQualitySVG inline class="w-5" value={q} />"<code>{q}</code>"
-                                      quality.
-                                    </>
-                                  )}
-                                </Show>
-                              </Show>
-                            }
-                            initialValue={formData.powerPoleName}
-                            onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleName: v }))}
-                          />
-                        </div>
-
-                        <div class="flex-shrink-0">
-                          <FactorioQualitySelector
-                            onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleQuality: v }))}
-                            options={signalPreset()!.preset.qualities}
-                            tooltip={(() => {
-                              const name = formData.powerPoleName;
-                              const q = formData.powerPoleQuality;
-                              const { supply_area_distances: dists, ...p } = poles().find((v) => v.name === name)!;
-                              const dist = (dists.find((d) => !q || d.quality === q) ?? dists[0])?.supply_area_distance;
-
-                              return (
-                                <div>
-                                  Stats for <code>{name}</code> of quality <FactorioQualitySVG inline class="w-5" value={q ?? ""} />
-                                  <code>{q}</code>:
-                                  <br />
-                                  <br />
-                                  <div>
-                                    <span class="h5">Footprint:</span> {p.tile_width}x{p.tile_height} tiles
-                                  </div>
-                                  <div>
-                                    <span class="h5">Supply Area:</span> {dist * 2}x{dist * 2} tiles
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                            value={() => formData.powerPoleQuality ?? poles()[0].supply_area_distances[0].quality}
-                          />
-                        </div>
+                        <div class="font-mono text-white text-sm">{hexStr}</div>
+                        <div class="w-13 shrink-0 text-right font-semibold text-sm font-mono text-tan-500">{pct.toFixed(2)}%</div>
                       </div>
-                    )}
-                  </Show>
-                </Loading>
-
-                <Loading fallback="">
-                  <FormElementsDisplay isStaticImage={isStaticImage()} supportsThreads={supportsThreads()} />
-                </Loading>
-
-                <hr class="my-2" />
-                <h2>Advanced</h2>
-
-                <Loading>
-                  <Show when={signalPreset()?.preset}>
-                    {(preset) => <SignalSelectors value={timingSignals()} signalData={preset()} onChange={setTimingSignals} />}
-                  </Show>
-                </Loading>
-
-                <hr class="my-2" />
-                <h2>Data</h2>
-
-                <ResetAllDataButton />
+                    );
+                  }}
+                </For>
               </div>
             </div>
-          </DraggableContainer>
-        </FactorioDialog>
+          )}
+        </Show>
 
-        <hr class="h-[20vh]" />
+        <form onSubmit={preventDefault(handleSubmit)} id="main">
+          <FactorioDialogWrapper
+            open={showAdvanced() && !isGenerating()}
+            ref={refs.dialogAdvanced}
+            title="Advanced Options"
+            onToggle={setShowAdvanced}
+          >
+            <PersistentScroll class="panel-inset-light max-h-[50vh]" staticStorageKey="anitorio-advanced-scroll-pos">
+              <Loading>
+                <FormElement key="includePowerPoles" value={FORM_ELEMENTS.includePowerPoles} />
+              </Loading>
 
-        <DraggableContainer class="panel-container flex" center={!!refs.dialogAdvanced.isOpen()}>
-          <div class={["panel form flex-shrink-0", { hidden: refs.dialogAdvanced.isOpen() || isGenerating() }]}>
-            <FactorioDraggableHeader title="GIF / video to blueprint">
+              <div class="flex justify-between items-center gap-1">
+                <div class="w-full">
+                  <Loading>
+                    <FactorioSelect
+                      name="Pole"
+                      key="powerPoleName"
+                      disabled={!formData.includePowerPoles}
+                      options={
+                        signalPreset()?.preset.electric_poles.map(({ name, supply_area_distances: dists, ...p }) => {
+                          const targetQual = formData.powerPoleQuality;
+                          const dist = (dists.find((d) => !targetQual || d.quality === targetQual) ?? dists[0])?.supply_area_distance;
+                          const tooltip = `${dist * 2}x${dist * 2} Supply area, ${p.tile_width}x${p.tile_height} Footprint`;
+                          return [name, { name: kebabCaseToSentenceCase(name), tooltip }] as const;
+                        }) ?? []
+                      }
+                      tooltip="The name of the electric pole entity to use to power the blueprint."
+                      splash={
+                        <Show when={signalPreset()?.preset.electric_poles.length} fallback="Irrelevant for current signal preset.">
+                          <Show when={formData.powerPoleQuality} keyed>
+                            {(q) => (
+                              <>
+                                Above values are for the <FactorioQualitySVG inline class="w-5" value={q} />"<code>{q}</code>" quality.
+                              </>
+                            )}
+                          </Show>
+                        </Show>
+                      }
+                      initialValue={formData.powerPoleName}
+                      onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleName: v }))}
+                    />
+                  </Loading>
+                </div>
+
+                <div class="flex-shrink-0">
+                  <FactorioQualitySelector
+                    onChange={(v) => setFormData((s) => Object.assign(s, { powerPoleQuality: v }))}
+                    options={signalPreset()!.preset.qualities}
+                    tooltip={(() => {
+                      const poles = signalPreset()?.preset.electric_poles;
+                      if (!poles) return;
+
+                      const name = formData.powerPoleName;
+                      const q = formData.powerPoleQuality;
+                      const { supply_area_distances: dists, ...p } = poles.find((v) => v.name === name)!;
+                      const dist = (dists.find((d) => !q || d.quality === q) ?? dists[0])?.supply_area_distance;
+
+                      return (
+                        <div>
+                          Stats for <code>{name}</code> of quality <FactorioQualitySVG inline class="w-5" value={q ?? ""} />
+                          <code>{q}</code>:
+                          <br />
+                          <br />
+                          <div>
+                            <span class="h5">Footprint:</span> {p.tile_width}x{p.tile_height} tiles
+                          </div>
+                          <div>
+                            <span class="h5">Supply Area:</span> {dist * 2}x{dist * 2} tiles
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    value={() =>
+                      formData.powerPoleQuality ??
+                      signalPreset()?.preset.electric_poles[0].supply_area_distances[0].quality ??
+                      "quality-unknown"
+                    }
+                  />
+                </div>
+              </div>
+
+              <Loading fallback="">
+                <FormElementsDisplay isStaticImage={isStaticImage()} supportsThreads={supportsThreads()} />
+              </Loading>
+
+              <hr class="my-2" />
+              <h2>Advanced</h2>
+
+              <Loading>
+                <Show when={signalPreset()?.preset}>
+                  {(preset) => <SignalSelectors value={timingSignals()} signalData={preset()} onChange={setTimingSignals} />}
+                </Show>
+              </Loading>
+
+              <hr class="my-2" />
+              <h2>Data</h2>
+
+              <ResetAllDataButton />
+            </PersistentScroll>
+
+            <div class="my-4" />
+
+            <div class="flex flex-col justify-between">
+              <FactorioDialog.BackButton class="w-full h-12!">Back</FactorioDialog.BackButton>
+              <hr class="mb-1" />
+              <GenerateButton />
+            </div>
+          </FactorioDialogWrapper>
+
+          <FactorioDialogWrapper
+            persistent
+            title="GIF / video to blueprint"
+            center={!!refs.dialogAdvanced.isOpen()}
+            open={!refs.dialogAdvanced.isOpen() && !isGenerating()}
+            header={
               <div
                 class={[
                   "w-6 h-6",
@@ -905,9 +931,9 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
                 </svg>
               </div>
-            </FactorioDraggableHeader>
-
-            <form onSubmit={handleSubmit} id="main" class="panel-inset-light p-2 rounded shadow-md w-full max-w-md">
+            }
+          >
+            <FactorioPanelInsetLight>
               <div class="mb-4 flex items-center justify-between w-full">
                 {/* File Input */}
                 <div class="factorio-form-element w-full">
@@ -951,8 +977,8 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
               <Show when={currFile()} fallback={<div class="text-gray-300">Please select a file.</div>}>
                 {(currFile) => (
-                  <Show when={animationInfo()} fallback="Loading...">
-                    {(animationInfo) => <AnimationInfoDisplay {...animationInfo()} file={currFile()} outDim={outDim()!} />}
+                  <Show when={omitIfAnyNull([animationInfo(), outDim()] as const)} fallback="Loading..." keyed>
+                    {([animationInfo, outDim]) => <AnimationInfoDisplay {...animationInfo} file={currFile()} outDim={outDim} />}
                   </Show>
                 )}
               </Show>
@@ -960,7 +986,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               {/* Max Size Input */}
               <FormElement key="maxSize" value={FORM_ELEMENTS.maxSize} />
 
-              <Show when={formData.mode === "lamps" || formData.mode === "lampGrid"}>
+              <Show when={formData.mode === "lamps" || formData.mode === "lamp-grid"}>
                 <FormElement key="customHeight" value={FORM_ELEMENTS.customHeight} />
                 <FormElement key="customWidth" value={FORM_ELEMENTS.customWidth} />
               </Show>
@@ -972,11 +998,11 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
               <For each={["outputFormat"] as const}>{(k) => <FormElement key={k} value={FORM_ELEMENTS[k]} />}</For>
 
               <Show when={isStaticImage()} fallback={<FormElement key="colorFormat" value={FORM_ELEMENTS["colorFormat"]} />}>
-                {(() => {
+                {(_) => {
                   const target = FORM_ELEMENTS["colorFormat"];
                   const value = { ...target, options: Object.entries(target.options).filter(([k]) => !k.includes("color")) };
                   return <FormElement key="colorFormat" value={value} />;
-                })()}
+                }}
               </Show>
 
               <div class="mb-4" />
@@ -992,71 +1018,60 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
 
               <hr class="mb-1" />
 
+              <GenerateButton />
+
               <button
-                class={["button button-green w-full h-12!", { disabled: !currFile() }]}
-                ref={refs.submitButton}
-                id="submit"
-                title={currFile() ? "Start blueprint generation" : "Please select a file first."}
-                type="submit"
+                class="button w-full hidden"
+                type="button"
+                onClick={async () => {
+                  const data = currFile()
+                    ? imageData()
+                      ? new Uint8Array(...spreadArrayView(imageData()!.data))
+                      : new Uint8Array(await currFile()!.arrayBuffer())
+                    : new Uint8Array();
+                  setIsGenerating(true);
+                  workerPort.postMessage({ encodeToGif: { imageData: data } });
+                }}
               >
-                Generate
+                Encode to GIF
               </button>
-            </form>
+            </FactorioPanelInsetLight>
+          </FactorioDialogWrapper>
+        </form>
 
-            <button
-              class="button w-full hidden"
-              type="button"
-              onClick={async () => {
-                const data = currFile()
-                  ? imageData()
-                    ? new Uint8Array(...spreadArrayView(imageData()!.data))
-                    : new Uint8Array(await currFile()!.arrayBuffer())
-                  : new Uint8Array();
-                setIsGenerating(true);
-                workerPort.postMessage({ encodeToGif: { imageData: data } });
-              }}
-            >
-              Encode to GIF
-            </button>
-          </div>
-
-          {/* Blueprint Status Section */}
-          <div ref={refs.blueprintStatus} class={["panel-container", { hidden: !isGenerating() }]}>
-            <div class="panel">
-              <div class="panel-inset-light min-w-96 bg-gray-500/50!">
-                <div ref={refs.progressContainer} class="progress-container">
-                  <p ref={refs.progressStatus} class="progress-status text-tan-500">
-                    Starting...
-                  </p>
-                  <div class="progress-bar-container">
-                    <div class="progress-bar-wrapper">
-                      <div ref={refs.progressBar} class="progress-bar">
-                        <div class="h-full flex items-center justify-between mx-3 font-semibold text-white shadowed">
-                          <div>
-                            <span ref={refs.progressCurrent} class="text-shadow-lg text-shadow-black/50" /> /{" "}
-                            <span ref={refs.progressTotal} />
-                          </div>
-                          <div>
-                            <Show when={downloadStats().inBytes || downloadStats().outBytes}>
-                              {formatFileSize(downloadStats().outBytes)}
-                            </Show>
-                          </div>
-                        </div>
+        {/* Blueprint Status Section */}
+        <FactorioDialogWrapper open={isGenerating() && !blueprintMetadata()} persistent>
+          <div class="min-w-96 bg-gray-500/50! h-full">
+            <div class="progress-container">
+              <p ref={refs.progressStatus} class="progress-status text-tan-500">
+                Starting...
+                <FactorioDraggableHeader />
+              </p>
+              <div class="progress-bar-container">
+                <div class="progress-bar-wrapper">
+                  <div ref={refs.progressBar} class="progress-bar">
+                    <div class="h-full flex items-center justify-between mx-3 font-semibold text-white shadowed">
+                      <div>
+                        <span ref={refs.progressCurrent} class="text-shadow-lg text-shadow-black/50" /> / <span ref={refs.progressTotal} />
+                      </div>
+                      <div>
+                        <Show when={downloadStats().inBytes || downloadStats().outBytes}>{formatFileSize(downloadStats().outBytes)}</Show>
                       </div>
                     </div>
                   </div>
-
-                  <div class="my-5" />
-                  <button type="button" class="button w-full mb-3" onClick={() => setShowPreview((v) => !v)}>
-                    Click to {showPreview() ? "hide" : "show"} preview
-                  </button>
                 </div>
               </div>
+
+              <div class="my-5" />
+
+              <button type="button" class="button w-full" onClick={() => setShowPreview((v) => !v)}>
+                Click to {showPreview() ? "hide" : "show"} preview
+              </button>
             </div>
           </div>
-        </DraggableContainer>
+        </FactorioDialogWrapper>
 
-        <FactorioDialog open={!!blueprintMetadata()} onClose={() => setIsGenerating(false)}>
+        <FactorioDialog open={!!blueprintMetadata()} onHide={() => setIsGenerating(false)}>
           <DraggableContainer class="panel-container flex" center={!!blueprintMetadata()}>
             <div id="blueprintResult" class="p-3 mb-3 panel bg-black/70">
               <FactorioDraggableHeader title="Blueprint Download" />
@@ -1065,7 +1080,7 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
                 ref={refs.responseText}
                 id="responseText"
                 class="panel-inset-light text-white-500 p-3 border rounded mb-6 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-all h-32"
-              ></div>
+              />
 
               <div class="flex items-center justify-between">
                 <button onClick={() => setIsGenerating(false)} id="backButton" class="button">
@@ -1090,50 +1105,98 @@ export default function App({ ref, workerPort, ...props }: AppProps) {
           </DraggableContainer>
         </FactorioDialog>
 
-        <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300 -z-20">
-          <a href="https://github.com/crkit-chan/anitorio" class="pr-8" target="_blank" rel="noopener noreferrer">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 30 30"
-              width="1em"
-              height="1em"
-              fill="currentColor"
-              class="inline-block align-middle mr-1.5"
-            >
-              <path d="M15 3C8.373 3 3 8.373 3 15c0 5.623 3.872 10.328 9.092 11.63a1.8 1.8 0 0 1-.092-.583v-2.051h-1.508c-.821 0-1.551-.353-1.905-1.009-.393-.729-.461-1.844-1.435-2.526-.289-.227-.069-.486.264-.451.615.174 1.125.596 1.605 1.222.478.627.703.769 1.596.769.433 0 1.081-.025 1.691-.121.328-.833.895-1.6 1.588-1.962-3.996-.411-5.903-2.399-5.903-5.098 0-1.162.495-2.286 1.336-3.233-.276-.94-.623-2.857.106-3.587 1.798 0 2.885 1.166 3.146 1.481A9 9 0 0 1 15.495 9c1.036 0 2.024.174 2.922.483C18.675 9.17 19.763 8 21.565 8c.732.731.381 2.656.102 3.594.836.945 1.328 2.066 1.328 3.226 0 2.697-1.904 4.684-5.894 5.097C18.199 20.49 19 22.1 19 23.313v2.734c0 .104-.023.179-.035.268C23.641 24.676 27 20.236 27 15c0-6.627-5.373-12-12-12"></path>
-            </svg>
-            <span class="align-middle">Contribute or report an issue</span>
-          </a>
-          <a href="https://www.buymeacoffee.com/colinchilds" target="_blank" rel="noopener noreferrer">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              width="1em"
-              height="1em"
-              fill="currentColor"
-              class="inline-block align-middle mr-1.5"
-            >
-              <path d="M23.881 8.948c-.773-4.085-4.859-4.593-4.859-4.593H.723c-.604 0-.679.798-.679.798s-.082 7.324-.022 11.822c.164 2.424 2.586 2.672 2.586 2.672s8.267-.023 11.966-.049c2.438-.426 2.683-2.566 2.658-3.734 4.352.24 7.422-2.831 6.649-6.916m-11.062 3.511c-1.246 1.453-4.011 3.976-4.011 3.976s-.121.119-.31.023c-.076-.057-.108-.09-.108-.09-.443-.441-3.368-3.049-4.034-3.954-.709-.965-1.041-2.7-.091-3.71.951-1.01 3.005-1.086 4.363.407 0 0 1.565-1.782 3.468-.963s1.832 3.011.723 4.311m6.173.478c-.928.116-1.682.028-1.682.028V7.284h1.77s1.971.551 1.971 2.638c0 1.913-.985 2.667-2.059 3.015"></path>
-            </svg>
-            <span class="align-middle">Support</span>
-          </a>
+        <footer class="fixed bottom-8 w-full gap-8 text-center text-gray-300">
+          <div class="-z-20">
+            <a href="https://github.com/crkit-chan/anitorio" class="pr-8" target="_blank" rel="noopener noreferrer">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 30 30"
+                width="1em"
+                height="1em"
+                fill="currentColor"
+                class="inline-block align-middle mr-1.5"
+              >
+                <path d="M15 3C8.373 3 3 8.373 3 15c0 5.623 3.872 10.328 9.092 11.63a1.8 1.8 0 0 1-.092-.583v-2.051h-1.508c-.821 0-1.551-.353-1.905-1.009-.393-.729-.461-1.844-1.435-2.526-.289-.227-.069-.486.264-.451.615.174 1.125.596 1.605 1.222.478.627.703.769 1.596.769.433 0 1.081-.025 1.691-.121.328-.833.895-1.6 1.588-1.962-3.996-.411-5.903-2.399-5.903-5.098 0-1.162.495-2.286 1.336-3.233-.276-.94-.623-2.857.106-3.587 1.798 0 2.885 1.166 3.146 1.481A9 9 0 0 1 15.495 9c1.036 0 2.024.174 2.922.483C18.675 9.17 19.763 8 21.565 8c.732.731.381 2.656.102 3.594.836.945 1.328 2.066 1.328 3.226 0 2.697-1.904 4.684-5.894 5.097C18.199 20.49 19 22.1 19 23.313v2.734c0 .104-.023.179-.035.268C23.641 24.676 27 20.236 27 15c0-6.627-5.373-12-12-12"></path>
+              </svg>
+              <span class="align-middle">Contribute or report an issue</span>
+            </a>
+            <a href="https://www.buymeacoffee.com/colinchilds" target="_blank" rel="noopener noreferrer">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                width="1em"
+                height="1em"
+                fill="currentColor"
+                class="inline-block align-middle mr-1.5"
+              >
+                <path d="M23.881 8.948c-.773-4.085-4.859-4.593-4.859-4.593H.723c-.604 0-.679.798-.679.798s-.082 7.324-.022 11.822c.164 2.424 2.586 2.672 2.586 2.672s8.267-.023 11.966-.049c2.438-.426 2.683-2.566 2.658-3.734 4.352.24 7.422-2.831 6.649-6.916m-11.062 3.511c-1.246 1.453-4.011 3.976-4.011 3.976s-.121.119-.31.023c-.076-.057-.108-.09-.108-.09-.443-.441-3.368-3.049-4.034-3.954-.709-.965-1.041-2.7-.091-3.71.951-1.01 3.005-1.086 4.363.407 0 0 1.565-1.782 3.468-.963s1.832 3.011.723 4.311m6.173.478c-.928.116-1.682.028-1.682.028V7.284h1.77s1.971.551 1.971 2.638c0 1.913-.985 2.667-2.059 3.015"></path>
+              </svg>
+              <span class="align-middle">Support</span>
+            </a>
+          </div>
 
-          <div class="fixed bottom-0 left-0 text-tan-500 m-1 text-xs opacity-20">
+          {/* Blueprint timer */}
+          <div class="fixed top-0 left-0 font-semibold text-tan-500/50 m-1 bg-black/50 p-1">
+            <div ref={refs.timer} />
+          </div>
+
+          <div class="fixed bottom-0 left-0 text-tan-500/50 m-1 text-sm bg-black/50 p-1">
             <Show when={__BUILD_INFO__.commit} fallback="Local build">
               Build {__BUILD_INFO__.commit.slice(0, 7)}
             </Show>
           </div>
 
-          <Show when={wasmMemoryUsage()}>
-            {(wasmMemoryUsage) => (
-              <div class="z-50000 fixed bottom-0 right-0 text-tan-500 m-1 text-xs opacity-40">
-                <Show when={wasmMemoryUsage().bytes}>
-                  WASM memory: Reserved: {formatFileSize(wasmMemoryUsage().bytes)}
-                  <Show when={wasmMemoryUsage().commited}> | Used: {formatFileSize(wasmMemoryUsage().commited)}</Show>
-                </Show>
+          <div class="fixed top-0 right-0 text-tan-500/50 m-1 text-sm bg-black/50 p-0">
+            <div ref={refs.fps} />
+          </div>
+
+          {/* WASM Memory Usage */}
+          <div
+            ref={refs.wasmMemoryUsage.container}
+            class="fixed bottom-0 right-0 text-white-500 font-semibold text-sm p-1 w-33 backdrop-blur-md shadowed"
+          >
+            <div>WASM Memory</div>
+
+            <hr class="my-0.5" />
+
+            <div class="flex flex-col gap-3 leading-tight">
+              <div>
+                <div class="flex justify-between w-full">
+                  Current: <div ref={refs.wasmMemoryUsage.current} />
+                </div>
+                <div class="flex justify-between w-full">
+                  Peak: <div ref={refs.wasmMemoryUsage.peak} />
+                </div>
               </div>
-            )}
-          </Show>
+
+              <div>
+                <div class="flex justify-between w-full">
+                  Total (+) <div ref={refs.wasmMemoryUsage.allocated} />
+                </div>
+                <div class="flex justify-between w-full">
+                  Total (-) <div ref={refs.wasmMemoryUsage.freed} />
+                </div>
+              </div>
+
+              <div>
+                <div class="flex justify-between w-full">
+                  Allocs: <div ref={refs.wasmMemoryUsage.allocCount} />
+                </div>
+                <div class="flex justify-between w-full">
+                  Deallocs: <div ref={refs.wasmMemoryUsage.deallocCount} />
+                </div>
+                <div class="flex justify-between w-full">
+                  Reallocs: <div ref={refs.wasmMemoryUsage.reallocCount} />
+                </div>
+              </div>
+
+              <div>
+                <div class="flex justify-between w-full">
+                  Used: <div ref={refs.wasmMemoryUsage.bytes} />
+                </div>
+              </div>
+            </div>
+          </div>
         </footer>
 
         <FactorioToasts ref={refs.toasts} />

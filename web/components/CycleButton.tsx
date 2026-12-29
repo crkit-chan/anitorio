@@ -1,12 +1,11 @@
-import { preventDefault } from "@/utils.ts";
+import { preventDefault, type HTMLProps } from "@/utils.ts";
 import type { JSX } from "@solidjs/web/jsx-runtime";
 import { createMemo } from "solid-js";
 
-interface CycleButtonProps<T> {
+interface CycleButtonProps<T> extends HTMLProps<"style"> {
   getLabel?(value: T): JSX.Element;
   onChange(value: T): void;
   options: readonly T[];
-  style?: JSX.ElementAttributes<HTMLButtonElement>["style"];
   value: T;
 }
 export default function CycleButton<T>(props: CycleButtonProps<T>) {

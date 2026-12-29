@@ -1,5 +1,4 @@
-import { keyIn } from "@/utils.ts";
-import { type JSX } from "@solidjs/web";
+import { keyIn, type HTMLProps } from "@/utils.ts";
 import clsx from "clsx";
 import { createMemo, For, Show } from "solid-js";
 
@@ -26,8 +25,7 @@ export const QUALITY_COLORS = Object.freeze({
   legendary: 0xff9500,
 });
 
-interface FactorioQualitySVGProps {
-  class?: JSX.ElementAttributes<HTMLElement>["class"];
+interface FactorioQualitySVGProps extends Partial<HTMLProps<"class">> {
   inline?: boolean;
   strokeWidth?: number;
   value: keyof typeof QUALITY_DOTS | string;

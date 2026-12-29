@@ -27,7 +27,6 @@ export default function FormElementsDisplay(props: FormElementsDisplayProps) {
     "outputFormat",
   ]);
   const LAMP_MODE_DISABLED_KEYS: readonly FormElementKey[] = Object.freeze([
-    //
     "colorFormat",
     "connectionDirection",
     "maxGroupSize",
@@ -37,19 +36,18 @@ export default function FormElementsDisplay(props: FormElementsDisplayProps) {
   const NON_FULL_MODE_ALLOWED_KEYS: readonly FormElementKey[] = Object.freeze([
     "colorFormat",
     "connectionDirection",
-    "flippedAxes",
-    "imageRotation",
+    "flip",
     "maxGroupSize",
     "outputFormat",
+    "rotate",
     "signalSorting",
     "wireColor",
   ]);
   const STATIC_IMAGE_DISALLOWED_KEYS: readonly FormElementKey[] = Object.freeze([
-    //
     "mode",
     "signalCompressionType",
-    "temporalCompressionWindow",
     "targetFps",
+    "temporalCompressionWindow",
   ]);
 
   const ctx = useContext(FormDataContext)!;
@@ -57,6 +55,7 @@ export default function FormElementsDisplay(props: FormElementsDisplayProps) {
     return Object.entries(FORM_ELEMENTS).map(([key, value]) => {
       if (!keyIn(key, FORM_ELEMENTS)) return;
       else if (ALWAYS_DISALLOWED_KEYS.includes(key)) return null;
+      else if (key === "nThreads") value = { ...value, max: navigator.hardwareConcurrency } as any;
       else if (key === "shadingSpeed" && !ctx.formData.colorFormat.includes("color")) return null;
       else if (key === "staticImageMode" && !props.isStaticImage) return null;
       else if (key === "temporalCompressionWindow" && ctx.formData.signalCompressionType !== "temporal") return null;

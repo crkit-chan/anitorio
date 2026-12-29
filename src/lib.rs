@@ -90,8 +90,22 @@ mod macros;
 mod models;
 mod palette;
 mod prelude;
+#[cfg(all(target_arch = "wasm32", feature = "alloc_stats"))]
+mod tracking_alloc;
 mod ts;
 mod util;
+
+#[cfg(all(target_arch = "wasm32", feature = "threads"))]
+const N_SHARDS: usize = 32;
+
+#[cfg(all(target_arch = "wasm32", feature = "threads", not(feature = "alloc_stats")))]
+#[global_allocator]
+static ALLOC: orx_parallel_wasm_allocator::WasmParallelAllocator<N_SHARDS> =
+    orx_parallel_wasm_allocator::WasmParallelAllocator::new();
+
+#[cfg(all(target_arch = "wasm32", feature = "alloc_stats"))]
+#[global_allocator]
+static ALLOC: tracking_alloc::TrackingAlloc<N_SHARDS> = tracking_alloc::TrackingAlloc::new();
 
 #[derive(tsify::Tsify, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,7 +114,7 @@ pub struct GetNextFrameArgs {
     high_quality_resampling: Option<bool>,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     in_buffer:               js_sys::DataView,
-    target_fps:              Option<u32>,
+    target_fps:              Option<core::num::NonZeroU32>,
     use_sparse_decoding:     Option<bool>,
 }
 
@@ -133,6 +147,11 @@ pub struct RunBlueprintCallbacks {
     pub finish:          ts::TsFn<fn() -> ts::TsFut>,
 }
 
+#[wasm_bindgen(start)]
+pub fn start() {
+    console_error_panic_hook::set_once();
+}
+
 /// .
 ///
 /// # Errors
@@ -158,11 +177,6 @@ pub async fn init_rayon(n_threads: Option<usize>) -> Result<bool, JsError> {
     {
         Ok(false)
     }
-}
-
-#[wasm_bindgen]
-pub fn init() {
-    console_error_panic_hook::set_once();
 }
 
 #[wasm_bindgen]
@@ -238,14 +252,14 @@ pub async fn run_blueprint(
     const SYNC_TIME_MS: f64 = 1000.0;
 
     async fn flush(promises: Vec<js_sys::Promise<(), JsError>>) -> Result<(), JsError> {
-        let js_promises = js_sys::Array::from(&JsValue::from(promises));
+        let js_promises = js_sys::Array::from(&promises.into());
         (js_sys::Promise::all(&js_promises).await).map_js_err("Could not wait for write")?;
         Ok(())
     }
 
     let download_hasher = Rc::new(RefCell::new(blake3::Hasher::new()));
-    let mut args: BlueprintArgs = args.to_rust().map_js_err("Could not parse arguments")?;
-    let callbacks: RunBlueprintCallbacks = callbacks.to_rust().map_js_err("Could not callbacks")?;
+    let mut args: BlueprintArgs = args.to_rust()?;
+    let callbacks: RunBlueprintCallbacks = callbacks.to_rust()?;
     let on_frame = Rc::new(callbacks.on_frame);
     let should_show_preview = Rc::new(callbacks.should_preview);
 
@@ -334,10 +348,9 @@ pub async fn run_blueprint(
 
                     let fps = f64::from(image_args.target_fps);
 
-                    image_args.target_fps = fps
-                        // Gradually reduce the FPS in proportion to how long the video is
-                        .min(((SECS_THRESHOLD * fps) / duration).ceil())
-                        .max(1.0) as u8; // Safety fallback
+                    // Gradually reduce the FPS in proportion to how long the video is
+                    image_args.target_fps =
+                        fps.min(((SECS_THRESHOLD * fps) / duration).ceil()).max(1.0) as u8;
                 }
 
                 if let Some(dimensions) = image_args.in_dim {
@@ -415,7 +428,7 @@ pub async fn run_blueprint(
             callbacks::set_download_size(total_in_bytes, download_hasher.borrow().count())?;
         }
 
-        encoder.finish().await?.finish().map_js_err("Stream finish err")
+        encoder.finish().await?.finish()
     }?;
 
     flush(promises.take()).await?; // Flush tail
@@ -463,4 +476,16 @@ pub async fn encode_gif(
     image_processing::image_util::encode_gif(get_next_frame, on_chunk, &args).await?;
 
     Ok(())
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "threads"))]
+#[wasm_bindgen]
+pub fn alloc_stats() -> Result<Option<tsify::Ts<tracking_alloc::AllocStats>>, JsError> {
+    use tsify::Tsify as _;
+
+    #[cfg(not(feature = "alloc_stats"))]
+    return Ok(None);
+
+    #[cfg(feature = "alloc_stats")]
+    Ok(Some(ALLOC.stats().into_ts()?))
 }

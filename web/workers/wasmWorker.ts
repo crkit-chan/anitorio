@@ -1,6 +1,7 @@
 import { ArrayBufferCls, BASE_URL, isInstanceOf, nullify, PauseController, spreadArrayView } from "@/utils.ts";
 import type { VideoWorkerRequest, VideoWorkerResponse } from "@/workers/videoWorker";
 import type { BlueprintArgs, InitOutput } from "@anitorio_wasm";
+import init, * as anitorio from "@anitorio_wasm";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const FILE_PREFIX_MAP = { blueprint: "txt", json: "json", rawCompressed: "zlib" } as const;
@@ -42,8 +43,6 @@ scope.onmessage = (evt) => {
 let __ABORT__: any = null;
 
 async function main() {
-  let prevMemoryUsage = 0;
-
   const wasmReadyPromises = {
     init: Promise.resolve(),
     initThreads: nullify<Promise<void>>(),
@@ -53,19 +52,17 @@ async function main() {
   wasmReadyPromises.init = (async () => {
     if (wasm) return;
 
-    // Update the WASM memory usage
-    requestAnimationFrame(() => {
-      const bytes = wasm?.memory.buffer.byteLength ?? 0;
-      prevMemoryUsage !== bytes && appPort.postMessage({ wasmMemoryUsage: { bytes } });
-      prevMemoryUsage = bytes;
-    });
-
-    const { default: init, init: prepare_wasm, set_callbacks, set_comb_pos_data } = await import("@anitorio_wasm");
-
     wasm = await init();
 
-    prepare_wasm();
-    set_callbacks({
+    /** Send metrics back to the app about the memory usage */
+    function updateWasmMemoryUsage() {
+      const bytes = wasm?.memory.buffer.byteLength ?? 0;
+      appPort.postMessage({ wasmMemoryUsage: { bytes, ...anitorio.alloc_stats() } });
+      requestAnimationFrame(updateWasmMemoryUsage);
+    }
+    updateWasmMemoryUsage();
+
+    anitorio.set_callbacks({
       onCallback(callback) {
         appPort.postMessage(
           { callback },
@@ -78,7 +75,18 @@ async function main() {
 
     wasmReadyPromises.setCombPosData = (async () => {
       const data = await fetch(`${BASE_URL}assets/data/combinator-positions.json`).then((v) => v.arrayBuffer());
-      set_comb_pos_data(new Uint8Array(data));
+      anitorio.set_comb_pos_data(new Uint8Array(data));
+    })();
+
+    wasmReadyPromises.initThreads = (async () => {
+      try {
+        const supportsThreads = await anitorio.init_rayon(navigator.hardwareConcurrency);
+        appPort.postMessage({ supportsThreads: { supportsThreads } });
+      } catch (error) {
+        console.warn("Rayon unavailable:", error);
+      }
+
+      appPort.postMessage("worker-ready");
     })();
 
     appPort.postMessage("worker-init");
@@ -119,7 +127,6 @@ async function main() {
       request.resolve([data.result, data.transfer]);
     }
   };
-
   videoPort.onmessageerror = (evt) => {
     for (const request of pending.values()) {
       request.reject(new Error(evt.data.message));
@@ -144,22 +151,7 @@ async function main() {
   appPort.onmessage = async (evt) => {
     await wasmReadyPromises.init;
 
-    const { init_rayon, run_blueprint, set_signal_data, set_signal_data_args } = await import("@anitorio_wasm");
-
-    if (evt.data.nThreads) {
-      wasmReadyPromises.initThreads ??= (async () => {
-        const { nThreads } = evt.data;
-
-        try {
-          const supportsThreads = await init_rayon(nThreads);
-          appPort.postMessage({ supportsThreads: { supportsThreads } });
-        } catch (error) {
-          console.warn("Rayon unavailable:", error);
-        }
-
-        appPort.postMessage("worker-ready");
-      })();
-    } else if (evt.data.canvas) {
+    if (evt.data.canvas) {
       const { canvas } = evt.data.canvas;
       state.canvas = canvas;
       state.ctx = state.canvas!.getContext("2d", { willReadFrequently: true });
@@ -196,7 +188,14 @@ async function main() {
 
         const filename = `blueprint.${prefix}`;
 
-        writerPort.postMessage({ writerArgs: { type: "start", filename, streamingDownload: args.streamingDownload, dryRun: args.dryRun } });
+        writerPort.postMessage({
+          writerArgs: {
+            type: "start",
+            filename,
+            streamingDownload: args.streamingDownload,
+            dryRun: args.dryRun,
+          },
+        });
 
         await writerReady;
 
@@ -224,7 +223,7 @@ async function main() {
         __ABORT__ = null;
 
         const reader = new FileReaderSync();
-        const blueprintMetadata = await run_blueprint(args, {
+        const blueprintMetadata = await anitorio.run_blueprint(args, {
           getDataLen: () => inputData?.byteLength ?? 0,
           getData(from, to) {
             if (__ABORT__) throw "Aborted";
@@ -392,8 +391,8 @@ async function main() {
       }
     } else if (evt.data.signalPreset) {
       const { args, raw } = evt.data.signalPreset;
-      raw && set_signal_data(raw);
-      args && set_signal_data_args(args);
+      raw && anitorio.set_signal_data(raw);
+      args && anitorio.set_signal_data_args(args);
     } else if (evt.data === "app-reload") {
       __ABORT__ = true;
     } else if (evt.data.pause) {

@@ -132,27 +132,25 @@ impl<'a> FrameData<'a> {
             t => err_js!("Unsupported image type: '{t}'"),
         };
 
-        let mut decoder = FrameDecoder::new(state);
-
-        decoder.high_quality_resampling = Some(!for_palette);
-        decoder.target_fps = Some(u32::from(args.target_fps));
-        decoder.use_sparse_decoding = (args.target_fps <= 10).then_some(true);
-
         let mut result = Self {
             out_n_frames: if let Mode::Static { .. } = args.mode {
                 1
             } else {
                 let duration = args.duration.ok_or_js_err("Missing 'duration' in imageArgs")?;
-                let fps = f64::from(args.target_fps.max(1));
+                let fps = f64::from(args.target_fps.max(1.try_into()?));
                 1 + (duration * fps) as usize
             },
             args,
-            decoder,
+            decoder: FrameDecoder::new(state),
             for_palette,
             is_first: true,
             on_frame,
             ..Default::default()
         };
+
+        result.decoder.high_quality_resampling = Some(!for_palette);
+        result.decoder.target_fps = u32::from(result.fps()).try_into().ok();
+        result.decoder.use_sparse_decoding = (result.fps() <= 10).then_some(true);
 
         if allow_js_resize && result.decoder.uses_js_decode() {
             result.decoder.dim = result.out_dim_raw();
@@ -306,7 +304,7 @@ impl<'a> FrameData<'a> {
     #[inline]
     #[must_use]
     const fn out_t_us(&self) -> u64 {
-        (self.out_frame_i as u64 * 1000 * 1000).div_euclid(u64::from(self.fps()))
+        (self.out_frame_i as u64 * 1_000_000).div_euclid(u64::from(self.fps()))
     }
 
     pub fn apply_filters(&self, img: &mut image::DynamicImage) {
@@ -728,7 +726,7 @@ struct FrameDecoder<'a> {
     high_quality_resampling: Option<bool>,
     out_dim:                 UVec2,
     state:                   FrameDecoderState<'a>,
-    target_fps:              Option<u32>,
+    target_fps:              Option<core::num::NonZeroU32>,
     use_sparse_decoding:     Option<bool>,
 }
 impl<'a> FrameDecoder<'a> {

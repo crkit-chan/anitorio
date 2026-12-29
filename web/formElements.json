@@ -20,7 +20,7 @@
     "options": {
       "full": { "name": "Everything", "tooltip": "(Recommended) The full package." },
       "lamps": { "name": "Lamps Only", "tooltip": "Generate only lamps for the blueprint, with the wires. No image data." },
-      "lampGrid": { "name": "Lamp Grid", "tooltip": "Generate a grid of lamps, with each section internally connected by wires." }
+      "lamp-grid": { "name": "Lamp Grid", "tooltip": "Generate a grid of lamps, with each section internally connected by wires." }
     },
     "tooltip": "The blueprint parts to include. Changes if the input file is an image or a video.",
     "splash": "Modes other than 'Everything' will not use the input video / image."
@@ -250,7 +250,7 @@
         "name": "Raw JSON",
         "tooltip": "The raw JSON (uncompressed) blueprint file. Can also be imported in the 'Import Blueprint String' dialog."
       },
-      "rawCompressed": {
+      "raw-compressed": {
         "name": "Raw ZLIB",
         "tooltip": "DOES NOT WORK IN FACTORIO. The raw ZLIB file, before base64 string encoding. Use this for debugging purposes."
       }

@@ -90,7 +90,7 @@ impl ImageArgs {
 }
 
 #[derive(Tsify, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ImageFilter {
     Blur { sigma: f32 },
     Brightness { value: i32 },
@@ -134,7 +134,7 @@ impl ImageRotate {
 }
 
 #[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ImageFlip {
     #[default]
     None = 0,
@@ -157,7 +157,7 @@ impl ImageFlip {
 }
 
 #[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Mode {
     #[default]
     Full,
@@ -175,7 +175,7 @@ pub enum Mode {
 }
 
 #[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum SignalSorting {
     #[default]
     None,
@@ -184,7 +184,7 @@ pub enum SignalSorting {
 }
 
 #[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ResamplingFilter {
     Catrom,
     Gaussian,
@@ -196,14 +196,14 @@ pub enum ResamplingFilter {
 }
 
 #[derive(Tsify, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum SignalCompression {
     Delta,
     Temporal { window: u32 },
 }
 
 #[derive(Tsify, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum OutputFormat {
     #[default]
     Blueprint,

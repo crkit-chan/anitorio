@@ -146,7 +146,7 @@ export type ColorCount = {
   /** Number of occurences of this color */
   count: bigint;
 };
-export type ColorCounts<T = Extract<Callback, { type: "colorCounts" }>> = Omit<T, "colors" | "counts"> & {
+export type ColorCounts<T = Extract<Callback, { type: "color-counts" }>> = Omit<T, "colors" | "counts"> & {
   colorCounts: ColorCount[];
 };
 

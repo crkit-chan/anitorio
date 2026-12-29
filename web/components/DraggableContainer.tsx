@@ -1,13 +1,9 @@
 import { FactorioDialogContext } from "@/components/FactorioDialog.tsx";
+import type { HTMLProps } from "@/utils.ts";
 import type { JSX } from "@solidjs/web/jsx-runtime";
-import { createContext, createEffect, createSignal, onSettled, useContext } from "solid-js";
+import { createContext, createEffect, createMemo, onSettled, useContext } from "solid-js";
 
-interface DragContextValue {
-  onPointerDown: JSX.EventHandler<HTMLElement, PointerEvent>;
-  onPointerMove: JSX.EventHandler<HTMLElement, PointerEvent>;
-  onPointerUp: JSX.EventHandler<HTMLElement, PointerEvent>;
-  onPointerCancel: JSX.EventHandler<HTMLElement, PointerEvent>;
-}
+interface DragContextValue extends Required<HTMLProps<"onPointerCancel" | "onPointerDown" | "onPointerMove" | "onPointerUp">> {}
 
 const DragContext = createContext<DragContextValue>();
 
@@ -17,16 +13,17 @@ function DragHandle(props: JSX.HTMLAttributes<HTMLDivElement>) {
   return <div {...context} {...props} class={["cursor-grab touch-none active:cursor-grabbing", props.class]} />;
 }
 
-interface DraggableContainerProps {
-  autoCenter?: boolean;
+interface DraggableContainerProps extends HTMLProps<"children">, Partial<HTMLProps<"class">> {
+  autocenter?: boolean;
   center?: boolean;
-  children: JSX.Element;
-  class?: JSX.ElementAttributes<HTMLElement>["class"];
-  initialX?: number;
+  startx?: number;
+  starty?: number;
 }
 export default function DraggableContainer(props: DraggableContainerProps) {
+  const position = { x: props.startx ?? 0.5, y: props.starty ?? 0.5 };
+
+  const autocenter = createMemo(() => props.autocenter ?? true);
   const dialog = useContext(FactorioDialogContext);
-  const [position, setPosition] = createSignal<{ x: number; y: number }>();
 
   let refContainer!: HTMLDivElement;
   let drag: { pointerId: number; startX: number; startY: number; originX: number; originY: number } | undefined;
@@ -38,18 +35,19 @@ export default function DraggableContainer(props: DraggableContainerProps) {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      originX: position()!.x,
-      originY: position()!.y,
+      originX: position.x * window.innerWidth,
+      originY: position.y * window.innerHeight,
     };
     (event.currentTarget! as HTMLElement).setPointerCapture(event.pointerId);
   }
 
   function onPointerMove(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    setPosition({
-      x: drag.originX + event.clientX - drag.startX,
-      y: drag.originY + event.clientY - drag.startY,
-    });
+
+    position.x = (drag.originX + event.clientX - drag.startX) / window.innerWidth;
+    position.y = (drag.originY + event.clientY - drag.startY) / window.innerHeight;
+
+    updatePosition();
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -57,32 +55,32 @@ export default function DraggableContainer(props: DraggableContainerProps) {
     drag = undefined;
   }
 
-  function centerPosition() {
-    const rect = refContainer.getBoundingClientRect();
-    setPosition({ x: (window.innerWidth - rect.width) / 2, y: (window.innerHeight - rect.height) / 2 });
+  function updatePosition() {
+    refContainer.style.left = `${position.x * 100}vw`;
+    refContainer.style.top = `${position.y * 100}vh`;
   }
 
   createEffect(
-    () => ({ autoCenter: props.autoCenter, isOpen: dialog?.isOpen() }),
-    ({ autoCenter, isOpen }) => {
-      (autoCenter ?? true) && (isOpen ?? true) && centerPosition();
+    () => ({ autocenter: autocenter(), isOpen: dialog?.isOpen() }),
+    ({ autocenter, isOpen }) => {
+      autocenter && isOpen && ((position.x = 0.5), (position.y = 0.5));
     },
   );
 
-  onSettled(() => () => (drag = undefined));
+  onSettled(() => {
+    function update() {
+      updatePosition();
+      requestAnimationFrame(update);
+    }
+    requestAnimationFrame(update);
+
+    return () => (drag = undefined);
+  });
 
   return (
     <DragContext value={{ onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp }}>
-      <div class="flex w-full h-full justify-center">
-        <div
-          ref={refContainer}
-          class={props.class}
-          style={{
-            position: "fixed",
-            left: position() ? `${position()!.x}px` : undefined,
-            top: position() ? `${position()!.y}px` : undefined,
-          }}
-        >
+      <div class="flex w-screen h-full justify-center">
+        <div ref={refContainer} class={props.class} style={{ position: "fixed", transform: "translate(-50%, -50%)" }}>
           {props.children}
         </div>
       </div>

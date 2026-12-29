@@ -1,66 +1,70 @@
-import { createImperative } from "@/utils.ts";
+import { createImperative, type HTMLProps } from "@/utils.ts";
 import type { JSX } from "@solidjs/web/jsx-runtime";
-import { createContext, createEffect, createSignal } from "solid-js";
+import clsx from "clsx";
+import { createContext, createEffect, createSignal, useContext, type Setter, type SourceAccessor } from "solid-js";
 
-interface FactorioDialogContextValue {
-  isOpen(): boolean;
-}
-
-export const FactorioDialogContext = createContext<FactorioDialogContextValue | null>(null);
+export const FactorioDialogContext = createContext<FactorioDialogApi | null>(null);
 
 export interface FactorioDialogApi {
   hide(): void;
   show(): void;
   toggle(): void;
 
-  isOpen(): boolean;
-  setIsOpen(value: boolean): void;
+  isOpen: SourceAccessor<boolean>;
+  setOpen: Setter<boolean>;
 }
 
-interface FactorioDialogProps {
-  onClose?(): void;
-  onConfirm?(): void;
-  ref?: FactorioDialogApi | ((api: FactorioDialogApi) => void);
+interface FactorioDialogProps extends HTMLProps<"children", FactorioDialogApi | undefined> {
+  onHide?(): void;
+  onShow?(): void;
+  onToggle?(isOpen: boolean): void;
 
-  autoclose?: boolean;
-  children: JSX.Element;
+  /** Utility that can be used to control whether the dialog is open when this signal updates. */
   open?: boolean;
+
+  /** If enabled (disabled by default), the dialog will not auto-close when it loses focus. */
+  persistent?: boolean;
 }
 
 export default function FactorioDialog(props: FactorioDialogProps) {
+  const [isOpen, setIsOpen] = createSignal(() => props.open ?? false);
+
   let dialog!: HTMLDialogElement;
 
-  const [isOpen, setIsOpen] = createSignal(false);
-
-  function show() {
-    setIsOpen(true);
-  }
-  function hide() {
-    setIsOpen(false);
-  }
-  function toggle() {
-    setIsOpen((v) => !v);
-  }
-  function handleClose() {
-    setIsOpen(false);
-    props.onClose?.();
+  function handleIsOpen(isOpen: boolean) {
+    isOpen ? props.onShow?.() : props.onHide?.();
+    props.onToggle?.(isOpen);
+    setIsOpen(isOpen);
   }
 
-  createImperative(props, { hide, isOpen, setIsOpen, show, toggle });
-
-  createEffect(isOpen, (open) => {
-    if (open) {
-      if (!dialog.open) dialog.showModal();
-      window.dispatchEvent(new Event("factorio-dialog-open"));
-    } else if (dialog.open) {
-      dialog.close();
-    }
+  const handle = createImperative(props, {
+    hide() {
+      if (dialog.open) {
+        dialog.close();
+        handleIsOpen(false);
+      }
+    },
+    isOpen,
+    setOpen(target) {
+      const value = typeof target === "function" ? target(dialog.open) : target;
+      value ? this.show() : this.hide();
+    },
+    show() {
+      if (!dialog.open) {
+        dialog.showModal();
+        window.dispatchEvent(new Event("factorio-dialog-open"));
+        handleIsOpen(true);
+      }
+    },
+    toggle() {
+      this.setOpen(!dialog.open);
+    },
   });
 
   createEffect(
     () => props.open,
     (open) => {
-      open !== undefined && setIsOpen(open);
+      open !== null && open !== undefined && handle.setOpen(open);
     },
   );
 
@@ -68,14 +72,33 @@ export default function FactorioDialog(props: FactorioDialogProps) {
     <dialog
       ref={dialog}
       class="fixed inset-0 m-0 w-screen h-screen max-w-none max-h-none border-0 bg-transparent p-0"
-      onClose={handleClose}
-      onClick={(evt) => evt.target === dialog && hide()}
+      onClose={() => handle.hide()}
+      onClick={(evt) => !props.persistent && evt.target === dialog && handle.hide()}
     >
       <div class="fixed inset-0 w-screen h-screen m-auto bg-transparent pointer-events-none">
         <div class="pointer-events-auto">
-          <FactorioDialogContext value={{ isOpen }}>{props.children}</FactorioDialogContext>
+          <FactorioDialogContext value={handle}>{props.children}</FactorioDialogContext>
         </div>
       </div>
     </dialog>
   );
 }
+
+interface BackButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {}
+function BackButton(props: BackButtonProps) {
+  const dialog = useContext(FactorioDialogContext)!;
+
+  return (
+    <button
+      {...props}
+      type={props.type ?? "button"}
+      class={clsx("button", props.class)}
+      onClick={(e) => {
+        dialog.hide();
+        (props.onClick as Function)?.(e);
+      }}
+    />
+  );
+}
+
+FactorioDialog.BackButton = BackButton;
