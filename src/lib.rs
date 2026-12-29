@@ -478,14 +478,15 @@ pub async fn encode_gif(
     Ok(())
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "threads"))]
+#[cfg(all(target_arch = "wasm32", feature = "threads", not(feature = "alloc_stats")))]
+#[wasm_bindgen]
+pub fn alloc_stats() -> Result<Option<()>, JsError> {
+    Ok(None)
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "threads", feature = "alloc_stats"))]
 #[wasm_bindgen]
 pub fn alloc_stats() -> Result<Option<tsify::Ts<tracking_alloc::AllocStats>>, JsError> {
     use tsify::Tsify as _;
-
-    #[cfg(not(feature = "alloc_stats"))]
-    return Ok(None);
-
-    #[cfg(feature = "alloc_stats")]
     Ok(Some(ALLOC.stats().into_ts()?))
 }

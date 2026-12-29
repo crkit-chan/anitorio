@@ -56,6 +56,8 @@ async function main() {
 
     /** Send metrics back to the app about the memory usage */
     function updateWasmMemoryUsage() {
+      const stats = anitorio.alloc_stats();
+      if (!stats) return;
       const bytes = wasm?.memory.buffer.byteLength ?? 0;
       appPort.postMessage({ wasmMemoryUsage: { bytes, ...anitorio.alloc_stats() } });
       requestAnimationFrame(updateWasmMemoryUsage);
