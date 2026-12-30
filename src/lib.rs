@@ -479,9 +479,10 @@ pub async fn encode_gif(
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "threads", not(feature = "alloc_stats")))]
+#[allow(clippy::missing_const_for_fn, reason = "wasm_bindgen does not support const")]
 #[wasm_bindgen]
-pub fn alloc_stats() -> Result<Option<()>, JsError> {
-    Ok(None)
+pub fn alloc_stats() -> JsValue {
+    JsValue::NULL
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "threads", feature = "alloc_stats"))]
